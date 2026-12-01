@@ -1,16 +1,18 @@
 # Roadmap
 
-This document outlines the planned evolution of AI-Phone-Debloater beyond v1.0.0. Items are ordered by priority but may shift based on community feedback, contributor bandwidth, and ecosystem changes.
+This document outlines the planned evolution of AI-Phone-Debloater. The current release is tracked in the root `VERSION` file and in `CHANGELOG.md`.
+
+The themes below are ordered by priority. They are not tied to version numbers or dates: the earlier quarter targets have passed, and releases ship items from several themes. A ticked item has shipped; an open item is still planned. Order may shift with community feedback, contributor bandwidth, and ecosystem changes.
 
 ---
 
-## v1.1 — WebApp Completion & UX Polish (Q1 2026)
+## WebApp Completion & UX Polish
 
 **Theme**: Complete the in-browser WebADB workspace and harden the landing experience.
 
 ### Must-Have
 - [x] **Finish `/app` WebApp page** — Full WebADB terminal in the browser (currently marked "soon" on landing page)
-  - [ ] Wireless ADB pairing flow via QR code (Android 11+)
+  - [x] Wireless ADB pairing flow via QR code (Android 11+) — through the local bridge, with pairing by six-digit code as well
   - [x] Live package scan with tier badges
   - [x] Dry-run / execute / rollback from browser
   - [ ] Persistent session via localStorage
@@ -28,7 +30,7 @@ This document outlines the planned evolution of AI-Phone-Debloater beyond v1.0.0
 
 ---
 
-## v1.2 — OEM Expansion & Rules Hardening (Q2 2026)
+## OEM Expansion & Rules Hardening
 
 **Theme**: More devices covered, stricter validation.
 
@@ -41,7 +43,7 @@ This document outlines the planned evolution of AI-Phone-Debloater beyond v1.0.0
   - Sharp / FCNT
 - [x] **Automated rule validation in CI** — Already present; extend to PR checks for `cli/rules/*.json`
 - [ ] **Per-rule provenance** — Add `source` field to each rule entry (official docs, community report, reverse-engineered)
-- [ ] **Rule conflict detector** — Warn when same package appears in multiple OEM files with different tiers
+- [x] **Rule conflict detector** — `cli/tests/validate_rules.py` (run in CI) rejects a package that appears in more than one rule file and names the tiers when they differ
 
 ### Should-Have
 - [x] **Community rule submission form** — GitHub issue template with required fields (manufacturer, model, Android version, package, tier, justification)
@@ -49,13 +51,13 @@ This document outlines the planned evolution of AI-Phone-Debloater beyond v1.0.0
 
 ---
 
-## v1.3 — Enterprise & Fleet Features (Q3 2026)
+## Enterprise & Fleet Features
 
 **Theme**: Make the tool viable for IT admins managing device fleets.
 
 ### Must-Have
 - [x] **JSON export of scan results** — For inventory and audit trails (`--export-json`)
-- [ ] **CSV export of scan results**
+- [x] **CSV export of scan results** — `--export-csv`, one row per package with device columns; the web app has "Export CSV"
 - [ ] **Batch profile support** — Define a "corporate debloat profile" (tier + OEM rules) and apply to multiple devices
 - [ ] **Dry-run report as artifact** — Machine-readable output for CI/CD gates
 
@@ -65,7 +67,7 @@ This document outlines the planned evolution of AI-Phone-Debloater beyond v1.0.0
 
 ---
 
-## v2.0 — AI Agent Native Integration (Q4 2026)
+## AI Agent Native Integration
 
 **Theme**: First-class citizen in AI coding workflows.
 
@@ -80,7 +82,7 @@ This document outlines the planned evolution of AI-Phone-Debloater beyond v1.0.0
 
 ---
 
-## v2.x — Platform & Ecosystem (2027+)
+## Platform & Ecosystem
 
 - [ ] **Web-based rule explorer with search/filter** — Currently in `/oems`; add API endpoint for programmatic access
 - [ ] **Community forum / Discussions** — Enable GitHub Discussions; migrate FAQ there
@@ -106,4 +108,4 @@ All versions follow SemVer as tracked in the root `VERSION` file.
 
 ---
 
-*Last updated: 2026-11-09*
+*Last updated: 2026-12-01*
