@@ -124,11 +124,12 @@ The full searchable list is at https://debloater.rovoxia.com/oems.
 Python 3.11+, standard library only.
 
 - Interactive menu (default with no arguments): `python cli/src/debloat_engine.py --interactive`
-- Scan and classify installed packages: `python cli/src/debloat_engine.py --scan` (add `--export-json [PATH]` to save the result)
+- Scan and classify installed packages: `python cli/src/debloat_engine.py --scan` (prints the tier counts and the Tier 1-3 packages; `--verbose` lists every package; add `--export-json [PATH]` or `--export-csv [PATH]` to save every package)
 - Dry run: `python cli/src/debloat_engine.py --tier 1 --dry-run`
 - Apply a tier: `python cli/src/debloat_engine.py --tier 1 --action disable`
 - Named packages only: `python cli/src/debloat_engine.py --package com.facebook.katana --dry-run` (repeatable; with `--tier`, only if the package is in that tier; critical packages are refused with a non-zero exit; a package with no rule is allowed with a warning and uses `--action`)
-- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`
+- Pick packages from a checklist in the terminal: `python cli/src/debloat_engine.py --pick` (needs a terminal; arrow keys and Space, `/` to search; `--tier N` lists one tier; critical packages are never listed; `AI_PHONE_DEBLOATER_PICKER=line` switches to typed commands)
+- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`; with `--pick` it skips the action question
 - `--yes` skips the confirmation prompt; it is required for `--tier` or `--package` when there is no terminal
 - `--no-backup` skips the restore snapshot
 - Other Android user: `--user N` (default 0). Snapshots record the user; `--restore` uses the user stored in the snapshot

@@ -8,7 +8,7 @@ answer: >-
   phones get rules for ColorOS ad feeds, the App Market and HeyTap apps. Preview Tier 1 with a dry run,
   then apply it. A snapshot undoes it.
 pubDate: 2026-11-01
-updatedDate: 2026-11-23
+updatedDate: 2026-12-01
 category: Brand guides
 tags: [OnePlus, Oppo, Realme, ColorOS, OxygenOS, HeyTap]
 oemIds: [oneplus, bbk]
@@ -103,7 +103,7 @@ Prefer a browser? The [web app](/app) does the same over WebUSB in Chromium brow
 python cli/src/debloat_engine.py --restore
 ```
 
-That restores the newest snapshot for the connected phone. `--list-snapshots` shows them all, and the menu has "Restore from backup" and "Restore single package". By hand, one package comes back with:
+That restores the newest snapshot for the connected phone. `--list-snapshots` shows them all, and the menu has "Restore from a backup" and "Pick packages to restore". By hand, one package comes back with:
 
 ```bash
 adb shell pm enable --user 0 com.heytap.market

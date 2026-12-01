@@ -8,7 +8,7 @@ answer: >-
   services, GetApps and Xiaomi's bundled browser, video, music and payment apps. Nothing is rooted, and a
   snapshot taken first restores every app.
 pubDate: 2026-11-01
-updatedDate: 2026-11-23
+updatedDate: 2026-12-01
 category: Brand guides
 tags: [Xiaomi, Redmi, POCO, HyperOS, MIUI]
 oemIds: [xiaomi]
@@ -44,7 +44,7 @@ adb shell pm enable --user 0 com.miui.cloudservice.syspack
 adb shell pm enable --user 0 com.miui.micloudsync
 ```
 
-The menu's "Restore single package" option does the same for one package at a time. In the [web app](/app) you choose packages one by one, so you can leave these four out from the start.
+The menu's "Pick packages to restore" option does the same for the packages you tick in a list. In the [web app](/app) you choose packages one by one, so you can leave these four out from the start.
 
 ## What else will you notice?
 

@@ -8,7 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
-- CLI: package picker. Menu option `p` or `--pick` shows the phone's known bloat as a numbered checklist grouped by tier. Toggle rows by number or range (`1,3,5-8`), a whole tier (`t1`), or all rows shown (`a`/`n`); `/text` searches every package, including those without a rule. Critical packages are never listed. `--tier N` limits the list to one tier and `--action` skips the action question. The plan, confirmation, snapshot and `--dry-run` work as for `--package`
+- CLI: package picker. Menu option `p` or `--pick` shows the phone's known bloat as a checklist grouped by tier. On a terminal it is full screen: the arrow keys move, Space toggles a package, `1`-`3` toggle a tier, `a`/`n` select all or none of the rows shown, `/` filters while you type (every package, including those without a rule), Enter confirms and `q` cancels. Where key input is not possible (a pipe, `TERM=dumb`) or when `AI_PHONE_DEBLOATER_PICKER=line` is set, the picker takes typed commands instead: row numbers and ranges (`1,3,5-8`), `g1` for a group, `a`/`n`, `/text`. Critical packages are never listed. `--tier N` limits the list to one tier and `--action` skips the action question. The plan, confirmation, snapshot and `--dry-run` work as for `--package`
+- CLI: menu option `9`, now "Pick packages to restore", lists the packages that are uninstalled or disabled for the user in the same picker, so a package can be brought back without typing its id
+- CLI: `--export-csv [PATH]` writes the scan as CSV, one row per package with the device serial, model and Android release in the first columns. It can be combined with `--export-json`. Cells that a spreadsheet would run as a formula are neutralised
+- CLI: the menu's tier options ask whether to disable or uninstall; they could only disable before
+- CI: the pipeline also runs on pull requests to `QA`, and lint and the syntax check cover every Python file under `cli/` instead of a fixed list
+- Rule validation: when a package is listed in two rule files with different tiers, the duplicate error names both tiers
 - Web app, Wi-Fi through the local bridge: besides QR pairing, pair with the six-digit pairing code (IP address, pairing port, code), connect to an already paired phone by IP address and connect port, and list the phones that adb's mDNS discovery finds. When QR or code pairing succeeds but the phone announces no connect port, the page asks for the connect port and finishes the connection
 - Web app: when several devices are listed, the page shows a list to choose from instead of a browser prompt box; a single ready phone is opened automatically
 - Web app: the bridge's session token can be pasted into a form on the page when the bridge asks for it
@@ -19,7 +24,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-- CLI: "Restore from backup" in the menu uses the same checklist. Every package of the snapshot starts selected, so Enter restores all of it
+- CLI: `--scan` lists the Tier 1-3 packages and counts the rest; add `--verbose` to list protected packages and packages without a rule as well. The exports still hold every package. `--tier` and `--package` print the tier counts and the plan, not the full listing. On a terminal a long description is cut at the window edge
+- CLI: the interactive menu is grouped into Scan, Debloat, Restore and Connection, in two columns when the terminal is wide enough. The option keys are unchanged
+- CLI: "Restore from a backup" in the menu uses the picker. Every package of the snapshot starts selected, so Enter restores all of it
 - Bridge: starts the adb server in the background when it launches
 
 ### Fixed

@@ -79,16 +79,17 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 ### Step 3: Choose Your Action from the Menu
 
 From the interactive menu:
-- Press **`1`** to **Scan & Audit** your phone (classifies all installed apps into Safety Tiers).
+- Press **`1`** to **Scan & Audit** your phone (classifies all installed apps into Safety Tiers and lists the Tier 1-3 ones).
 - Press **`2`** to **Dry-Run Simulate Tier 1** (simulates removal without making any device changes).
-- Press **`3`** to **Safely Debloat Tier 1** (disables carrier apps, preloaded bloatware, ad daemons, telemetry, and OEM extras like Bixby and AR Emoji).
-- Press **`4`** to **Deep Debloat Tier 2** (disables optional features such as wallets, Samsung Pass, DeX, theme stores, Digital Wellbeing, and OEM accounts/cloud).
-- Press **`5`** to **Extreme Debloat Tier 3** (disables the Transsion OTA updater, the only Tier 3 rule; this stops system updates).
-- Press **`p`** to **Pick Packages** (tick the apps you want from a numbered checklist, then disable or uninstall only those).
+- Press **`3`** to **Safely Debloat Tier 1** (carrier apps, preloaded bloatware, ad daemons, telemetry, and OEM extras like Bixby and AR Emoji).
+- Press **`4`** to **Deep Debloat Tier 2** (optional features such as wallets, Samsung Pass, DeX, theme stores, Digital Wellbeing, and OEM accounts/cloud).
+- Press **`5`** to **Extreme Debloat Tier 3** (the Transsion OTA updater, the only Tier 3 rule; this stops system updates).
+- Options `3`, `4` and `5` ask whether to **disable** (the default, reversible) or **uninstall**, then show the plan and ask for confirmation.
+- Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those).
 - Press **`6`** to **Export for AI** (creates a JSON device profile for Claude, ChatGPT, or Cursor).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
 - Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores everything, or untick the apps to leave as they are).
-- Press **`9`** to **Restore Single Package** (re-enables/reinstalls any single app).
+- Press **`9`** to **Pick Packages to Restore** (lists the apps that are disabled or uninstalled; tick the ones to bring back).
 - Press **`w`** to **Connect via Wireless ADB (Wi-Fi)** (debloat without USB cable).
 
 The launchers also accept the engine's flags directly, for example:
