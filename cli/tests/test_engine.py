@@ -231,3 +231,79 @@ class TestBridgeFlag(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPicker(EngineTestCase):
+    ROWS = ({"name": "com.b.two", "tier": 2, "note": "Wallet"}, {"name": "com.a.one", "tier": 1, "note": "Store"},
+            {"name": "com.c.three", "tier": 1, "note": ""}, {"name": "com.z.norule", "tier": 0, "note": "", "listed": False})
+
+    def pick(self, *answers, rows=None, **kwargs):
+        with patch("builtins.input", side_effect=list(answers)), patch("sys.stdout", io.StringIO()) as out:
+            chosen = eng.Picker(rows or self.ROWS, "Pick", **kwargs).run()
+        return chosen, out.getvalue()
+
+    def test_parse_selection(self):
+        self.assertEqual(eng.parse_selection("1, 3 5-7", 9), [0, 2, 4, 5, 6])
+        self.assertEqual(eng.parse_selection("2,2", 9), [1])
+        for bad in ("0", "10", "4-2", "x", "1-"):
+            with self.assertRaises(ValueError):
+                eng.parse_selection(bad, 9)
+
+    def test_rows_are_numbered_by_tier_then_name(self):
+        # 1 com.a.one, 2 com.c.three (Tier 1), 3 com.b.two (Tier 2), 4 com.z.norule (search only)
+        self.assertEqual(self.pick("1,3", "")[0], ["com.a.one", "com.b.two"])
+
+    def test_number_toggles_and_tier_toggles(self):
+        self.assertEqual(self.pick("1-3", "2", "")[0], ["com.a.one", "com.b.two"])
+        self.assertEqual(self.pick("t1", "")[0], ["com.a.one", "com.c.three"])
+        self.assertEqual(self.pick("1", "t1", "t1", "")[0], [])  # partly selected tier: select all, then clear
+
+    def test_all_and_none_apply_to_the_rows_shown(self):
+        self.assertEqual(self.pick("a", "")[0], ["com.a.one", "com.c.three", "com.b.two"])
+        self.assertEqual(self.pick("a", "/wallet", "n", "")[0], ["com.a.one", "com.c.three"])
+
+    def test_package_without_rule_is_found_by_search_only(self):
+        chosen, out = self.pick("/norule", "a", "")
+        self.assertEqual(chosen, ["com.z.norule"])
+        self.assertEqual(out.count("com.z.norule"), 1)  # absent from the first listing
+
+    def test_cancel_bad_input_and_preselection(self):
+        self.assertIsNone(self.pick("1", "q")[0])
+        chosen, out = self.pick("9", "bogus", "")
+        self.assertEqual(chosen, [])
+        self.assertIn("outside 1-4", out)
+        self.assertEqual(self.pick("", selected=["com.b.two"])[0], ["com.b.two"])
+
+    def test_pick_packages_runs_only_the_chosen_package(self):
+        engine = self.make_engine(dry_run=True)
+        with patch("builtins.input", side_effect=["1", "", "u"]), patch("sys.stdout", io.StringIO()) as out:
+            report = engine.pick_packages()
+        self.assertEqual((report["action"], report["planned"]), ("uninstall", [BLOAT]))
+        self.assertNotIn(CRITICAL, out.getvalue())
+        self.assertEqual(self.mutating(), [])
+
+    def test_pick_packages_cancel_changes_nothing(self):
+        engine = self.make_engine()
+        for answers in (["q"], [""], ["1", "", "x"]):
+            with patch("builtins.input", side_effect=answers), patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+                self.assertTrue(engine.pick_packages()["cancelled"])
+        self.assertEqual(self.mutating(), [])
+
+    def test_pick_flag_needs_a_terminal(self):
+        with patch.object(eng.DebloatEngine, "_tty", return_value=False), patch("sys.stderr", io.StringIO()) as err, \
+                self.assertRaises(SystemExit):
+            eng.main(["--pick"])
+        self.assertIn("--pick needs a terminal", err.getvalue())
+
+    def test_interactive_restore_passes_only_the_chosen_packages(self):
+        engine = self.make_engine()
+        snap = self.tmp / "snap.json"
+        engine.list_backups = MagicMock(return_value=[{"name": "snap.json", "path": str(snap), "device": {}, "package_count": 2, "created_at": ""}])
+        engine.snapshot_mgr.load = MagicMock(return_value={"packages": [{"name": BLOAT, "tier": 1}, {"name": NORULE}]})
+        engine.restore = MagicMock()
+        for answers, expected in ((["", ""], {}), (["", "2", ""], {"selected_pkgs": [BLOAT]}), (["", "q"], None)):
+            engine.restore.reset_mock()
+            with patch("builtins.input", side_effect=answers), patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+                engine._interactive_restore()
+            if expected is None: engine.restore.assert_not_called()
+            else: engine.restore.assert_called_once_with(str(snap), action="auto", **expected)

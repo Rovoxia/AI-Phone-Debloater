@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
+- CLI: package picker. Menu option `p` or `--pick` shows the phone's known bloat as a numbered checklist grouped by tier. Toggle rows by number or range (`1,3,5-8`), a whole tier (`t1`), or all rows shown (`a`/`n`); `/text` searches every package, including those without a rule. Critical packages are never listed. `--tier N` limits the list to one tier and `--action` skips the action question. The plan, confirmation, snapshot and `--dry-run` work as for `--package`
 - Web app, Wi-Fi through the local bridge: besides QR pairing, pair with the six-digit pairing code (IP address, pairing port, code), connect to an already paired phone by IP address and connect port, and list the phones that adb's mDNS discovery finds. When QR or code pairing succeeds but the phone announces no connect port, the page asks for the connect port and finishes the connection
 - Web app: when several devices are listed, the page shows a list to choose from instead of a browser prompt box; a single ready phone is opened automatically
 - Web app: the bridge's session token can be pasted into a form on the page when the bridge asks for it
@@ -18,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
+- CLI: "Restore from backup" in the menu uses the same checklist. Every package of the snapshot starts selected, so Enter restores all of it
 - Bridge: starts the adb server in the background when it launches
 
 ### Fixed

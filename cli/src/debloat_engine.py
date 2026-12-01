@@ -223,6 +223,110 @@ def ask(prompt: str) -> str:
     except EOFError:
         raise DebloatError("No interactive input available (stdin closed). Use command-line flags (e.g. --serial, --yes).") from None
 
+def parse_selection(text, count):
+    """'1,3 5-8' -> 0-based row indices, in the order given. ValueError names the first bad token."""
+    picked = []
+    for token in re.split(r"[,\s]+", text.strip()):
+        if not token: continue
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", token)
+        if not m: raise ValueError(f"'{token}' is not a number or a range")
+        lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
+        if not 1 <= lo <= hi <= count: raise ValueError(f"'{token}' is outside 1-{count}")
+        picked.extend(range(lo - 1, hi))
+    return list(dict.fromkeys(picked))
+
+class Picker:
+    """Numbered checklist for the terminal.
+
+    Rows are dicts with "name", "tier" (1-3, anything else is grouped last) and "note".
+    A row keeps its number for the whole session. The list is printed once and again only
+    on request, so each toggle prints a single status line instead of the whole list.
+    Rows with "listed": False appear only in search results.
+    """
+    GROUPS = ("Other", "Tier 1 - Safe", "Tier 2 - Advanced", "Tier 3 - Extreme")  # indexed by tier
+    HELP = ("  1,3,5-8  toggle rows     t1 t2 t3  toggle a tier     a / n  all / none of the rows shown\n"
+            "  /text    search          l         show the list     s      show the selection\n"
+            "  Enter    done            q         cancel            ?      this help")
+
+    def __init__(self, rows, title, selected=()):
+        self.rows = sorted(rows, key=lambda r: (self._group(r) or 9, r["name"]))
+        self.title = title
+        names = set(selected)
+        self.selected = {i for i, r in enumerate(self.rows) if r["name"] in names}
+        self.listed = [i for i, r in enumerate(self.rows) if r.get("listed", True)]
+        self.view = self.listed
+
+    @staticmethod
+    def _group(row):
+        return row.get("tier") if row.get("tier") in (1, 2, 3) else 0
+
+    def _status(self):
+        print(f"  {bold(str(len(self.selected)))} selected")
+
+    def _render(self, view=None):
+        if view is not None: self.view = view
+        width = shutil.get_terminal_size((100, 24)).columns
+        digits = len(str(len(self.rows)))
+        name_w = min(max((len(self.rows[i]["name"]) for i in self.view), default=0), 48)
+        note_w = max(width - (name_w + digits + 12), 0)
+        group = None
+        for i in self.view:
+            row = self.rows[i]
+            if self._group(row) != group:
+                group = self._group(row)
+                print(f"\n  {bold(self.GROUPS[group])}")
+            mark = green("[x]") if i in self.selected else dim("[ ]")
+            note = str(row.get("note") or "")
+            if len(note) > note_w: note = note[:max(note_w - 3, 0)] + "..." if note_w > 3 else ""
+            print(f"    {mark} {i + 1:>{digits}}  {row['name']:<{name_w}}  {dim(note)}".rstrip())
+        print()
+        self._status()
+
+    def _toggle(self, indices):
+        """Select the rows, or clear them when all are already selected."""
+        indices = set(indices)
+        if indices and indices <= self.selected: self.selected -= indices
+        else: self.selected |= indices
+
+    def run(self):
+        """Names of the selected rows; None when cancelled."""
+        if not self.rows: return []
+        print(f"\n{bold(self.title)}")
+        self._render()
+        print(dim(self.HELP))
+        while True:
+            try:
+                cmd = ask("pick> ").strip()
+            except KeyboardInterrupt:
+                print()
+                return None
+            low = cmd.lower()
+            if not cmd: return [r["name"] for i, r in enumerate(self.rows) if i in self.selected]
+            if low == "q": return None
+            if low == "?": print(dim(self.HELP)); continue
+            if low == "l": self._render(self.listed); continue
+            if low == "s":
+                if self.selected: self._render(sorted(self.selected))
+                else: self._status()
+                continue
+            if cmd.startswith("/"):
+                text = cmd[1:].strip().lower()
+                found = [i for i, r in enumerate(self.rows) if text in r["name"].lower() or text in str(r.get("note") or "").lower()]
+                if found: self._render(found)
+                else: print(f"  No package matches '{cmd[1:].strip()}'.")
+                continue
+            if low == "a": self.selected |= set(self.view)
+            elif low == "n": self.selected -= set(self.view)
+            elif low in ("t1", "t2", "t3"):
+                self._toggle(i for i in self.listed if self.rows[i].get("tier") == int(low[1]))
+            else:
+                try:
+                    for i in parse_selection(cmd, len(self.rows)): self._toggle([i])
+                except ValueError as exc:
+                    print(f"  {exc}. Enter ? for help.")
+                    continue
+            self._status()
+
 def run_cmd(cmd, timeout=30.0, check=False, capture=True, env=None):
     full_env = os.environ.copy()
     if env: full_env.update(env)
@@ -866,7 +970,7 @@ class DebloatEngine:
         self._rules_loaded = True
         self.logger.ok(f"Rules loaded ({len(self.rules.loaded_files)} file(s){', OEM: ' + mfr if mfr else ''})")
 
-    def scan(self):
+    def scan(self, show=True):
         self.ensure_ready()
         self.logger.section("Scanning installed packages")
         with Progress(self.logger, "Querying package manager"):
@@ -880,7 +984,7 @@ class DebloatEngine:
             results.append({"name": name, "enabled": name in enabled_set, "installed_any_user": True, "tier": tier, "reason": reason, "source": source, "critical": self.rules.is_critical(name)})
         results.sort(key=lambda p: (-p["tier"], p["name"]))
         self.last_scan = results
-        self._print_scan(results)
+        if show: self._print_scan(results)
         return results
 
     def _print_scan(self, results):
@@ -1005,6 +1109,39 @@ class DebloatEngine:
         report = self.execute_plan(pkgs, action=action, packages_meta=results, **kwargs)
         report["failed"] += missing
         return report
+
+    def pick_packages(self, tier=None, action=None, **kwargs):
+        """Choose packages from a checklist of this phone's packages, then run the plan on them."""
+        report = {"action": action or "disable", "total": 0, "dry_run": self.dry_run, "cancelled": True,
+                  "executed": [], "failed": [], "skipped_protected": []}
+        results = self.scan(show=False)
+        rows = []
+        for p in results:
+            if p["critical"] or (tier and p["tier"] != tier): continue
+            name = (self.rules.safe.get(p["name"]) or {}).get("name") or (p["reason"] if p["tier"] else "")
+            note = name if p["enabled"] else f"disabled{' | ' + name if name else ''}"
+            # Packages without a rule stay out of the list: they are reachable by search only.
+            rows.append({"name": p["name"], "tier": p["tier"], "note": note, "listed": bool(p["tier"])})
+        if not any(r["listed"] for r in rows):
+            self.logger.info(f"No known bloat found{f' in Tier {tier}' if tier else ''}; nothing to pick.")
+            return {**report, "cancelled": False}
+        chosen = Picker(rows, f"Pick packages to debloat - {self.device.summary()}").run()
+        if not chosen:
+            self.logger.warning("Cancelled; no changes made." if chosen is None else "Nothing selected; no changes made.")
+            return report
+        if not action:
+            answer = ask("Action: [d]isable (default, reversible) or [u]ninstall? ").strip().lower()
+            if answer not in ("", "d", "disable", "u", "uninstall"):
+                self.logger.warning("Unknown action; no changes made.")
+                return report
+            action = "uninstall" if answer.startswith("u") else "disable"
+        enabled = {p["name"] for p in results if p["enabled"]}
+        pkgs = [n for n in chosen if action == "uninstall" or n in enabled]
+        tiers = {p["name"]: p["tier"] for p in results}
+        for name in chosen:
+            if name not in pkgs: self.logger.info(f"Already disabled, skipped: {name}")
+            elif not tiers[name]: self.logger.warning(f"No rule for {name}; applying {action} only because you picked it.")
+        return self.execute_plan(pkgs, action=action, packages_meta=results, **kwargs)
 
     def export_scan(self, results, out_path=None):
         if out_path:
@@ -1140,26 +1277,19 @@ class DebloatEngine:
             self.logger.warning("Invalid selection.")
             return
         data = self.snapshot_mgr.load(Path(target))
-        pkgs = [p for p in data.get("packages", []) if isinstance(p, dict)]
-        print(f"\nPackages in snapshot ({len(pkgs)}):")
-        for p_idx, p_entry in enumerate(pkgs, 1):
-            print(f"  [{p_idx}] {p_entry.get('name')} (Tier {p_entry.get('tier', '?')}) — {p_entry.get('reason', '')}")
-        print("\nRestore options:")
-        print("  [a] Restore ALL packages")
-        print("  [s] Select specific packages by number (e.g. 1,3,5)")
-        sub_sel = ask("Choose option [a/s] (default 'a'): ").strip().lower()
-        if sub_sel == "s":
-            nums_str = ask("Enter package numbers separated by comma: ").strip()
-            chosen_indices = [int(n.strip()) - 1 for n in nums_str.split(",") if n.strip().isdigit()]
-            chosen_pkgs = [pkgs[i].get("name") for i in chosen_indices if 0 <= i < len(pkgs)]
-            if chosen_pkgs:
-                self.restore(target, action="auto", selected_pkgs=chosen_pkgs)
-            else:
-                self.logger.warning("No valid packages selected.")
-        elif sub_sel in ("", "a"):
+        rows = [{"name": p["name"], "tier": p.get("tier"), "note": p.get("reason", "")}
+                for p in data.get("packages", []) if isinstance(p, dict) and isinstance(p.get("name"), str)]
+        if not rows:
+            self.logger.warning("Snapshot lists no packages; nothing restored.")
+            return
+        # Everything starts selected: Enter restores the whole snapshot.
+        chosen = Picker(rows, f"Pick packages to restore - {Path(target).name}", selected=[r["name"] for r in rows]).run()
+        if not chosen:
+            self.logger.warning("Cancelled; nothing restored." if chosen is None else "Nothing selected; nothing restored.")
+        elif len(chosen) == len(rows):
             self.restore(target, action="auto")
         else:
-            self.logger.warning("Invalid option; nothing restored.")
+            self.restore(target, action="auto", selected_pkgs=chosen)
 
     def interactive(self):
         self.logger.header(f"AI-Phone-Debloater v{__version__} — Interactive Mode")
@@ -1176,6 +1306,7 @@ class DebloatEngine:
             print(f"{bold('3')}  Debloat Tier 1 (disable)")
             print(f"{bold('4')}  Debloat Tier 2 (disable)")
             print(f"{bold('5')}  Debloat Tier 3 (disable)")
+            print(f"{bold('p')}  Pick packages to debloat")
             print(f"{bold('6')}  Export profile for AI")
             print(f"{bold('7')}  List backups")
             print(f"{bold('8')}  Restore from backup")
@@ -1202,6 +1333,7 @@ class DebloatEngine:
                 elif choice == "3": self.debloat_tier(1, action="disable", require_confirm=True, auto_snapshot=True)
                 elif choice == "4": self.debloat_tier(2, action="disable", require_confirm=True, auto_snapshot=True)
                 elif choice == "5": self.debloat_tier(3, action="disable", require_confirm=True, auto_snapshot=True)
+                elif choice.lower() == "p": self.pick_packages(require_confirm=True, auto_snapshot=True)
                 elif choice == "6": self.export_for_ai()
                 elif choice == "7":
                     backups = self.list_backups()
@@ -1265,7 +1397,10 @@ def build_parser():
     p.add_argument("--interactive", "-i", action="store_true", help="Interactive menu (default when no action is given)")
     p.add_argument("--scan", "-s", action="store_true", help="Scan and classify installed packages")
     p.add_argument("--tier", type=int, choices=[1, 2, 3], help="Target safety tier (1=Safe, 2=Advanced, 3=Extreme)")
-    p.add_argument("--action", choices=["disable", "uninstall"], default=None, help="Debloat action for --tier/--package (default: disable)")
+    p.add_argument("--action", choices=["disable", "uninstall"], default=None,
+                   help="Debloat action for --tier/--package (default: disable); with --pick, skips the action question")
+    p.add_argument("--pick", action="store_true",
+                   help="Choose packages from a checklist in the terminal; with --tier, lists only that tier")
     p.add_argument("--package", action="append", default=[], metavar="NAME",
                    help="Limit the plan to this package (repeatable); with --tier, only if it is in that tier. Critical packages are refused")
     p.add_argument("--user", type=user_id, default=0, metavar="N",
@@ -1297,13 +1432,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     export_path = args.export_json if isinstance(args.export_json, str) else None
     export = bool(args.export_json)
-    if args.restore and (args.tier or args.package or args.scan or export):
-        parser.error("--restore cannot be combined with --scan/--tier/--package/--export-json")
-    if args.action and not (args.tier or args.package):
-        parser.error("--action requires --tier or --package")
+    if args.restore and (args.tier or args.package or args.pick or args.scan or export):
+        parser.error("--restore cannot be combined with --scan/--tier/--package/--pick/--export-json")
+    if args.action and not (args.tier or args.package or args.pick):
+        parser.error("--action requires --tier, --package or --pick")
+    if args.pick and args.package:
+        parser.error("--pick cannot be combined with --package")
+    if args.pick and not DebloatEngine._tty():
+        parser.error("--pick needs a terminal; use --package NAME instead")
     if args.allow_origin and not args.bridge:
         parser.error("--allow-origin requires --bridge")
-    has_action = bool(args.scan or args.tier or args.package or args.restore or args.list_snapshots or export or args.diagnostics
+    has_action = bool(args.scan or args.tier or args.package or args.pick or args.restore or args.list_snapshots or export or args.diagnostics
                       or args.qr_pair or args.switch_transport or args.bridge)
     if not has_action and not args.interactive and not DebloatEngine._tty():
         parser.error("no action given and stdin is not a terminal; use --scan, --tier N, --package NAME, --diagnostics, --qr-pair, --bridge, "
@@ -1344,9 +1483,11 @@ def main(argv=None):
         if args.restore:
             report = engine.restore(None if args.restore is True else args.restore)
             return 1 if report["failed"] else 0
-        if args.tier or args.package:
+        if args.tier or args.package or args.pick:
             plan = {"action": args.action or "disable", "auto_snapshot": not args.no_backup}
-            report = engine.debloat_packages(args.package, tier=args.tier, **plan) if args.package else engine.debloat_tier(args.tier, **plan)
+            if args.pick: report = engine.pick_packages(tier=args.tier, **{**plan, "action": args.action})
+            elif args.package: report = engine.debloat_packages(args.package, tier=args.tier, **plan)
+            else: report = engine.debloat_tier(args.tier, **plan)
             if export and engine.last_scan is not None:
                 engine.export_scan(engine.last_scan, export_path)
             return 1 if (report.get("failed") or report.get("cancelled")) else 0
