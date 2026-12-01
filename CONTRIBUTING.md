@@ -80,10 +80,10 @@ python cli/sync_version.py --check   # after changing VERSION, run: python cli/s
 python -m unittest discover -s cli/tests -k test_package_validation
 
 # 3. Compile Python Sources (Syntax & type checking)
-python -m py_compile cli/src/debloat_engine.py cli/src/bridge_server.py cli/tests/validate_rules.py cli/tests/test_connection.py cli/tests/test_bridge_server.py
+python -m compileall -q cli
 
 # 4. Lint Python (ruff, same command as CI)
-pip install ruff==0.17.6 && ruff check cli/src/debloat_engine.py cli/tests/
+pip install ruff==0.17.6 && ruff check cli
 
 # 5. Test CLI Engine Simulation
 python cli/src/debloat_engine.py --help
