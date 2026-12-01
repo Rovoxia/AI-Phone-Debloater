@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 AI-Phone-Debloater — Device Identity Verification Subsystem
 ===========================================================
@@ -98,10 +97,7 @@ class DeviceIdentityManager:
             return True
 
         # Physical ID match (e.g. ro.serialno matched on both USB and Wi-Fi)
-        if dev1.physical_id and dev2.physical_id and dev1.physical_id == dev2.physical_id:
-            return True
-
-        return False
+        return bool(dev1.physical_id and dev1.physical_id == dev2.physical_id)
 
     def verify_consistency(self, target: DeviceInfo) -> tuple[bool, str]:
         """

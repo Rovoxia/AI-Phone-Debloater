@@ -11,7 +11,7 @@ set "STEP=1"
 
 :: --- Step 1: Python Syntax Compile ---
 echo [%STEP%] Compiling Python sources...
-python -m py_compile cli\src\debloat_engine.py cli\tests\validate_rules.py cli\tests\test_connection.py
+python -m compileall -q cli
 if %ERRORLEVEL% neq 0 (
     echo [FAIL] Python syntax check failed!
     set /a FAIL_COUNT+=1
@@ -27,7 +27,7 @@ where ruff >nul 2>&1
 if %ERRORLEVEL% neq 0 (
     echo [WARN] ruff not found on PATH - skipping lint. Install with: pip install ruff
 ) else (
-    ruff check cli/src/debloat_engine.py cli/tests/
+    ruff check cli
     if !ERRORLEVEL! neq 0 (
         echo [FAIL] Ruff linter found errors!
         set /a FAIL_COUNT+=1

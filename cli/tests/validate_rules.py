@@ -2,12 +2,25 @@
 """
 Validation script for AI-Phone-Debloater JSON rules.
 Verifies JSON syntax, structure, and ensures zero collisions with the critical OS blacklist.
+A package may appear in one rule file only; a second entry is an error, and the message
+says so when the two entries also disagree on the tier.
 Cross-platform: works identically on Windows, Linux, and macOS.
 """
 
 import json
 import sys
 from pathlib import Path
+
+
+def duplicate_error(pkg, first, second) -> str:
+    """Error text for a package listed twice. `first` and `second` are (file name, tier)."""
+    (first_file, first_tier), (second_file, second_tier) = first, second
+    where = "within" if first_file == second_file else f"also in {first_file} and"
+    message = f"DUPLICATE: {pkg} {where} {second_file}"
+    if isinstance(first_tier, int) and isinstance(second_tier, int) and first_tier != second_tier:
+        # The engine keeps the entry it loads last, so the tier a user gets would depend on file order.
+        message += f" (TIER CONFLICT: Tier {first_tier} in {first_file}, Tier {second_tier} in {second_file})"
+    return message
 
 
 def main() -> int:
@@ -44,7 +57,7 @@ def main() -> int:
     hard_crit = set(importlib.import_module("debloat_engine").HARDCRITICAL_PACKAGES)
 
     errors = []
-    seen = {}  # package -> file name
+    seen = {}  # package -> (file name, tier) of its first entry
     for r in rules:
         try:
             with open(r, "r", encoding="utf-8") as f:
@@ -68,16 +81,14 @@ def main() -> int:
                 errors.append(f"{r.name}[{idx}]: Missing 'package' field")
 
             pkg = entry.get("package")
-            if r != critical_file:
-                tier = entry.get("tier")
-                if type(tier) is not int or tier not in (1, 2, 3):
-                    errors.append(f"{r.name}[{idx}] ({pkg}): invalid tier {tier!r} (must be 1, 2 or 3)")
+            tier = entry.get("tier")
+            if r != critical_file and (type(tier) is not int or tier not in (1, 2, 3)):
+                errors.append(f"{r.name}[{idx}] ({pkg}): invalid tier {tier!r} (must be 1, 2 or 3)")
             if pkg is not None:
                 if pkg in seen:
-                    where = "within" if seen[pkg] == r.name else "also in " + seen[pkg] + " and"
-                    errors.append(f"DUPLICATE: {pkg} {where} {r.name}")
+                    errors.append(duplicate_error(pkg, seen[pkg], (r.name, tier)))
                 else:
-                    seen[pkg] = r.name
+                    seen[pkg] = (r.name, tier)
             if r != critical_file and pkg in hard_crit:
                 errors.append(f"HARDCRITICAL COLLISION: {pkg} in {r.name} is in engine HARDCRITICAL_PACKAGES (silently dropped)!")
             if r != critical_file and pkg in crit_pkgs:

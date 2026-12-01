@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 AI-Phone-Debloater — Wireless TCP/IP Transport Handler
 ======================================================

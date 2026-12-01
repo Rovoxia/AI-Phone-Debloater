@@ -138,7 +138,7 @@ If a user insists on a blacklisted package, the answer is still no: critical pac
 | You uninstalled with `-k` and want data back | `pm uninstall -k --user 0 <pkg>` | Reinstall for user 0; `/data/user/0/<pkg>` is preserved so the app resumes with accounts/settings |
 | You disabled something and the UI broke | A system UI component was disabled | Boot into safe mode or use `adb shell cmd package enable <pkg>` / `install-existing` |
 | The phone won't boot | Should not happen — `/system` is never touched | If it does, it is unrelated to this tool; use your OEM's recovery / factory image |
-| You want to undo everything | Multiple packages debloated | Restore from a snapshot via `--restore <SNAPSHOT>` (single packages: interactive menu option `9`, Restore single package), or re-apply a saved plan in reverse |
+| You want to undo everything | Multiple packages debloated | Restore from a snapshot via `--restore <SNAPSHOT>` (single packages: interactive menu option `9`, Pick packages to restore), or re-apply a saved plan in reverse |
 
 ### Emergency rollback commands
 
