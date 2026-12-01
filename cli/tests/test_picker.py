@@ -69,6 +69,18 @@ class TestChecklist(unittest.TestCase):
         self.assertFalse(self.list.toggle_group("9"))
         self.assertEqual(self.list.group_keys(), ["1", "2"])
 
+    def test_toggle_group_never_touches_a_row_that_is_not_shown(self):
+        self.list.view = self.list.matches("three")
+        self.assertTrue(self.list.toggle_group("1"))
+        self.assertEqual(self.list.names(), ["com.c.three"])  # com.a.one is Tier 1 too, but filtered out
+        self.assertFalse(self.list.toggle_group("2"))  # no Tier 2 row on screen
+
+    def test_selected_search_only_row_stays_in_the_default_view(self):
+        self.list.toggle(self.list.matches("norule"))
+        self.assertEqual(self.list.matches(""), [0, 1, 2, 3])
+        self.list.toggle([3])
+        self.assertEqual(self.list.matches(""), [0, 1, 2])
+
     def test_search_reaches_unlisted_rows_and_notes(self):
         self.assertEqual(self.list.matches("NORULE"), [3])
         self.assertEqual(self.list.matches("wallet"), [2])
@@ -89,20 +101,46 @@ class TestChecklist(unittest.TestCase):
 
 class TestKeyDecoding(unittest.TestCase):
     def test_arrows_and_navigation_keys(self):
-        self.assertEqual(pk.decode_keys(b"\x1b[A\x1b[B\x1bOA\x1bOB"), ["up", "down", "up", "down"])
-        self.assertEqual(pk.decode_keys(b"\x1b[5~\x1b[6~\x1b[H\x1b[F\x1b[1~\x1b[4~"), ["pgup", "pgdn", "home", "end", "home", "end"])
-        self.assertEqual(pk.decode_keys(b"\x1b[1;5B"), ["down"])  # Ctrl+Down is still Down
+        self.assertEqual(pk.decode_keys("\x1b[A\x1b[B\x1bOA\x1bOB"), ["up", "down", "up", "down"])
+        self.assertEqual(pk.decode_keys("\x1b[5~\x1b[6~\x1b[H\x1b[F\x1b[1~\x1b[4~"), ["pgup", "pgdn", "home", "end", "home", "end"])
+        self.assertEqual(pk.decode_keys("\x1b[1;5B"), ["down"])  # Ctrl+Down is still Down
 
     def test_text_and_control_keys(self):
-        self.assertEqual(pk.decode_keys(b"a /\r\n\x7f\x08"), ["a", " ", "/", "enter", "enter", "backspace", "backspace"])
-        self.assertEqual(pk.decode_keys("é".encode()), ["é"])
-        self.assertEqual(pk.decode_keys(b"\x03\x04"), ["interrupt", "esc"])
-        self.assertEqual(pk.decode_keys(b"\t\x00"), [])
+        self.assertEqual(pk.decode_keys("a /\r\n\x7f\x08"), ["a", " ", "/", "enter", "enter", "backspace", "backspace"])
+        self.assertEqual(pk.decode_keys("é"), ["é"])
+        self.assertEqual(pk.decode_keys("\x03\x04"), ["interrupt", "esc"])
+        self.assertEqual(pk.decode_keys("\t\x00\x1a\x1c"), [])  # Tab, NUL, Ctrl+Z, Ctrl+\\: not used
 
     def test_escape_alone_cancels_but_alt_keys_and_unknown_sequences_do_not(self):
-        self.assertEqual(pk.decode_keys(b"\x1b"), ["esc"])
-        self.assertEqual(pk.decode_keys(b"\x1bq"), [])  # Alt+q
-        self.assertEqual(pk.decode_keys(b"\x1b[200~x\x1b[I"), ["x"])  # bracketed paste start, focus event
+        self.assertEqual(pk.decode_keys("\x1b"), ["esc"])
+        self.assertEqual(pk.decode_keys("\x1bq"), [])  # Alt+q
+        self.assertEqual(pk.decode_keys("\x1b[200~x\x1b[I"), ["x"])  # bracketed paste start, focus event
+
+    def test_unfinished_escape_sequences_are_recognised(self):
+        for text in ("\x1b", "x\x1b[", "\x1b[1;5", "\x1b[B\x1bO"):
+            self.assertTrue(pk._UNFINISHED_ESCAPE_RE.search(text), repr(text))
+        for text in ("", "x", "\x1b[B", "\x1b[5~", "\x1bOA", "\x1bq"):
+            self.assertFalse(pk._UNFINISHED_ESCAPE_RE.search(text), repr(text))
+
+    def make_reader(self, *chunks):
+        """A POSIX reader that gets these chunks from its terminal, one per read."""
+        reader = pk._PosixKeys.__new__(pk._PosixKeys)
+        reader.fd, reader.pending = 0, []
+        parts = iter(chunks)
+        reader._read_text = lambda: next(parts)
+        return reader
+
+    def test_escape_sequence_cut_between_two_reads_is_one_key(self):
+        # A burst of keys cut at the read size used to end on a lone ESC (cancel) or leave a stray "1"
+        # (which toggles Tier 1). The reader joins the parts before it decodes them.
+        reader = self.make_reader("\x1b[B\x1b", "[B\x1b[1;", "5B1", "x")
+        with patch("select.select", return_value=([0], [], [])):
+            self.assertEqual([reader.read() for _ in range(5)], ["down", "down", "down", "1", "x"])
+
+    def test_escape_key_is_esc_when_nothing_follows(self):
+        reader = self.make_reader("\x1b", "x")
+        with patch("select.select", return_value=([], [], [])):
+            self.assertEqual([reader.read(), reader.read()], ["esc", "x"])
 
     def test_windows_keys(self):
         self.assertEqual([pk.windows_key("\xe0", code) for code in "HPGOIQ"], ["up", "down", "home", "end", "pgup", "pgdn"])
@@ -110,29 +148,49 @@ class TestKeyDecoding(unittest.TestCase):
         self.assertEqual(pk.windows_key("\xe0", "S"), "")  # Delete: not used
         self.assertEqual([pk.windows_key(ch) for ch in "\r\x1b\x08\x03 a"], ["enter", "esc", "backspace", "interrupt", " ", "a"])
         self.assertEqual(pk.windows_key("\x01"), "")
-        self.assertEqual((pk.windows_key("\xe0"), pk.windows_key("\x00")), ("à", ""))  # no scan code: the letter, or nothing
 
-    def test_windows_reader_tells_a_navigation_key_from_a_typed_letter(self):
+    def test_windows_reader_reads_the_scan_code_after_a_prefix(self):
         reader = pk._WindowsKeys()
-        typed = iter(["\xe0", "P", "\xe0", "\x01", "x"])  # Down, then the letter "à", an unused control key, then "x"
-        waiting = iter([True, False])  # is a scan code waiting after each "\xe0"?
+        typed = iter(["\xe0", "P", "\x00", "I", "\xe0", "S", "\x01", "x"])  # Down, PgUp, Delete and Ctrl+A (unused), "x"
         reader._getwch = lambda: next(typed)
-        reader._kbhit = lambda: next(waiting)
-        self.assertEqual([reader.read() for _ in range(3)], ["down", "à", "x"])
+        self.assertEqual([reader.read() for _ in range(3)], ["down", "pgup", "x"])
 
     @unittest.skipUnless(os.name == "posix", "needs a POSIX pseudo-terminal")
     def test_posix_reader_reads_keys_and_restores_the_terminal(self):
+        import signal
         import termios
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
+        # Compare the flags the reader changes; a platform may set others (macOS: PENDIN) when ICANON comes back.
+        flags = termios.ICANON | termios.ECHO
         before = termios.tcgetattr(slave)
+        handler = signal.getsignal(signal.SIGTERM)
         stream = type("Stream", (), {"fileno": staticmethod(lambda: slave)})()
         with pk._PosixKeys(stream) as keys:
-            self.assertFalse(termios.tcgetattr(slave)[3] & termios.ICANON)  # key by key, not line by line
+            inside = termios.tcgetattr(slave)
+            self.assertFalse(inside[3] & flags)  # key by key, no echo
+            off = bytes([os.fpathconf(slave, "PC_VDISABLE")])
+            self.assertEqual((inside[6][termios.VSUSP], inside[6][termios.VQUIT]), (off, off))  # no Ctrl+Z, no Ctrl+\\
+            self.assertIs(signal.getsignal(signal.SIGTERM), pk._exit_on_signal)
             os.write(master, b"\x1b[B x\r")
             self.assertEqual([keys.read() for _ in range(4)], ["down", " ", "x", "enter"])
-        self.assertEqual(termios.tcgetattr(slave), before)
+        after = termios.tcgetattr(slave)
+        self.assertEqual(after[3] & flags, before[3] & flags)
+        self.assertEqual((after[6][termios.VSUSP], after[6][termios.VQUIT]), (before[6][termios.VSUSP], before[6][termios.VQUIT]))
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
+    @unittest.skipUnless(os.name == "posix", "needs a POSIX pseudo-terminal")
+    def test_terminal_is_restored_when_a_signal_ends_the_process(self):
+        import termios
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        stream = type("Stream", (), {"fileno": staticmethod(lambda: slave)})()
+        with self.assertRaises(SystemExit) as ctx, pk._PosixKeys(stream):
+            pk._exit_on_signal(15, None)  # what the SIGTERM handler does while the picker is up
+        self.assertEqual(ctx.exception.code, 143)
+        self.assertTrue(termios.tcgetattr(slave)[3] & termios.ICANON)
 
     @unittest.skipUnless(os.name == "posix", "needs a POSIX file descriptor")
     def test_posix_reader_refuses_a_stream_that_is_not_a_terminal(self):
@@ -178,8 +236,14 @@ class TestKeyUI(unittest.TestCase):
         self.press(ui, "enter", " ")  # Enter keeps the filter; Space toggles the row found
         self.assertEqual(ui.list.names(), ["com.a.one", "com.z.norule"])
         self.assertIsNone(ui.handle("esc"))  # the first Esc clears the filter
-        self.assertEqual((ui.query, ui.list.view), ("", [0, 1, 2]))
+        self.assertEqual((ui.query, ui.list.view), ("", [0, 1, 2, 3]))  # the ticked search-only row stays on screen
+        self.assertIn("com.z.norule", "\n".join(ui.frame(80, 24)))
         self.assertEqual(ui.handle("esc"), ui.CANCEL)
+
+    def test_group_key_acts_on_the_filtered_rows_only(self):
+        ui = self.make()
+        self.press(ui, "/", "t", "h", "r", "e", "e", "enter", "1", "esc")
+        self.assertEqual(ui.list.names(), ["com.c.three"])
 
     def test_typing_takes_letters_that_are_commands_elsewhere(self):
         ui = self.make()
@@ -204,10 +268,20 @@ class TestKeyUI(unittest.TestCase):
     def test_frame_fits_the_terminal(self):
         rows = [pk.Row(f"com.vendor.application.number{i:03d}", i % 2, "A long description of the package " * 4) for i in range(60)]
         ui = self.make(rows)
-        for columns, lines in ((80, 24), (40, 10), (200, 50), (10, 3)):
-            frame = ui.frame(columns, lines)
-            self.assertLessEqual(len(frame), lines)
-            self.assertTrue(all(len(line) < max(columns, 21) for line in frame), (columns, lines))
+        for columns, lines in ((80, 24), (40, 10), (200, 50), (10, 3), (5, 1), (12, 6), (30, 8), (1, 1)):
+            for key in ("down", "/", "z"):  # the list, then the search box, then "No package matches."
+                frame = ui.frame(columns, lines)
+                self.assertLessEqual(len(frame), lines, (columns, lines))
+                self.assertTrue(all(len(line) < max(columns, 2) for line in frame), (columns, lines, frame))
+                ui.handle(key)
+            self.press(ui, "esc")
+
+    def test_tiny_terminal_keeps_the_cursor_row(self):
+        ui = self.make([pk.Row(f"com.app{i:02d}", 0) for i in range(30)])
+        for lines in (1, 2, 3, 4, 5, 6):
+            for step in ("down", "down", "end", "home"):
+                ui.handle(step)
+                self.assertEqual(sum(line.startswith("> ") for line in ui.frame(40, lines)), 1, (lines, step))
 
     def test_scrolling_keeps_the_cursor_on_screen(self):
         rows = [pk.Row(f"com.app{i:02d}", i % 2) for i in range(40)]
@@ -296,6 +370,9 @@ class TestLineMode(unittest.TestCase):
     def test_all_and_none_apply_to_the_rows_shown(self):
         self.assertEqual(self.pick("a", "")[0], ["com.a.one", "com.c.three", "com.b.two"])
         self.assertEqual(self.pick("a", "/wallet", "n", "")[0], ["com.a.one", "com.c.three"])
+        self.assertEqual(self.pick("/three", "g1", "")[0], ["com.c.three"])  # a group key too
+        chosen, out = self.pick("/norule", "4", "l", "")
+        self.assertEqual((chosen, out.count("com.z.norule")), (["com.z.norule"], 2))  # ticked: now part of the list
 
     def test_package_without_rule_is_found_by_search_only(self):
         chosen, out = self.pick("/norule", "a", "")

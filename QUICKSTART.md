@@ -89,7 +89,7 @@ From the interactive menu:
 - Press **`6`** to **Export for AI** (creates a JSON device profile for Claude, ChatGPT, or Cursor).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
 - Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores everything, or untick the apps to leave as they are).
-- Press **`9`** to **Pick Packages to Restore** (lists the apps that are disabled or uninstalled; tick the ones to bring back).
+- Press **`9`** to **Pick Packages to Restore** (lists the apps that are disabled or uninstalled; tick the ones to bring back, then confirm the list).
 - Press **`w`** to **Connect via Wireless ADB (Wi-Fi)** (debloat without USB cable).
 
 The launchers also accept the engine's flags directly, for example:

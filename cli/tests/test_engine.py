@@ -49,9 +49,10 @@ class EngineTestCase(unittest.TestCase):
         self.backups = self.tmp / "backups"
         self.commands: list[str] = []
         self.pm_lists: dict[str, tuple[str, ...]] = {}  # "pm list packages" flag ("-d", "-e", "-u", "" for none) -> output
-        p = patch.dict(os.environ, {"AI_PHONE_DEBLOATER_PICKER": "line"})  # typed commands, also when the tests run in a terminal
-        p.start()
-        self.addCleanup(p.stop)
+        # The same output wherever the tests run: typed picker commands and no colour codes, also in a terminal.
+        for p in (patch.dict(os.environ, {"AI_PHONE_DEBLOATER_PICKER": "line"}), patch.object(eng, "USE_COLOR", False)):
+            p.start()
+            self.addCleanup(p.stop)
         for target in ("ConnectionManager", "ConnectionUI"):
             p = patch.object(eng, target, MagicMock())
             p.start()
@@ -304,6 +305,36 @@ class TestPickFlows(EngineTestCase):
         self.assertFalse(any(BLOAT in c for c in self.mutating()))
         self.assertIn("Tier 1 | Example Bloat", out)  # the note of the row that was not chosen
 
+    def test_pick_restore_asks_before_it_changes_the_phone(self):
+        gone = "com.example.gone"
+        self.pm_lists.update({"-u": (*INSTALLED, gone), "-d": (BLOAT,)})
+        engine = self.make_engine()
+        engine._confirmed = False  # no --yes
+        report, out, _err = self.run_with(["g1", "g2", "", "n"], engine.pick_restore)
+        self.assertTrue(report["cancelled"])
+        self.assertEqual(self.mutating(), [])
+        self.assertIn(f"  - {gone} (uninstalled)", out)  # the exact list is shown before the question
+        self.assertIn(f"  - {BLOAT} (Example Bloat) (disabled)", out)
+        report, _out, _err = self.run_with(["g1", "", "y"], engine.pick_restore)
+        self.assertEqual(report["restored"], [gone])
+
+    def test_pick_restore_dry_run_asks_nothing_and_changes_nothing(self):
+        self.pm_lists["-d"] = (BLOAT,)
+        engine = self.make_engine(dry_run=True)
+        engine._confirmed = False
+        report, _out, _err = self.run_with(["1", ""], engine.pick_restore)
+        self.assertEqual(report["restored"], [BLOAT])
+        self.assertEqual(self.mutating(), [])
+
+    def test_pick_restore_connects_before_the_spinner_starts(self):
+        engine = self.make_engine()
+        order = []
+        engine.ensure_ready = lambda: order.append("ready")
+        with patch.object(eng, "Progress") as progress:
+            progress.return_value.__enter__.side_effect = lambda: order.append("spinner")
+            self.run_with(["q"], engine.pick_restore)
+        self.assertEqual(order[:2], ["ready", "spinner"])
+
     def test_pick_restore_group_key_and_cancel(self):
         self.pm_lists["-d"] = (BLOAT, NORULE)
         engine = self.make_engine()
@@ -356,7 +387,9 @@ class TestExport(EngineTestCase):
     def test_csv_has_one_row_per_package(self):
         engine = self.make_engine()
         path = engine.export_scan(engine.scan(), self.tmp / "out" / "scan.csv", fmt="csv")
-        with path.open(encoding="utf-8", newline="") as fh:
+        self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbfdevice_serial,"))  # byte order mark: Excel reads UTF-8
+        self.assertIn(b"\r\n", path.read_bytes())
+        with path.open(encoding="utf-8-sig", newline="") as fh:
             rows = list(csv.DictReader(fh))
         self.assertEqual(tuple(rows[0]), eng.CSV_COLUMNS)
         by_name = {r["package"]: r for r in rows}
@@ -374,7 +407,7 @@ class TestExport(EngineTestCase):
         engine = self.make_engine()
         results = [{"name": BLOAT, "enabled": True, "tier": 1, "reason": "=HYPERLINK(1)", "source": "x", "critical": False}]
         path = engine.export_scan(results, self.tmp / "scan.csv", fmt="csv")
-        with path.open(encoding="utf-8", newline="") as fh:
+        with path.open(encoding="utf-8-sig", newline="") as fh:
             self.assertEqual(next(csv.DictReader(fh))["reason"], "'=HYPERLINK(1)")
 
     def test_default_file_name_follows_the_format(self):
@@ -392,7 +425,13 @@ class TestExport(EngineTestCase):
         with patch.object(eng, "DebloatEngine", return_value=engine):
             self.assertEqual(eng.main(argv), 0)
         self.assertEqual(len(json.loads(json_path.read_text(encoding="utf-8"))["packages"]), len(INSTALLED))
-        self.assertEqual(len(csv_path.read_text(encoding="utf-8").splitlines()), len(INSTALLED) + 1)
+        self.assertEqual(len(csv_path.read_text(encoding="utf-8-sig").splitlines()), len(INSTALLED) + 1)
+
+    def test_export_abbreviation_still_means_json(self):
+        # "--export" was an unambiguous prefix of --export-json before --export-csv existed.
+        args = eng.build_parser().parse_args(["--scan", "--export", "out.json"])
+        self.assertEqual((args.export_json, args.export_csv), ("out.json", None))
+        self.assertTrue(eng.build_parser().parse_args(["--export-csv"]).export_csv)
 
     def test_export_flags_cannot_be_combined_with_restore(self):
         with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):

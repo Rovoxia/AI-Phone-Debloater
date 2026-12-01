@@ -13,11 +13,14 @@ The module does not import the engine, so it can be tested and reused by itself.
 
 from __future__ import annotations
 
+import codecs
 import importlib.util
 import os
 import re
 import shutil
+import signal
 import sys
+import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -27,7 +30,7 @@ NAME_WIDTH = 48  # longer package ids are printed in full and take the space fro
 
 @dataclass(frozen=True)
 class Group:
-    """A heading in the list. `key` is the digit that toggles every listed row of the group ("" for none)."""
+    """A heading in the list. `key` is the digit that toggles the rows shown of the group ("" for none)."""
     label: str
     key: str = ""
 
@@ -71,8 +74,7 @@ class Checklist:
                 raise ValueError(f"{row.name}: group {row.group} does not exist")
         names = set(selected)
         self.selected = {i for i, r in enumerate(self.rows) if r.name in names}
-        self.listed = [i for i, r in enumerate(self.rows) if r.listed]
-        self.view = list(self.listed)  # the rows on screen
+        self.view = self.default_view()  # the rows on screen
 
     def toggle(self, indices: Iterable[int]) -> None:
         """Select the rows, or clear them when every one is already selected."""
@@ -83,10 +85,17 @@ class Checklist:
             self.selected |= wanted
 
     def toggle_group(self, key: str) -> bool:
-        """Toggle the listed rows of the group with this key. False when no row belongs to it."""
-        members = [i for i in self.listed if self.groups[self.rows[i].group].key == key]
+        """Toggle the rows shown that belong to the group with this key. False when none does.
+
+        Like select_shown() and clear_shown() it never touches a row the user cannot see.
+        """
+        members = [i for i in self.view if self.groups[self.rows[i].group].key == key]
         self.toggle(members)
         return bool(members)
+
+    def default_view(self) -> list[int]:
+        """The listed rows, and every selected row: a row ticked in a search stays visible afterwards."""
+        return [i for i, r in enumerate(self.rows) if r.listed or i in self.selected]
 
     def select_shown(self) -> None:
         self.selected |= set(self.view)
@@ -95,10 +104,10 @@ class Checklist:
         self.selected -= set(self.view)
 
     def matches(self, text: str) -> list[int]:
-        """Rows whose name or note contains the text, unlisted rows included. Empty text: the listed rows."""
+        """Rows whose name or note contains the text, unlisted rows included. Empty text: the default view."""
         text = text.strip().lower()
         if not text:
-            return list(self.listed)
+            return self.default_view()
         return [i for i, r in enumerate(self.rows) if text in r.name.lower() or text in r.note.lower()]
 
     def group_keys(self) -> list[str]:
@@ -153,18 +162,19 @@ _CONTROL_KEYS = {"\r": "enter", "\n": "enter", "\x7f": "backspace", "\x08": "bac
 _CSI_KEYS = {"A": "up", "B": "down", "H": "home", "F": "end", "1~": "home", "7~": "home",
              "4~": "end", "8~": "end", "5~": "pgup", "6~": "pgdn"}
 _ESCAPE_RE = re.compile(r"\x1b(?:\[([0-9;]*)([A-Za-z~])|O([A-Za-z]))")
+_UNFINISHED_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-9;]*|O)?\Z")  # ESC, "ESC [", "ESC [ 1 ; 5" or "ESC O" at the end
 _WINDOWS_SCAN = {"H": "up", "P": "down", "G": "home", "O": "end", "I": "pgup", "Q": "pgdn"}
 _WINDOWS_PREFIXES = ("\x00", "\xe0")
 _STEPS = {"up": -1, "k": -1, "down": 1, "j": 1}
 
 
-def decode_keys(data: bytes) -> list[str]:
-    """Key names for the bytes of one terminal read.
+def decode_keys(text: str) -> list[str]:
+    """Key names for terminal input.
 
     A key is "up", "down", "pgup", "pgdn", "home", "end", "enter", "esc", "backspace",
     "interrupt" or one printable character. Unknown escape sequences and Alt combinations are dropped.
+    The text must not end inside an escape sequence: see _UNFINISHED_ESCAPE_RE.
     """
-    text = data.decode("utf-8", errors="ignore")
     keys: list[str] = []
     pos = 0
     while pos < len(text):
@@ -188,12 +198,9 @@ def decode_keys(data: bytes) -> list[str]:
 
 
 def windows_key(first: str, second: str = "") -> str:
-    """Key name for msvcrt.getwch() output. "" when the key is not one the picker uses.
-
-    A navigation key arrives as a "\\x00" or "\\xe0" prefix and a scan code (`second`). "\\xe0" is
-    also the letter "à", which arrives with nothing after it.
-    """
-    if first in _WINDOWS_PREFIXES and second:
+    """Key name for msvcrt.getwch() output; `second` is the scan code that follows a "\\x00" or
+    "\\xe0" prefix. "" when the key is not one the picker uses."""
+    if first in _WINDOWS_PREFIXES:
         return _WINDOWS_SCAN.get(second, "")
     if first in _CONTROL_KEYS:
         return _CONTROL_KEYS[first]
@@ -204,13 +211,21 @@ class KeyModeUnavailable(Exception):
     """The terminal refused key-by-key input; the caller falls back to line mode."""
 
 
+def _exit_on_signal(signum, _frame):
+    raise SystemExit(128 + signum)  # unwinds through the context managers, so the terminal is restored
+
+
 class _PosixKeys:
     """Key-by-key input from a Unix terminal. Restores the terminal mode on exit."""
+
+    ESCAPE_WAIT = 0.05  # seconds to wait for the rest of an escape sequence
 
     def __init__(self, stream):
         self.fd = stream.fileno()
         self.pending: list[str] = []
         self._saved = None
+        self._handlers: dict[int, object] = {}
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
 
     def __enter__(self):
         import termios
@@ -218,27 +233,52 @@ class _PosixKeys:
         try:
             self._saved = termios.tcgetattr(self.fd)
             tty.setcbreak(self.fd)  # no echo, no line buffering; Ctrl+C still raises KeyboardInterrupt
-        except (termios.error, OSError) as exc:
+            # Ctrl+Z and Ctrl+\ would stop or kill the process with the alternate screen still up: switch them off.
+            attrs = termios.tcgetattr(self.fd)
+            off = bytes([os.fpathconf(self.fd, "PC_VDISABLE")])
+            for name in ("VSUSP", "VDSUSP", "VQUIT"):
+                if hasattr(termios, name):
+                    attrs[6][getattr(termios, name)] = off
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, attrs)
+        except (termios.error, OSError, ValueError) as exc:
+            self._restore()
             raise KeyModeUnavailable(str(exc)) from exc
+        if threading.current_thread() is threading.main_thread():  # signal handlers belong to the main thread
+            for signum in (signal.SIGTERM, signal.SIGHUP):
+                self._handlers[signum] = signal.signal(signum, _exit_on_signal)
         return self
 
     def __exit__(self, *exc):
+        for signum, handler in self._handlers.items():
+            if handler is not None:  # None: the old handler was not set from Python and cannot be put back
+                signal.signal(signum, handler)
+        self._handlers.clear()
+        self._restore()
+
+    def _restore(self) -> None:
         import termios
         if self._saved is not None:
             try:
                 termios.tcsetattr(self.fd, termios.TCSADRAIN, self._saved)
             except (termios.error, OSError):
                 pass  # the terminal is gone; there is nothing left to restore
+            self._saved = None
+
+    def _read_text(self) -> str:
+        data = os.read(self.fd, 1024)
+        if not data:
+            raise EOFError
+        return self._decoder.decode(data)
 
     def read(self) -> str:
         import select
         while not self.pending:
-            data = os.read(self.fd, 64)
-            if not data:
-                raise EOFError
-            if data == b"\x1b" and select.select([self.fd], [], [], 0.05)[0]:
-                data += os.read(self.fd, 64)  # an escape sequence that arrived in two parts
-            self.pending = decode_keys(data)
+            text = self._read_text()
+            # An escape sequence can arrive in parts (a slow link, or a burst of keys cut at the read size).
+            # Decoding the first part alone would turn an arrow key into Esc or into stray characters.
+            while _UNFINISHED_ESCAPE_RE.search(text) and select.select([self.fd], [], [], self.ESCAPE_WAIT)[0]:
+                text += self._read_text()
+            self.pending = decode_keys(text)
         return self.pending.pop(0)
 
 
@@ -248,7 +288,6 @@ class _WindowsKeys:
     def __enter__(self):
         import msvcrt
         self._getwch = msvcrt.getwch
-        self._kbhit = msvcrt.kbhit
         return self
 
     def __exit__(self, *exc):
@@ -257,9 +296,9 @@ class _WindowsKeys:
     def read(self) -> str:
         while True:
             first = self._getwch()
-            # The scan code of a navigation key is already waiting; a typed "à" has nothing behind it.
-            second = self._getwch() if first in _WINDOWS_PREFIXES and self._kbhit() else ""
-            key = windows_key(first, second)
+            # After a prefix the next call returns the scan code at once (msvcrt documents this pair).
+            # kbhit() cannot be asked first: it does not see the scan code that getwch() holds back.
+            key = windows_key(first, self._getwch() if first in _WINDOWS_PREFIXES else "")
             if key:
                 return key
 
@@ -434,7 +473,7 @@ class KeyUI:
         """
         view = self.list.view
         if not view:
-            return [self.style.dim("  No package matches.")], 0, 0
+            return [self.style.dim(_clip("  No package matches.", width))], 0, 0
         name_w = min(max(len(self.list.rows[i].name) for i in view), NAME_WIDTH)
         lines: list[str] = []
         cursor_line = anchor = 0
@@ -448,23 +487,28 @@ class KeyUI:
                 hint = _clip(f"   {head.key} toggles the group" if head.key else "", max(width - len(head.label), 0))
                 lines.append(self.style.bold(_clip(head.label, width)) + self.style.dim(hint))
             picked = index in self.list.selected
+            current = pos == self.cursor
             box = "[x]" if picked else "[ ]"
-            name = _clip(f"{_safe(row.name):<{name_w}}", max(width - 6, 0))  # 6: marker, box and their spaces
-            note = _clip(_safe(row.note), max(width - 8 - len(name), 0))
-            if pos == self.cursor:
+            prefix = _clip(f"{'>' if current else ' '} {box} ", width)
+            room = width - len(prefix)
+            name = _clip(f"{_safe(row.name):<{name_w}}", room)
+            note = _clip(_safe(row.note), max(room - len(name) - 2, 0))
+            gap = "  " if note else ""
+            if current:
                 cursor_line = len(lines)
                 anchor = cursor_line - 1 if heading else cursor_line
-                lines.append(self.style.reverse(f"> {box} {name}  {note}".rstrip()))
+                lines.append(self.style.reverse(f"{prefix}{name}{gap}{note}".rstrip()))
             else:
                 mark = self.style.green(box) if picked else self.style.dim(box)
-                lines.append(f"  {mark} {name}  {self.style.dim(note)}".rstrip())
+                lines.append(f"{prefix.replace(box, mark, 1)}{name}{gap}{self.style.dim(note)}".rstrip())
         return lines, cursor_line, anchor
 
     def frame(self, columns: int, rows: int) -> list[str]:
         """The screen content for a terminal of this size, at most `rows` lines."""
-        width = max(columns - 1, 20)  # the last column stays empty so no terminal wraps the line
+        width = max(columns - 1, 1)  # the last column stays empty so no terminal wraps the line
         help_lines = _pack(self._help(), width)
-        height = max(rows - 4 - len(help_lines), 3)  # title, status and two blank lines around the body
+        roomy = rows >= 7 + len(help_lines)  # title, status, two blank lines, the help and three body lines
+        height = rows - 4 - len(help_lines) if roomy else max(rows - 2, 1)
         self.page = max(height - 1, 1)
         body, cursor_line, anchor = self._body(width)
         self.top = min(self.top, anchor)
@@ -472,10 +516,11 @@ class KeyUI:
             self.top = cursor_line - height + 1
         self.top = max(0, min(self.top, len(body) - height))
         window = body[self.top:self.top + height]
+        head = [self.style.bold(_clip(self.title, width)), _clip(self._status(), width)]
+        if not roomy:
+            return [*head, *window][-max(rows, 1):]  # a tiny terminal: the rows matter more than the help
         window += [""] * (height - len(window))  # the help stays on the same line
-        lines = [self.style.bold(_clip(self.title, width)), _clip(self._status(), width), "", *window, "",
-                 *(self.style.dim(line) for line in help_lines)]
-        return lines[:max(rows, 1)]
+        return [*head, "", *window, "", *(self.style.dim(_clip(line, width)) for line in help_lines)]
 
     def loop(self, keys, screen: _Screen, size=_terminal_size) -> list[str] | None:
         while True:
@@ -528,7 +573,7 @@ class Picker:
 
     def _line_help(self) -> str:
         keys = self.list.group_keys()
-        group = f"{' '.join('g' + k for k in keys):<9} toggle a group" if keys else ""
+        group = f"{' '.join('g' + k for k in keys):<9} toggle a group" if keys else ""  # of the rows shown, like a and n
         return (f"  1,3,5-8  toggle rows     {group:<27}a / n  all / none of the rows shown\n"
                 "  /text    search          l         show the list    s      show the selection\n"
                 "  Enter    done            q         cancel           ?      this help")
@@ -557,7 +602,7 @@ class Picker:
 
     def _run_lines(self) -> list[str] | None:
         print(f"\n{self.style.bold(self.title)}")
-        self._print_rows(self.list.listed)
+        self._print_rows(self.list.default_view())
         print(self.style.dim(self._line_help()))
         while True:
             try:
@@ -572,7 +617,7 @@ class Picker:
             if low == "?":
                 print(self.style.dim(self._line_help()))
             elif low == "l":
-                self._print_rows(self.list.listed)
+                self._print_rows(self.list.default_view())
             elif low == "s":
                 if self.list.selected:
                     self._print_rows(sorted(self.list.selected))

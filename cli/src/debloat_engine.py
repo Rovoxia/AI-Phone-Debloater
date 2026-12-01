@@ -1109,6 +1109,7 @@ class DebloatEngine:
     def pick_restore(self):
         """Choose disabled or uninstalled packages from a checklist and bring them back."""
         report = {"restored": [], "failed": [], "cancelled": False}
+        self.ensure_ready()  # before the spinner: connecting can ask questions
         with Progress(self.logger, "Looking for disabled and uninstalled packages"):
             states = self.restorable_packages()
         if not states:
@@ -1118,6 +1119,15 @@ class DebloatEngine:
         chosen = Picker(rows, f"Pick packages to restore - {self._device_label()}", RESTORE_GROUPS, color=USE_COLOR).run()
         if not chosen:
             self.logger.warning("Cancelled; nothing restored." if chosen is None else "Nothing selected; nothing restored.")
+            report["cancelled"] = True
+            return report
+        # The list can hold packages the phone never had for this user (a work profile) or ships disabled,
+        # and a group key ticks many at once: the user confirms the exact list, as for a debloat plan.
+        show = self.logger.info if self._confirmed else print  # the user must see what they confirm
+        show(f"\nPackages to restore for user {self.adb.user}:")
+        for pkg in chosen: show(f"  - {self.rules.label(pkg)} ({states[pkg]})")
+        if not self.dry_run and not self._confirm(f"Restore {len(chosen)} package(s)?"):
+            self.logger.warning("Cancelled; nothing restored.")
             report["cancelled"] = True
             return report
         for pkg in chosen:
@@ -1146,7 +1156,9 @@ class DebloatEngine:
                     json.dump({"device": self.device.to_dict(), "generated_at": datetime.now().isoformat(), "packages": results}, f, indent=2)
             else:
                 d = self.device
-                with path.open("w", encoding="utf-8", newline="") as f:  # newline="": the csv module writes its own line ends
+                # utf-8-sig: the byte order mark makes Excel read UTF-8, as the web app's CSV export does.
+                # newline="": the csv module writes its own line ends.
+                with path.open("w", encoding="utf-8-sig", newline="") as f:
                     writer = csv.writer(f)
                     writer.writerow(CSV_COLUMNS)
                     for p in results:
@@ -1447,7 +1459,9 @@ def build_parser():
     p.add_argument("--quiet", "-q", action="store_true", help="Suppress output")
     p.add_argument("--verbose", "-v", action="store_true", help="Show debug info")
     p.add_argument("--no-backup", action="store_true", help="Skip automatic backup snapshot")
-    p.add_argument("--export-json", nargs="?", const=True, metavar="PATH", help="Export scan results as JSON (optionally to PATH)")
+    # "--export" used to be an unambiguous abbreviation of --export-json; it stays valid now that --export-csv exists.
+    p.add_argument("--export-json", "--export", nargs="?", const=True, metavar="PATH", dest="export_json",
+                   help="Export scan results as JSON (optionally to PATH)")
     p.add_argument("--export-csv", nargs="?", const=True, metavar="PATH",
                    help="Export scan results as CSV, one row per package (optionally to PATH)")
     p.add_argument("--serial", help="ADB serial of the device to use when several are attached (default: $ANDROID_SERIAL)")
