@@ -84,15 +84,17 @@ From the interactive menu:
 - Press **`3`** to **Safely Debloat Tier 1** (disables carrier apps, preloaded bloatware, ad daemons, telemetry, and OEM extras like Bixby and AR Emoji).
 - Press **`4`** to **Deep Debloat Tier 2** (disables optional features such as wallets, Samsung Pass, DeX, theme stores, Digital Wellbeing, and OEM accounts/cloud).
 - Press **`5`** to **Extreme Debloat Tier 3** (disables the Transsion OTA updater, the only Tier 3 rule; this stops system updates).
+- Press **`p`** to **Pick Packages** (tick the apps you want from a numbered checklist, then disable or uninstall only those).
 - Press **`6`** to **Export for AI** (creates a JSON device profile for Claude, ChatGPT, or Cursor).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
-- Press **`8`** to **Restore from Backup** (1-click snapshot rollback bringing back any app).
+- Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores everything, or untick the apps to leave as they are).
 - Press **`9`** to **Restore Single Package** (re-enables/reinstalls any single app).
 - Press **`w`** to **Connect via Wireless ADB (Wi-Fi)** (debloat without USB cable).
 
 The launchers also accept the engine's flags directly, for example:
 ```bash
 bash cli/bin/debloat.sh --package com.facebook.katana --dry-run   # preview one app (repeatable)
+bash cli/bin/debloat.sh --pick --dry-run                          # choose apps from a checklist
 bash cli/bin/debloat.sh --list-snapshots                          # backups, newest first
 bash cli/bin/debloat.sh --restore                                 # restore the newest snapshot of this phone
 ```

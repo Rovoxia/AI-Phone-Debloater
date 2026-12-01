@@ -319,6 +319,9 @@ python cli/src/debloat_engine.py --serial R58M123456X --tier 1 --action disable
 # Preview one named package (repeatable; with --tier, only if it is in that tier)
 python cli/src/debloat_engine.py --package com.facebook.katana --dry-run
 
+# Choose packages from a checklist in the terminal (add --tier N to list one tier)
+python cli/src/debloat_engine.py --pick --dry-run
+
 # Act on another Android user, e.g. a work profile (default: 0)
 python cli/src/debloat_engine.py --tier 1 --user 10 --dry-run
 
@@ -336,7 +339,8 @@ python cli/src/debloat_engine.py --bridge --allow-origin http://localhost:4321
 ```
 
 Notes:
-- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`.
+- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`. With `--pick`, it skips the action question.
+- `--pick` needs a terminal. Toggle rows by number or range (`1,3,5-8`), a tier (`t1`), or all rows shown (`a`/`n`); `/text` searches every package, Enter confirms, `q` cancels. Critical (Tier 4) packages are never listed.
 - `--package`: critical (Tier 4) packages are refused with a non-zero exit. A package with no rule is allowed with a warning and uses `--action`.
 - `--user N`: snapshots record the user, and `--restore` uses the user stored in the snapshot.
 - The plan and the confirmation list show the app name beside each package id.
