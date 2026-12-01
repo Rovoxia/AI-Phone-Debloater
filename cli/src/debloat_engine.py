@@ -8,6 +8,8 @@ debloating Android devices via ADB.
 """
 
 import argparse
+import csv
+import itertools
 import json
 import os
 import re
@@ -46,6 +48,11 @@ try:
 except ImportError:
     from .connection import AdbClient, ConnectionError, ConnectionManager, ConnectionUI
 
+try:
+    from picker import Group, Picker, Row
+except ImportError:
+    from .picker import Group, Picker, Row
+
 def load_version() -> str:
     # Installed flat layout (VERSION beside src/) first, then the repo root.
     for cand in (SCRIPT_DIR.parent / "VERSION", PROJECT_ROOT / "VERSION"):
@@ -67,6 +74,15 @@ BACKUPS_DIR = Path.home() / "AiPhoneDebloater" / "backups"
 LOCAL_BACKUPS_DIR = SCRIPT_DIR.parent / "backups"
 
 TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"
+
+# Picker headings. The digit toggles the whole group.
+TIER_GROUPS = (Group("Tier 1 - Safe", "1"), Group("Tier 2 - Advanced", "2"), Group("Tier 3 - Extreme", "3"), Group("No rule"))
+RESTORE_STATES = ("uninstalled", "disabled")
+RESTORE_GROUPS = (Group("Uninstalled", "1"), Group("Disabled", "2"))
+
+CSV_COLUMNS = ("device_serial", "device_model", "android_release", "package", "app_name", "tier", "tier_label",
+               "enabled", "critical", "reason", "source")
+TIER_LABELS = {1: "Tier 1", 2: "Tier 2", 3: "Tier 3", 4: "CRITICAL"}
 
 # Device manufacturer (first word of ro.product.manufacturer) -> word used in the OEM rule files.
 MANUFACTURER_ALIASES: dict[str, str] = {"redmi": "xiaomi", "poco": "xiaomi", "iqoo": "vivo"}
@@ -222,6 +238,15 @@ def ask(prompt: str) -> str:
         return input(prompt)
     except EOFError:
         raise DebloatError("No interactive input available (stdin closed). Use command-line flags (e.g. --serial, --yes).") from None
+
+def csv_cell(value) -> str:
+    """Cell text that a spreadsheet does not run as a formula (leading =, +, -, @, tab or CR)."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+def tier_group(tier) -> int:
+    """Index into TIER_GROUPS."""
+    return tier - 1 if tier in (1, 2, 3) else 3
 
 def run_cmd(cmd, timeout=30.0, check=False, capture=True, env=None):
     full_env = os.environ.copy()
@@ -866,7 +891,13 @@ class DebloatEngine:
         self._rules_loaded = True
         self.logger.ok(f"Rules loaded ({len(self.rules.loaded_files)} file(s){', OEM: ' + mfr if mfr else ''})")
 
-    def scan(self):
+    def scan(self, report="rows"):
+        """Classify the packages of the current user.
+
+        report: "rows" prints the tier summary and the package rows, "summary" only the tier
+        summary, "none" nothing.
+        """
+        if report not in ("rows", "summary", "none"): raise DebloatError(f"Unknown scan report: {report}")
         self.ensure_ready()
         self.logger.section("Scanning installed packages")
         with Progress(self.logger, "Querying package manager"):
@@ -880,26 +911,37 @@ class DebloatEngine:
             results.append({"name": name, "enabled": name in enabled_set, "installed_any_user": True, "tier": tier, "reason": reason, "source": source, "critical": self.rules.is_critical(name)})
         results.sort(key=lambda p: (-p["tier"], p["name"]))
         self.last_scan = results
-        self._print_scan(results)
+        if report != "none": self._print_scan(results, rows=report == "rows")
         return results
 
-    def _print_scan(self, results):
+    def _print_scan(self, results, rows=True):
         if self.logger.quiet: return
         counts = {1: 0, 2: 0, 3: 0, 4: 0, 0: 0}
         for p in results: counts[p["tier"]] = counts.get(p["tier"], 0) + 1
         self.logger.section("Safety Tier Summary")
-        print(f"  {green('Tier 1 (Safe Bloat):')}     {counts.get(1, 0)}")
-        print(f"  {yellow('Tier 2 (Advanced):')}       {counts.get(2, 0)}")
-        print(f"  {magenta('Tier 3 (Extreme):')}        {counts.get(3, 0)}")
-        print(f"  {red('Tier 4 (CRITICAL):')}       {counts.get(4, 0)} (protected)")
-        print(f"  {dim('Unknown:')}            {counts.get(0, 0)}")
-        self.logger.section("Detailed Listing")
+        summary = ((1, "Tier 1 (Safe Bloat):", green, ""), (2, "Tier 2 (Advanced):", yellow, ""), (3, "Tier 3 (Extreme):", magenta, ""),
+                   (4, "Tier 4 (CRITICAL):", red, " (protected)"), (0, "Unknown:", dim, ""))
+        for tier, label, paint, suffix in summary:
+            print(f"  {paint(f'{label:<21}')} {counts.get(tier, 0)}{suffix}")  # pad before colouring: ANSI codes break width formatting
+        if not rows: return
+        # Protected and uncategorized packages are most of a phone and nothing to act on: --verbose lists them.
+        everything = self.logger.verbose
+        shown = sorted((p for p in results if everything or p["tier"] in (1, 2, 3)), key=lambda p: (p["tier"] or 9, p["name"]))
+        self.logger.section("Detailed Listing" if everything else "Debloat Candidates")
+        if not shown: print("  None found.")
         styles = {4: ("CRITICAL", red), 1: ("Tier 1", green), 2: ("Tier 2", yellow), 3: ("Tier 3", magenta)}
-        for p in results:
+        # On a terminal a long reason is cut at the window edge, so each package stays on one line. A pipe gets the full text.
+        width = shutil.get_terminal_size().columns if sys.stdout.isatty() else 0
+        for p in shown:
             text, paint = styles.get(p["tier"], ("Unknown", dim))
-            label = paint(f"{text:<10}")  # pad before colouring: ANSI codes break width formatting
             status = "enabled" if p["enabled"] else "disabled"
-            print(f"  {label} {p['name']:<45} {status:<12} {p['reason']}")
+            row = f"{p['name']:<45} {status:<12} {p['reason']}"
+            if width and len(row) > width - 14: row = row[:max(width - 17, 0)] + "..."  # 13 columns of indent and tier label, 1 spare
+            print(f"  {paint(f'{text:<10}')} {row}")
+        hidden = len(results) - len(shown)
+        if hidden:
+            print(dim(f"  {hidden} more package(s) not listed: {counts.get(4, 0)} protected, {counts.get(0, 0)} without a rule. "
+                      "Use --scan --verbose to list them."))
 
     def _confirm(self, msg):
         if self._confirmed: return True
@@ -966,7 +1008,7 @@ class DebloatEngine:
 
     def debloat_tier(self, tier, action="disable", **kwargs):
         if tier not in (1, 2, 3): raise DebloatError(f"Invalid tier: {tier}")
-        results = self.scan()  # scan() connects and loads rules (honouring --manufacturer) once
+        results = self.scan(report="summary")  # connects and loads rules (honouring --manufacturer) once; the plan lists the targets
         candidates = [p for p in results if p["tier"] == tier and not p["critical"]]
         # Already-disabled packages need no "disable" (and would record a misleading snapshot).
         pkgs = [p["name"] for p in candidates if action == "uninstall" or p["enabled"]]
@@ -985,7 +1027,7 @@ class DebloatEngine:
         """--package: limit the plan to the named packages (and to `tier` when one is given)."""
         names = list(dict.fromkeys(validate_package(n) for n in names))
         self._refuse_critical(names)  # before any device access; repeated once the rule files are loaded
-        results = self.scan()
+        results = self.scan(report="summary")
         self._refuse_critical(names)
         by_name = {p["name"]: p for p in results}
         pkgs, missing = [], []
@@ -1006,23 +1048,131 @@ class DebloatEngine:
         report["failed"] += missing
         return report
 
-    def export_scan(self, results, out_path=None):
+    def _ask_action(self):
+        """Disable or uninstall, asked at the prompt. None when the answer is neither."""
+        answer = ask("Action: [d]isable (default, reversible) or [u]ninstall? ").strip().lower()
+        if answer in ("", "d", "disable"): return "disable"
+        if answer in ("u", "uninstall"): return "uninstall"
+        self.logger.warning("Unknown action; no changes made.")
+        return None
+
+    def _device_label(self):
+        return f"{self.device.manufacturer} {self.device.model}".strip()
+
+    def _rule_note(self, pkg):
+        """What the rules say about a package, for a picker row."""
+        tier, reason, _source = self.rules.classify(pkg)
+        if not tier: return ""
+        name = (self.rules.safe.get(pkg) or {}).get("name")
+        return f"{TIER_LABELS[tier]} | {name or reason}"
+
+    def pick_packages(self, tier=None, action=None, **kwargs):
+        """Choose packages from a checklist of this phone's packages, then run the plan on them."""
+        report = {"action": action or "disable", "total": 0, "dry_run": self.dry_run, "cancelled": True,
+                  "executed": [], "failed": [], "skipped_protected": []}
+        results = self.scan(report="none")
+        rows = []
+        for p in results:
+            if p["critical"] or (tier and p["tier"] != tier): continue
+            name = (self.rules.safe.get(p["name"]) or {}).get("name") or (p["reason"] if p["tier"] else "")
+            note = name if p["enabled"] else f"disabled{' | ' + name if name else ''}"
+            # Packages without a rule stay out of the list: they are reachable by search only.
+            rows.append(Row(p["name"], tier_group(p["tier"]), note, listed=bool(p["tier"])))
+        if not any(r.listed for r in rows):
+            self.logger.info(f"No known bloat found{f' in Tier {tier}' if tier else ''}; nothing to pick.")
+            return {**report, "cancelled": False}
+        chosen = Picker(rows, f"Pick packages to debloat - {self._device_label()}", TIER_GROUPS, color=USE_COLOR).run()
+        if not chosen:
+            self.logger.warning("Cancelled; no changes made." if chosen is None else "Nothing selected; no changes made.")
+            return report
+        action = action or self._ask_action()
+        if not action: return report
+        enabled = {p["name"] for p in results if p["enabled"]}
+        tiers = {p["name"]: p["tier"] for p in results}
+        pkgs = [n for n in chosen if action == "uninstall" or n in enabled]
+        for name in chosen:
+            if name not in pkgs: self.logger.info(f"Already disabled, skipped: {name}")
+            elif not tiers[name]: self.logger.warning(f"No rule for {name}; applying {action} only because you picked it.")
+        return self.execute_plan(pkgs, action=action, packages_meta=results, **kwargs)
+
+    def restorable_packages(self):
+        """{package: "uninstalled" | "disabled"} for the current user. Three "pm list" calls, not one per package."""
+        self.ensure_ready()
+        user = self.adb.user
+        installed = set(self.adb.pm_list_packages(user=user))
+        known = set(self.adb.pm_list_packages(user=user, uninstalled=True))  # also lists "pm uninstall -k --user N" packages
+        disabled = set(self.adb.pm_list_packages(user=user, disabled=True))
+        states = {name: "disabled" for name in disabled & installed}
+        states.update({name: "uninstalled" for name in known - installed})
+        return {name: state for name, state in states.items() if is_valid_package(name)}
+
+    def pick_restore(self):
+        """Choose disabled or uninstalled packages from a checklist and bring them back."""
+        report = {"restored": [], "failed": [], "cancelled": False}
+        self.ensure_ready()  # before the spinner: connecting can ask questions
+        with Progress(self.logger, "Looking for disabled and uninstalled packages"):
+            states = self.restorable_packages()
+        if not states:
+            self.logger.info(f"No disabled or uninstalled package found for user {self.adb.user}.")
+            return report
+        rows = [Row(name, RESTORE_STATES.index(state), self._rule_note(name)) for name, state in states.items()]
+        chosen = Picker(rows, f"Pick packages to restore - {self._device_label()}", RESTORE_GROUPS, color=USE_COLOR).run()
+        if not chosen:
+            self.logger.warning("Cancelled; nothing restored." if chosen is None else "Nothing selected; nothing restored.")
+            report["cancelled"] = True
+            return report
+        # The list can hold packages the phone never had for this user (a work profile) or ships disabled,
+        # and a group key ticks many at once: the user confirms the exact list, as for a debloat plan.
+        show = self.logger.info if self._confirmed else print  # the user must see what they confirm
+        show(f"\nPackages to restore for user {self.adb.user}:")
+        for pkg in chosen: show(f"  - {self.rules.label(pkg)} ({states[pkg]})")
+        if not self.dry_run and not self._confirm(f"Restore {len(chosen)} package(s)?"):
+            self.logger.warning("Cancelled; nothing restored.")
+            report["cancelled"] = True
+            return report
+        for pkg in chosen:
+            ok, msg = self.restore_package(pkg, enable=True)
+            if ok:
+                report["restored"].append(pkg)
+                self.logger.ok(f"Restored: {pkg}")
+            else:
+                report["failed"].append({"package": pkg, "error": msg})
+                self.logger.error(f"Restore FAILED: {pkg}: {msg}")
+        self.logger.info(f"Restore: {len(report['restored'])} restored, {len(report['failed'])} failed.")
+        return report
+
+    def export_scan(self, results, out_path=None, fmt="json"):
+        """Write the scan as JSON (device, time, packages) or as CSV (one row per package, device columns first)."""
+        if fmt not in ("json", "csv"): raise DebloatError(f"Unknown export format: {fmt}")
         if out_path:
             path = Path(out_path)
         else:
             ts = datetime.now().strftime(TIMESTAMP_FORMAT)
-            path = self.snapshot_mgr.backups_dir / f"scan_{safe_filename(self.device.model)}_{ts}.json"
+            path = self.snapshot_mgr.backups_dir / f"scan_{safe_filename(self.device.model)}_{ts}.{fmt}"
         try:
             if path.parent: path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("w", encoding="utf-8") as f:
-                json.dump({"device": self.device.to_dict(), "generated_at": datetime.now().isoformat(), "packages": results}, f, indent=2)
+            if fmt == "json":
+                with path.open("w", encoding="utf-8") as f:
+                    json.dump({"device": self.device.to_dict(), "generated_at": datetime.now().isoformat(), "packages": results}, f, indent=2)
+            else:
+                d = self.device
+                # utf-8-sig: the byte order mark makes Excel read UTF-8, as the web app's CSV export does.
+                # newline="": the csv module writes its own line ends.
+                with path.open("w", encoding="utf-8-sig", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(CSV_COLUMNS)
+                    for p in results:
+                        app_name = (self.rules.safe.get(p["name"]) or {}).get("name", "")
+                        row = (d.serial, d.model, d.release, p["name"], app_name, p["tier"], TIER_LABELS.get(p["tier"], "unknown"),
+                               str(bool(p["enabled"])).lower(), str(bool(p["critical"])).lower(), p["reason"], p["source"])
+                        writer.writerow([csv_cell(value) for value in row])
         except OSError as exc:
             raise DebloatError(f"Cannot write export {path}: {exc}") from exc
         self.logger.ok(f"Exported: {path}")
         return path
 
     def export_for_ai(self):
-        results = self.scan()
+        results = self.scan(report="summary")
         ts = datetime.now().strftime(TIMESTAMP_FORMAT)
         base = self.snapshot_mgr.backups_dir / f"device-profile_{safe_filename(self.device.model)}_{ts}"
         json_path = self.export_scan(results, base.with_suffix(".json"))
@@ -1140,26 +1290,123 @@ class DebloatEngine:
             self.logger.warning("Invalid selection.")
             return
         data = self.snapshot_mgr.load(Path(target))
-        pkgs = [p for p in data.get("packages", []) if isinstance(p, dict)]
-        print(f"\nPackages in snapshot ({len(pkgs)}):")
-        for p_idx, p_entry in enumerate(pkgs, 1):
-            print(f"  [{p_idx}] {p_entry.get('name')} (Tier {p_entry.get('tier', '?')}) — {p_entry.get('reason', '')}")
-        print("\nRestore options:")
-        print("  [a] Restore ALL packages")
-        print("  [s] Select specific packages by number (e.g. 1,3,5)")
-        sub_sel = ask("Choose option [a/s] (default 'a'): ").strip().lower()
-        if sub_sel == "s":
-            nums_str = ask("Enter package numbers separated by comma: ").strip()
-            chosen_indices = [int(n.strip()) - 1 for n in nums_str.split(",") if n.strip().isdigit()]
-            chosen_pkgs = [pkgs[i].get("name") for i in chosen_indices if 0 <= i < len(pkgs)]
-            if chosen_pkgs:
-                self.restore(target, action="auto", selected_pkgs=chosen_pkgs)
-            else:
-                self.logger.warning("No valid packages selected.")
-        elif sub_sel in ("", "a"):
+        entries = [p for p in data.get("packages", []) if isinstance(p, dict)]
+        # Rows for the valid names only; restore() reports the invalid ones when the whole snapshot is restored.
+        rows = [Row(p["name"], tier_group(p.get("tier")), str(p.get("reason") or "")) for p in entries if is_valid_package(p.get("name"))]
+        if not rows:
+            self.logger.warning("Snapshot lists no valid package; nothing restored.")
+            return
+        # Everything starts selected: Enter restores the whole snapshot.
+        chosen = Picker(rows, f"Pick packages to restore - {Path(target).name}", TIER_GROUPS,
+                        selected=[r.name for r in rows], color=USE_COLOR).run()
+        if not chosen:
+            self.logger.warning("Cancelled; nothing restored." if chosen is None else "Nothing selected; nothing restored.")
+        elif len(chosen) == len(rows):
             self.restore(target, action="auto")
         else:
-            self.logger.warning("Invalid option; nothing restored.")
+            self.restore(target, action="auto", selected_pkgs=chosen)
+
+    # -- interactive menu
+
+    def _menu(self):
+        """Sections of the interactive menu: (heading, ((key, label, handler), ...)). Keys are stable across releases."""
+        return (
+            ("Scan", (
+                ("1", "Scan device and show tiers", self.scan),
+                ("6", "Export profile for AI", self.export_for_ai))),
+            ("Debloat", (
+                ("2", "Dry-run Tier 1 (no changes)", self._menu_dry_run),
+                ("3", "Debloat Tier 1 - Safe", lambda: self._menu_tier(1)),
+                ("4", "Debloat Tier 2 - Advanced", lambda: self._menu_tier(2)),
+                ("5", "Debloat Tier 3 - Extreme", lambda: self._menu_tier(3)),
+                ("p", "Pick packages to debloat", lambda: self.pick_packages(require_confirm=True, auto_snapshot=True)))),
+            ("Restore", (
+                ("7", "List backups", self._menu_list_backups),
+                ("8", "Restore from a backup", self._interactive_restore),
+                ("9", "Pick packages to restore", self.pick_restore))),
+            ("Connection", (
+                ("w", "Wireless ADB: connect or pair (Wi-Fi)", self._menu_wireless),
+                ("d", "Connection diagnostics", self.connection_ui.handle_diagnostics_flow),
+                ("s", "Switch transport (USB <-> Wi-Fi)", self._menu_switch_transport),
+                ("c", "Connection wizard / select device", self._menu_wizard))),
+        )
+
+    def _menu_dry_run(self):
+        old = self.dry_run
+        self.dry_run = True
+        try:
+            self.debloat_tier(1, action="disable", require_confirm=False, auto_snapshot=True)
+        finally:
+            self.dry_run = old
+
+    def _menu_tier(self, tier):
+        action = self._ask_action()
+        if action: self.debloat_tier(tier, action=action, require_confirm=True, auto_snapshot=True)
+
+    def _menu_list_backups(self):
+        backups = self.list_backups()
+        if not backups: self.logger.info("No backup snapshots found.")
+        for b in backups: print(f"  {b['name']} ({b['package_count']} pkgs, {b['created_at']})")
+
+    def _menu_wireless(self):
+        print("\nWireless ADB Setup:")
+        print("  1) Pair via QR code (Android 11+ Wireless Debugging)")
+        print("  2) Connect directly to IP:Port")
+        print("  3) Pair with 6-digit code and connect")
+        print("  4) Auto-discover endpoints via mDNS / LAN")
+        sub = ask("\nSelect (1/2/3/4, Enter to cancel): ").strip()
+        if sub == "1":
+            self._menu_reconnect(self.connection_ui.handle_qr_flow())
+        elif sub == "2":
+            self._reconnect_wireless(ask("IP:Port: ").strip())
+        elif sub == "3":
+            pa = ask("Pairing IP:Port: ").strip()
+            pc = ask("Pairing Code: ").strip()
+            if pa and pc and self.pair_wireless(pa, pc):
+                self._reconnect_wireless(ask("Connect IP:Port: ").strip())
+        elif sub == "4":
+            self._reconnect_wireless(self.auto_discover())
+
+    def _menu_switch_transport(self):
+        target = ask("Switch to transport [usb/wireless]: ").strip().lower()
+        if target not in ("usb", "wireless"):
+            self.logger.warning("Invalid transport. Enter 'usb' or 'wireless'.")
+            return
+        try:
+            self.switch_transport(target)
+        except (OSError, AdbError) as exc:
+            self.logger.error(f"Switch transport failed: {exc}")
+
+    def _menu_wizard(self):
+        self._menu_reconnect(self.connection_ui.connection_wizard())
+
+    def _menu_reconnect(self, device):
+        """A connection flow chose a device: read it and its rules again."""
+        if device:
+            self._connected = False
+            self.ensure_ready()
+
+    @staticmethod
+    def _menu_column(sections):
+        """(plain, styled) text of each line of a menu column; the plain text gives the width."""
+        lines = []
+        for heading, items in sections:
+            lines.append((f"  {heading}", f"  {cyan(bold(heading))}"))
+            lines += [(f"    {key}  {label}", f"    {bold(key)}  {label}") for key, label, _handler in items]
+        return lines
+
+    def _print_menu(self, menu):
+        """Two columns when the terminal is wide enough, one column otherwise."""
+        exit_line = ("    0  Exit", f"    {bold('0')}  Exit")
+        half = (len(menu) + 1) // 2
+        left, right = self._menu_column(menu[:half]), [*self._menu_column(menu[half:]), exit_line]
+        gap = max(len(plain) for plain, _styled in left) + 4
+        print()
+        if gap + max(len(plain) for plain, _styled in right) > shutil.get_terminal_size().columns:
+            for _plain, styled in (*left, *right): print(styled)
+            return
+        for (plain, styled), (_plain, other) in itertools.zip_longest(left, right, fillvalue=("", "")):
+            print(f"{styled}{' ' * (gap - len(plain))}{other}".rstrip())
 
     def interactive(self):
         self.logger.header(f"AI-Phone-Debloater v{__version__} — Interactive Mode")
@@ -1169,93 +1416,22 @@ class DebloatEngine:
             self.logger.warning(f"Initial connection: {exc}")
             self.logger.info("Tip: Select 'w' to connect wirelessly.")
 
+        menu = self._menu()
+        handlers = {key: handler for _heading, items in menu for key, _label, handler in items}
         while True:
-            print()
-            print(f"{bold('1')}  Scan device & show tiers")
-            print(f"{bold('2')}  Dry-run Tier 1 debloat")
-            print(f"{bold('3')}  Debloat Tier 1 (disable)")
-            print(f"{bold('4')}  Debloat Tier 2 (disable)")
-            print(f"{bold('5')}  Debloat Tier 3 (disable)")
-            print(f"{bold('6')}  Export profile for AI")
-            print(f"{bold('7')}  List backups")
-            print(f"{bold('8')}  Restore from backup")
-            print(f"{bold('9')}  Restore single package")
-            print(f"{bold('w')}  Wireless ADB connect / QR pairing (Wi-Fi)")
-            print(f"{bold('d')}  Run connection diagnostics")
-            print(f"{bold('s')}  Switch connection transport (USB <-> Wi-Fi)")
-            print(f"{bold('c')}  Device connection wizard / select device")
-            print(f"{bold('0')}  Exit")
+            self._print_menu(menu)
             try:
-                choice = input("\nSelect: ").strip()
+                choice = input("\nSelect: ").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
+            if choice == "0": break
+            handler = handlers.get(choice)
+            if not handler:
+                if choice: self.logger.warning(f"Unknown option '{choice}'")
+                continue
             try:
-                if choice == "1": self.scan()
-                elif choice == "2":
-                    old = self.dry_run
-                    self.dry_run = True
-                    try:
-                        self.debloat_tier(1, action="disable", require_confirm=False, auto_snapshot=True)
-                    finally:
-                        self.dry_run = old
-                elif choice == "3": self.debloat_tier(1, action="disable", require_confirm=True, auto_snapshot=True)
-                elif choice == "4": self.debloat_tier(2, action="disable", require_confirm=True, auto_snapshot=True)
-                elif choice == "5": self.debloat_tier(3, action="disable", require_confirm=True, auto_snapshot=True)
-                elif choice == "6": self.export_for_ai()
-                elif choice == "7":
-                    backups = self.list_backups()
-                    if not backups: self.logger.info("No backup snapshots found.")
-                    for b in backups: print(f"  {b['name']} ({b['package_count']} pkgs, {b['created_at']})")
-                elif choice == "8": self._interactive_restore()
-                elif choice == "9":
-                    pkg = ask("Package name: ").strip()
-                    if not pkg:
-                        self.logger.warning("No package name entered")
-                        continue
-                    self.ensure_connected()
-                    ok, msg = self.restore_package(pkg, enable=True)
-                    if ok: self.logger.ok(f"Restored {pkg}")
-                    else: self.logger.error(f"Restore FAILED: {pkg}: {msg}")
-                elif choice.lower() == "w":
-                    print("\nWireless ADB Setup:")
-                    print("  1) Pair via QR code (Android 11+ Wireless Debugging)")
-                    print("  2) Connect directly to IP:Port")
-                    print("  3) Pair with 6-digit code and connect")
-                    print("  4) Auto-discover endpoints via mDNS / LAN")
-                    sub = ask("\nSelect (1/2/3/4, Enter to cancel): ").strip()
-                    if sub == "1":
-                        dev = self.connection_ui.handle_qr_flow()
-                        if dev:
-                            self._connected = False
-                            self.ensure_ready()
-                    elif sub == "2":
-                        self._reconnect_wireless(ask("IP:Port: ").strip())
-                    elif sub == "3":
-                        pa = ask("Pairing IP:Port: ").strip()
-                        pc = ask("Pairing Code: ").strip()
-                        if pa and pc and self.pair_wireless(pa, pc):
-                            self._reconnect_wireless(ask("Connect IP:Port: ").strip())
-                    elif sub == "4":
-                        self._reconnect_wireless(self.auto_discover())
-                elif choice.lower() == "d":
-                    self.connection_ui.handle_diagnostics_flow()
-                elif choice.lower() == "s":
-                    target = ask("Switch to transport [usb/wireless]: ").strip().lower()
-                    if target in ("usb", "wireless"):
-                        try:
-                            self.switch_transport(target)
-                        except (OSError, AdbError) as exc:
-                            self.logger.error(f"Switch transport failed: {exc}")
-                    else:
-                        self.logger.warning("Invalid transport. Enter 'usb' or 'wireless'.")
-                elif choice.lower() == "c":
-                    dev = self.connection_ui.connection_wizard()
-                    if dev:
-                        self._connected = False
-                        self.ensure_ready()
-                elif choice == "0": break
-                elif choice: self.logger.warning(f"Unknown option '{choice}'")
+                handler()
             except (DebloatError, ConnectionError, OSError) as exc: self.logger.error(str(exc))
             except KeyboardInterrupt: print(); break
 
@@ -1263,9 +1439,13 @@ def build_parser():
     p = argparse.ArgumentParser(description="AI-Phone-Debloater Core Engine")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--interactive", "-i", action="store_true", help="Interactive menu (default when no action is given)")
-    p.add_argument("--scan", "-s", action="store_true", help="Scan and classify installed packages")
+    p.add_argument("--scan", "-s", action="store_true",
+                   help="Scan and classify installed packages; lists Tier 1-3, add --verbose for every package")
     p.add_argument("--tier", type=int, choices=[1, 2, 3], help="Target safety tier (1=Safe, 2=Advanced, 3=Extreme)")
-    p.add_argument("--action", choices=["disable", "uninstall"], default=None, help="Debloat action for --tier/--package (default: disable)")
+    p.add_argument("--action", choices=["disable", "uninstall"], default=None,
+                   help="Debloat action for --tier/--package (default: disable); with --pick, skips the action question")
+    p.add_argument("--pick", action="store_true",
+                   help="Choose packages from a checklist in the terminal; with --tier, lists only that tier")
     p.add_argument("--package", action="append", default=[], metavar="NAME",
                    help="Limit the plan to this package (repeatable); with --tier, only if it is in that tier. Critical packages are refused")
     p.add_argument("--user", type=user_id, default=0, metavar="N",
@@ -1279,7 +1459,11 @@ def build_parser():
     p.add_argument("--quiet", "-q", action="store_true", help="Suppress output")
     p.add_argument("--verbose", "-v", action="store_true", help="Show debug info")
     p.add_argument("--no-backup", action="store_true", help="Skip automatic backup snapshot")
-    p.add_argument("--export-json", nargs="?", const=True, metavar="PATH", help="Export scan results as JSON (optionally to PATH)")
+    # "--export" used to be an unambiguous abbreviation of --export-json; it stays valid now that --export-csv exists.
+    p.add_argument("--export-json", "--export", nargs="?", const=True, metavar="PATH", dest="export_json",
+                   help="Export scan results as JSON (optionally to PATH)")
+    p.add_argument("--export-csv", nargs="?", const=True, metavar="PATH",
+                   help="Export scan results as CSV, one row per package (optionally to PATH)")
     p.add_argument("--serial", help="ADB serial of the device to use when several are attached (default: $ANDROID_SERIAL)")
     p.add_argument("--adb-path", help="Path to the adb executable (default: PATH, bundled platform-tools, $AI_PHONE_DEBLOATER_ADB_PATH)")
     p.add_argument("--yes", "-y", action="store_true", help="Do not ask for confirmation (required for --tier/--package without a terminal)")
@@ -1295,15 +1479,21 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    export_path = args.export_json if isinstance(args.export_json, str) else None
-    export = bool(args.export_json)
-    if args.restore and (args.tier or args.package or args.scan or export):
-        parser.error("--restore cannot be combined with --scan/--tier/--package/--export-json")
-    if args.action and not (args.tier or args.package):
-        parser.error("--action requires --tier or --package")
+    # (format, path or None for the default file) for each export flag given
+    exports = [(fmt, value if isinstance(value, str) else None)
+               for fmt, value in (("json", args.export_json), ("csv", args.export_csv)) if value]
+    export = bool(exports)
+    if args.restore and (args.tier or args.package or args.pick or args.scan or export):
+        parser.error("--restore cannot be combined with --scan/--tier/--package/--pick/--export-json/--export-csv")
+    if args.action and not (args.tier or args.package or args.pick):
+        parser.error("--action requires --tier, --package or --pick")
+    if args.pick and args.package:
+        parser.error("--pick cannot be combined with --package")
+    if args.pick and not DebloatEngine._tty():
+        parser.error("--pick needs a terminal; use --package NAME instead")
     if args.allow_origin and not args.bridge:
         parser.error("--allow-origin requires --bridge")
-    has_action = bool(args.scan or args.tier or args.package or args.restore or args.list_snapshots or export or args.diagnostics
+    has_action = bool(args.scan or args.tier or args.package or args.pick or args.restore or args.list_snapshots or export or args.diagnostics
                       or args.qr_pair or args.switch_transport or args.bridge)
     if not has_action and not args.interactive and not DebloatEngine._tty():
         parser.error("no action given and stdin is not a terminal; use --scan, --tier N, --package NAME, --diagnostics, --qr-pair, --bridge, "
@@ -1344,15 +1534,17 @@ def main(argv=None):
         if args.restore:
             report = engine.restore(None if args.restore is True else args.restore)
             return 1 if report["failed"] else 0
-        if args.tier or args.package:
+        if args.tier or args.package or args.pick:
             plan = {"action": args.action or "disable", "auto_snapshot": not args.no_backup}
-            report = engine.debloat_packages(args.package, tier=args.tier, **plan) if args.package else engine.debloat_tier(args.tier, **plan)
-            if export and engine.last_scan is not None:
-                engine.export_scan(engine.last_scan, export_path)
+            if args.pick: report = engine.pick_packages(tier=args.tier, **{**plan, "action": args.action})
+            elif args.package: report = engine.debloat_packages(args.package, tier=args.tier, **plan)
+            else: report = engine.debloat_tier(args.tier, **plan)
+            if engine.last_scan is not None:
+                for fmt, export_path in exports: engine.export_scan(engine.last_scan, export_path, fmt)
             return 1 if (report.get("failed") or report.get("cancelled")) else 0
         if args.scan or export:
             results = engine.scan()
-            if export: engine.export_scan(results, export_path)
+            for fmt, export_path in exports: engine.export_scan(results, export_path, fmt)
             return 0
         engine.interactive()
         return 0

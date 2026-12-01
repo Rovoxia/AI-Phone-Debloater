@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, QA]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
 
@@ -43,12 +43,12 @@ jobs:
         run: shellcheck cli/bin/debloat.sh
 
       - name: Python syntax check
-        run: python -m py_compile cli/src/debloat_engine.py cli/src/bridge_server.py cli/tests/validate_rules.py cli/tests/test_connection.py cli/tests/test_bridge_server.py
+        run: python -m compileall -q cli
 
       - name: Python style check
         run: |
           pip install ruff==0.17.6
-          ruff check cli/src/debloat_engine.py cli/tests/ --output-format=github
+          ruff check cli --output-format=github
 
       - name: Shellcheck web runner script
         run: |
@@ -133,7 +133,7 @@ jobs:
           python -m unittest discover -s cli/tests
 
       - name: Compile Python sources
-        run: python -m py_compile cli/src/debloat_engine.py cli/src/bridge_server.py cli/tests/validate_rules.py cli/tests/test_connection.py cli/tests/test_bridge_server.py
+        run: python -m compileall -q cli
 
       - name: Smoke test launcher
         shell: bash

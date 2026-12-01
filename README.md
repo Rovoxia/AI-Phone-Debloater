@@ -292,11 +292,14 @@ The core engine enforces a set of 89 fundamental operating system packages loade
 The core engine is located at `cli/src/debloat_engine.py` and supports full non-interactive automation:
 
 ```bash
-# Scan and audit all packages on the connected device
+# Scan the connected device: tier counts and the Tier 1-3 packages (add --verbose to list every package)
 python cli/src/debloat_engine.py --scan
 
 # Export scan results to JSON for AI analysis
 python cli/src/debloat_engine.py --scan --export-json device_profile.json
+
+# Export scan results to CSV, one row per package, for an inventory or a spreadsheet
+python cli/src/debloat_engine.py --scan --export-csv device_inventory.csv
 
 # Run dry-run simulation for Tier 1 bloat (read-only, no modifications)
 python cli/src/debloat_engine.py --tier 1 --dry-run
@@ -319,6 +322,9 @@ python cli/src/debloat_engine.py --serial R58M123456X --tier 1 --action disable
 # Preview one named package (repeatable; with --tier, only if it is in that tier)
 python cli/src/debloat_engine.py --package com.facebook.katana --dry-run
 
+# Choose packages from a checklist in the terminal (add --tier N to list one tier)
+python cli/src/debloat_engine.py --pick --dry-run
+
 # Act on another Android user, e.g. a work profile (default: 0)
 python cli/src/debloat_engine.py --tier 1 --user 10 --dry-run
 
@@ -336,7 +342,10 @@ python cli/src/debloat_engine.py --bridge --allow-origin http://localhost:4321
 ```
 
 Notes:
-- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`.
+- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`. With `--pick`, it skips the action question.
+- `--pick` needs a terminal. The arrow keys move, Space toggles a package, `1`-`3` toggle a tier, `a`/`n` select all or none of the rows shown, `/` filters while you type (every package, including those without a rule), Enter confirms, `q` cancels. Critical (Tier 4) packages are never listed.
+- Set `AI_PHONE_DEBLOATER_PICKER=line` for a picker that takes typed commands (`1,3,5-8`, `g1`, `a`/`n`, `/text`) instead of key presses, for example with a screen reader. The picker also switches to it when the terminal cannot report single keys.
+- `--scan` prints the tier counts and the Tier 1-3 packages; `--verbose` adds protected packages and packages without a rule. `--export-json` and `--export-csv` always hold every package and can be used together.
 - `--package`: critical (Tier 4) packages are refused with a non-zero exit. A package with no rule is allowed with a warning and uses `--action`.
 - `--user N`: snapshots record the user, and `--restore` uses the user stored in the snapshot.
 - The plan and the confirmation list show the app name beside each package id.

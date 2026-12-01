@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 AI-Phone-Debloater — Wireless QR Pairing Engine
 ===============================================

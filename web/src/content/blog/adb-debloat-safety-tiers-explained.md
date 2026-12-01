@@ -8,7 +8,7 @@ answer: >-
   one. Tier 3 (Extreme) is a system updater. Tier 4 (Critical) is core Android, which the tool refuses
   to disable or uninstall.
 pubDate: 2026-11-01
-updatedDate: 2026-11-23
+updatedDate: 2026-12-01
 category: Safety
 tags: [Safety tiers, Tier 4, Critical packages, ADB]
 tierOverview: true
@@ -54,7 +54,7 @@ python cli/src/debloat_engine.py --tier 1 --dry-run
 python cli/src/debloat_engine.py --tier 1
 ```
 
-The scan prints a count for each tier and then every package with its tier, so you can see how your own phone divides up. `--export-json` writes the same result to a file.
+The scan prints a count for each tier and then the Tier 1 to Tier 3 packages, so you can see how your own phone divides up. Add `--verbose` to list the protected packages and the packages without a rule as well. `--export-json` writes every package to a file.
 
 The [web app](/app) shows the same tiers next to each package. It has no dry run. It asks you to confirm before every change.
 
