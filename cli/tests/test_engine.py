@@ -85,8 +85,8 @@ class EngineTestCase(unittest.TestCase):
                 if isinstance(answer, list): answer = answer.pop(0) if len(answer) > 1 else answer[0]
                 if isinstance(answer, BaseException): raise answer
                 return answer
-        if "resolve-activity" in line:  # the in-use question; this phone has no app in any of the four roles
-            return 0, "@0\n@1\n@2\n@3\n@4\n", ""
+        if "resolve-activity" in line:  # the in-use question; this phone names its keyboard only, an app that no test changes
+            return 0, "@0\n@1\ncom.example.keyboard/.Ime\n@2\n@3\n@4\n", ""
         return 0, "Success", ""
 
     def make_engine(self, **kwargs):
@@ -416,6 +416,14 @@ class TestGuards(EngineTestCase):
                 self.assertNotIn("Target Packages", out.getvalue())  # the run ends before the plan is shown
         self.assertEqual(self.mutating(), [])
         self.assertEqual(list(self.backups.iterdir()), [])  # and before a snapshot is written
+        # A plan without a package asks nothing, so the missing answer does not turn "nothing to do" into an error.
+        self.pm_lists["-e"] = (NORULE, CRITICAL)  # BLOAT is installed but disabled
+        self.commands.clear()
+        for action in ("disable", "uninstall"):
+            report = self.make_engine().execute_plan([], action=action)
+            self.assertEqual((report["total"], report["executed"], report["failed"]), (0, [], []))
+        self.assertEqual(self.make_engine().debloat_packages([BLOAT])["total"], 0)
+        self.assertFalse([line for line in self.commands if "resolve-activity" in line])
 
     def test_snapshot_is_refused_when_the_phone_lists_no_longer_hold_the_plan(self):
         engine = self.make_engine()
@@ -865,7 +873,13 @@ class TestRestoreFlags(EngineTestCase):
                 report = call()
             self.assertEqual((report["restored"], report["skipped"]), ([NORULE], [BLOAT]))
             self.assertIn(f"Left alone (--exclude): {BLOAT}", out.getvalue().splitlines())
+            self.assertNotIn("nothing to leave alone", out.getvalue())
         self.assertEqual(self.mutating(), [f"shell pm enable --user 0 {NORULE}"] * 3)
+        # A name that this restore does not hold protects nothing: said, as a scan says it of a name the phone does not have.
+        engine = self.make_engine(exclude=["com.example.typo"], quiet=False)
+        with patch("sys.stdout", io.StringIO()) as out:
+            engine.restore_packages([NORULE])
+        self.assertIn("  [WARN] --exclude com.example.typo: not among the packages to restore, nothing to leave alone", out.getvalue().splitlines())
 
     def test_empty_snapshot_value_is_never_read_as_no_restore(self):
         # --restore "$SNAP" with an empty variable must fail. It used to fall through and disable the named packages.

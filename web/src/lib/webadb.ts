@@ -65,8 +65,9 @@ const IN_USE_SCRIPT =
   IN_USE_QUERIES.map(([, query], index) => `echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`;
 
 /**
- * What IN_USE_SCRIPT printed, as package -> role. null when the output lacks the line of the last
- * marker: the phone gave no answer, or one that was cut off, and the caller must change nothing.
+ * What IN_USE_SCRIPT printed, as package -> role. null when the caller must change nothing: the
+ * output lacks the line of the last marker (the phone gave no answer, or one that was cut off),
+ * or it names no app for any role, which no phone in use does, so all four queries failed.
  * One query that failed or printed nothing useful protects nothing for its role. Every word that
  * looks like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone
  * can never match a run, so reading too much is harmless.
@@ -88,7 +89,7 @@ function parseInUse(output: string): Map<string, string> | null {
       }
     }
   }
-  return complete ? found : null;
+  return complete && found.size > 0 ? found : null;
 }
 
 interface ShellResult {

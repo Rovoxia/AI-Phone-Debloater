@@ -1139,6 +1139,9 @@ class DebloatEngine:
             raise DebloatError(f"Unknown action: {action}")
         # A plan that ends before it starts has no report: not the "cancelled" one of the picker it came from, nor that of an earlier run of the menu.
         self.report = None
+        if not packages:  # nothing to ask the phone about
+            self.logger.info("Nothing to do.")
+            return self._change_report(action)
         # Asked once per plan, also in a dry run, so the plan shown is the plan that would run.
         in_use = in_use_packages(self.adb.shell, self.adb.user)
         if in_use is None:  # no answer is not "nothing in use": a launcher or keyboard could be in the plan
@@ -1345,6 +1348,8 @@ class DebloatEngine:
     def _restore_each(self, report, states):
         """Restore each package of {package: enable it?} and file the outcome in the report. --exclude names are skipped."""
         left = self._excluded(states)
+        for name in sorted(self.excluded.difference(states)):  # a mistyped name would protect nothing without a word
+            self.logger.warning(f"--exclude {name}: not among the packages to restore, nothing to leave alone")
         report["skipped"] += left
         done = report["planned" if self.dry_run else "restored"]
         self._run_each(report, [pkg for pkg in states if pkg not in left],

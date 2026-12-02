@@ -35,15 +35,17 @@ def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0)
     `user` is the Android user the queries name; int() must accept it, or ValueError or TypeError is
     raised before the phone is asked.
 
-    None means the phone gave no full answer: `shell` raised RuntimeError, or its stdout lacks the last
-    "@N" line, which the script prints after its last query, whatever the queries do. An answer that was
-    cut off says nothing about the roles it did not reach. The caller must then change nothing. Any other
-    exception from `shell` passes through.
+    None means the phone gave no usable answer, and the caller must then change nothing: `shell` raised
+    RuntimeError; or its stdout lacks the last "@N" line, which the script prints after its last query
+    whatever the queries do (an answer that was cut off says nothing about the roles it did not reach);
+    or the answer names no app for any role, which no phone in use does, so all four queries failed.
+    Any other exception from `shell` passes through.
 
-    Every other answer is a dict, which may be empty. One query that fails or prints nothing useful
-    protects nothing for its role; the protected list still applies. Every word a query prints that looks
-    like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone can never
-    match a plan, so reading too much is harmless.
+    Every other answer is a dict with at least one app. One query that fails or prints nothing useful
+    protects nothing for its role: a phone without the command, or a tablet without a phone app, can
+    still be changed, and the protected list still applies. Every word a query prints that looks like a
+    package ("pkg" or "pkg/component") counts: a word that is no package on this phone can never match a
+    plan, so reading too much is harmless.
     """
     end = str(len(_IN_USE_QUERIES))  # the number of the line that ends the answer
     script = "; ".join(f"echo @{i}; {command.format(user=int(user))} 2>&1" for i, (_role, command) in enumerate(_IN_USE_QUERIES))
@@ -67,7 +69,7 @@ def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0)
                 name = word.split("/", 1)[0]
                 if _PACKAGE_RE.fullmatch(name):
                     found.setdefault(name, role)
-    return found if complete else None
+    return found if complete and found else None
 
 
 def protected_reason(pkg: str, action: str, in_use: dict[str, str], system: Collection[str]) -> str | None:

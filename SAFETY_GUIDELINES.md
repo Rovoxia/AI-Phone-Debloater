@@ -132,7 +132,7 @@ A third-party keyboard that a brand preloads (SwiftKey, Baidu) is not on the lis
 The debloat engine loads `cli/rules/critical-do-not-touch.json` before executing anything. Every package in a user's plan is compared against the blacklist:
 
 - If a package **matches** the blacklist, the engine **refuses** the action, even if an AI agent recommended it.
-- Before each disable or uninstall the engine and the bridge also ask the phone which app is its home screen, keyboard, phone app and SMS app. A package in one of those roles is skipped on every brand, whether or not it is on the list. If the phone gives no full answer, neither changes anything: the engine ends the run with an error, and the bridge answers with an error (HTTP `502`). If the answer names no app for one of the roles, only the list protects that role.
+- Before each disable or uninstall the engine and the bridge also ask the phone which app is its home screen, keyboard, phone app and SMS app. A package in one of those roles is skipped on every brand, whether or not it is on the list. If the phone gives no full answer, neither changes anything: the engine ends the run with an error, and the bridge answers with an error (HTTP `502`). If the answer names no app for one of the roles, only the list protects that role. An answer that names no app at all counts as no answer.
 - The engine never executes `pm uninstall --force` under any circumstances.
 
 The in-use check, the limit of uninstalls to system apps and the restart check (`--reboot-check`) were tried on a simulated phone only: they are not yet confirmed on a real phone.

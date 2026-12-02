@@ -1448,14 +1448,15 @@ class BridgeHandler(BaseHTTPRequestHandler):
             except RuntimeError as exc:
                 self._send_failure(exc, "cannot tell which packages are system apps, nothing changed: ")
                 return
-            said: list[str] = []  # what adb said to the in-use question, for the error answer
+            said: list[str] = []  # why the in-use question got no answer: adb's own words, never the phone's partial answer
 
             def ask(script: str) -> tuple[int, str, str]:
                 try:
                     answer = run_adb(["shell", script], adb_path, serial=serial, timeout=15.0)
                 except RuntimeError as exc:
-                    answer = 1, "", str(exc)
-                said.append(failure_text(*answer))
+                    said.append(str(exc))
+                    raise
+                said.append(answer[2].strip() or "the phone gave no full answer")
                 return answer
 
             in_use = in_use_packages(ask)

@@ -47,7 +47,8 @@ MDNS_HEADER = "List of discovered mdns services\n"
 PAIRED = (0, "Successfully paired to 192.168.1.20:37123 [guid=adb-R58M12ABCDE-a1b2c3]\n", "")
 PAIR_BODY = {"host": "192.168.1.20", "port": 37123, "code": "123456"}
 CONNECT_BODY = {"host": "192.168.1.20", "port": 41234}
-NOTHING_IN_USE = "@0\n@1\n@2\n@3\n@4\n"  # a phone's answer to the in-use question when no app holds one of the four roles
+# A phone's answer to the in-use question that touches no test: it names its keyboard only, an app that no test changes.
+OTHER_APP_IN_USE = "@0\n@1\ncom.other.keyboard/.Ime\n@2\n@3\n@4\n"
 
 # Every wait in the bridge, shrunk so that no test sleeps for long.
 FAST = {
@@ -99,7 +100,7 @@ def in_use_then(answer):
     """A run_adb for a phone that answers the in-use question and gives `answer`, a result or an exception, to everything else."""
     def run_adb(args, *_args, **_kwargs):
         if "resolve-activity" in args[-1]:
-            return 0, NOTHING_IN_USE, ""
+            return 0, OTHER_APP_IN_USE, ""
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -1013,7 +1014,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         self.assertEqual(status, 200, data)
         return data
 
-    def _phone(self, system=("com.sys.one", "com.sys.two"), in_use=NOTHING_IN_USE, change=None):
+    def _phone(self, system=("com.sys.one", "com.sys.two"), in_use=OTHER_APP_IN_USE, change=None):
         """A phone with two system apps and one the user installed; `change` answers disable/uninstall."""
         installed = (*system, "com.user.app")
 
@@ -1096,8 +1097,11 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
     def test_no_change_when_the_phone_does_not_say_which_apps_are_in_use(self):
         self._phone()
         phone = self.adb.answers["shell"]
+        # adb's own words when it has some. The phone's partial answer is never quoted: it means nothing to the user.
         for answer, said in (((1, "", "error: closed\n"), "error: closed"),
-                             (bridge_server.AdbTimeoutError("command timed out after 15s"), "command timed out after 15s")):
+                             (bridge_server.AdbTimeoutError("command timed out after 15s"), "command timed out after 15s"),
+                             ((0, "@0\ncom.sys.one/.Home\n@1\n", ""), "the phone gave no full answer"),  # cut off
+                             ((0, "@0\nerror\n@1\nerror\n@2\nerror\n@3\nerror\n@4\n", ""), "the phone gave no full answer")):  # no app at all
             self.adb.answers["shell"] = lambda args, answer=answer: answer if "resolve-activity" in args[1] else phone(args)
             for action in ("disable", "uninstall"):
                 with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):

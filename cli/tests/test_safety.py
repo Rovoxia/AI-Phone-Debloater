@@ -46,9 +46,17 @@ class TestInUsePackages(unittest.TestCase):
         self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.google.android.dialer": "phone app"})
 
     def test_one_failed_query_protects_nothing_for_its_role(self):
+        # A phone without the "cmd" command, and a tablet without a phone or SMS app: the keyboard is still protected.
         # "@4" ends the answer: it is the first number past the last role, so what follows it belongs to no role.
-        errors = "@0\n/system/bin/sh: cmd: not found\n@1\nnull\n@2\n@3\nnull\n@4\ncom.ignored.marker\n"
-        self.assertEqual(safety.in_use_packages(lambda _cmd: (1, errors, "")), {})
+        some = "@0\n/system/bin/sh: cmd: not found\n@1\ncom.example.ime/.Service\n@2\n@3\nnull\n@4\ncom.ignored.marker\n"
+        self.assertEqual(safety.in_use_packages(lambda _cmd: (1, some, "")), {"com.example.ime": "keyboard"})
+
+    def test_answer_that_names_no_app_at_all_is_none(self):
+        # Every phone in use has a keyboard at least, so four queries without one app are four failed queries.
+        for out in ("@0\n@1\n@2\n@3\n@4\n",
+                    "@0\n/system/bin/sh: cmd: not found\n@1\nnull\n@2\n@3\nnull\n@4\n",
+                    "@0\nerror\n@1\nerror\n@2\nerror\n@3\nerror\n@4\ncom.ignored.marker\n"):
+            self.assertIsNone(safety.in_use_packages(lambda _cmd, out=out: (0, out, "")), out)
 
     def test_marker_number_too_long_for_int_is_past_the_last_role_too(self):
         # int() refuses a string of more than 4300 digits, and nothing a phone prints may make the parser raise.
@@ -94,7 +102,9 @@ class TestWebAppCopy(unittest.TestCase):
         wanted = [safety.NOT_SYSTEM_APP, safety.UNINSTALL_REFUSED, no_answer, not_attempted,
                   # The question: each role with its query for user 0, a marker before each and one after the last.
                   *(f"['{role}', '{query.format(user=0)}']" for role, query in safety._IN_USE_QUERIES),
-                  "`echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`"]
+                  "`echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`",
+                  # The rule for its answer: without the last marker, or without one app, it is no answer.
+                  "return complete && found.size > 0 ? found : null;"]
         for text in wanted:
             self.assertIn(text, page)
 

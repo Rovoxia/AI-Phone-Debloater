@@ -62,9 +62,10 @@ try {
         }
     }
 
-    # Clean existing install directory except tools (tools only purged if version changed)
+    # Clean existing install directory except tools (tools only purged if version changed) and
+    # backups: an older version saved its snapshots there, and the engine still restores from them
     if (Test-Path $InstallDir) {
-        Get-ChildItem -Path $InstallDir | Where-Object { $_.Name -ne "tools" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -Path $InstallDir | Where-Object { $_.Name -notin "tools", "backups" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     } else {
         New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     }
@@ -90,7 +91,7 @@ try {
     Start-Process "$AppUrl#token=$Token"
 
     Write-Host "[INFO] Starting Python bridge server on port $BridgePort ..." -ForegroundColor Green
-    Write-Host "[INFO] Bridge server active on http://127.0.0.1:$BridgePort" -ForegroundColor DarkGray
+    Write-Host "[INFO] Starting bridge server on http://127.0.0.1:$BridgePort" -ForegroundColor DarkGray
 
     Write-Host "[INFO] Press Ctrl+C in this terminal to stop the bridge when done." -ForegroundColor DarkGray
     # Set only now, so the browser started above does not inherit it.
