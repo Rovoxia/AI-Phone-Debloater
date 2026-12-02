@@ -384,7 +384,7 @@ class TestRestoreFlags(EngineTestCase):
             self.make_engine().restore_packages(["bad name"])
 
     def test_named_package_missing_from_the_snapshot_is_reported(self):
-        path = self.snapshot([{"name": BLOAT, "enabled": True}, {"name": NORULE, "enabled": True}])
+        path = self.snapshot([{"name": BLOAT, "enabled": True}, {"name": NORULE, "enabled": True}, {"name": ["not", "a", "name"]}])
         with patch("sys.stderr", io.StringIO()):
             report = self.make_engine().restore(path, selected_pkgs=[BLOAT, "com.not.there"])
         self.assertEqual((report["restored"], report["failed"]), ([BLOAT], [{"package": "com.not.there", "error": "not in this snapshot"}]))
@@ -406,8 +406,11 @@ class TestRestoreFlags(EngineTestCase):
         report = self.make_engine().restore(path)
         self.assertEqual(report["restored"], [BLOAT, NORULE])
         self.assertEqual(self.mutating(), [f"shell pm enable --user 0 {BLOAT}"])  # NORULE was off before: it stays off
-        data = eng.SnapshotManager(self.backups, eng.Logger(quiet=True)).load(path)
+        manager = eng.SnapshotManager(self.backups, eng.Logger(quiet=True))
+        data = manager.load(path)
         self.assertEqual((data["device"]["model"], data["user"], data["package_count"]), ("TestPhone", 0, 2))
+        odd = self.snapshot([BLOAT], disabledPackagesBefore=[[BLOAT], 7])  # not names: read as "nothing was off"
+        self.assertEqual(manager.load(odd)["packages"], [{"name": BLOAT, "enabled": True, "installed_user0": True}])
 
     def test_snapshot_without_packages_is_an_error(self):
         with self.assertRaises(eng.DebloatError):

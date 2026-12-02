@@ -1400,7 +1400,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             # The same guards as the CLI: nothing in use as home screen, keyboard, phone or SMS app is turned
             # off, and only a preinstalled package is uninstalled, because restore cannot bring another one back.
             try:
-                system = pm_list(adb_path, serial, *PACKAGE_VIEWS["system"]) if action == "uninstall" else ()
+                system = set(pm_list(adb_path, serial, *PACKAGE_VIEWS["system"])) if action == "uninstall" else set()
             except RuntimeError as exc:
                 self._send_failure(exc, "cannot tell which packages are preinstalled, nothing changed: ")
                 return

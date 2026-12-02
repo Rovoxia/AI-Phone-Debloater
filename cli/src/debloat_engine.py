@@ -678,7 +678,8 @@ class SnapshotManager:
         names = data["packages"]
         if names and all(isinstance(name, str) for name in names):
             # Saved by the web app: names only, with the packages that were already disabled listed apart. Always user 0.
-            was_off = set(data.get("disabledPackagesBefore") or [])
+            before = data.get("disabledPackagesBefore")
+            was_off = {name for name in before if isinstance(name, str)} if isinstance(before, list) else set()
             data = {"created_at": data.get("timestamp"), "user": 0, "action": data.get("action"), "package_count": len(names),
                     "device": {key: data.get(key) for key in ("serial", "model", "manufacturer")},
                     "packages": [{"name": name, "enabled": name not in was_off, "installed_user0": True} for name in names]}
@@ -1386,10 +1387,10 @@ class DebloatEngine:
         report = self._restore_report(str(snap_path))
         if selected_pkgs is not None:
             wanted = dict.fromkeys(selected_pkgs)
-            for name in wanted.keys() - {e.get("name") for e in entries}:
-                report["failed"].append({"package": str(name), "error": "not in this snapshot"})
+            entries = [e for e in entries if isinstance(e.get("name"), str) and e["name"] in wanted]
+            for name in sorted(wanted.keys() - {e["name"] for e in entries}):
+                report["failed"].append({"package": name, "error": "not in this snapshot"})
                 self.logger.error(f"Not in this snapshot, skipped: {name}")
-            entries = [e for e in entries if e.get("name") in wanted]
         states = {}
         for entry in entries:
             pkg = entry.get("name")
