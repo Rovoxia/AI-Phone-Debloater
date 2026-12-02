@@ -13,7 +13,7 @@
  * - Counts come from the dataset through tiers.ts.
  * - Inline tags only: <code>, <strong>, <em>, <a href>. No block elements.
  */
-import { RULE_STATS, TIERS, TIER_3_RULE } from './tiers';
+import { OTA_RULE, RULE_STATS, TIERS } from './tiers';
 
 export interface FaqItem {
   /** Stable anchor: the item renders as <details id={id}>, linkable as /#<id>. */
@@ -75,7 +75,7 @@ export const FAQ: FaqItem[] = [
   item(
     'ota',
     'Will debloating affect OTA system updates?',
-    `No, with one exception. AI Phone Debloater changes package state for a user profile and never modifies the read-only system partition, so official over-the-air updates keep downloading and installing. The exception is the single Tier 3 rule, the Transsion OTA updater (<code>${TIER_3_RULE.package}</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again.`,
+    `No, with one exception. AI Phone Debloater changes package state for a user profile and never modifies the read-only system partition, so official over-the-air updates keep downloading and installing. The exception is one Tier 3 rule, the Transsion OTA updater (<code>${OTA_RULE.package}</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again.`,
   ),
   item(
     'safety-tiers',

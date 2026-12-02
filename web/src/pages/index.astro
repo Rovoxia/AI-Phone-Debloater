@@ -12,7 +12,7 @@ import type { IconName } from '../lib/icons';
 import rulesData from '../data/rules-dataset.json';
 import { BRANDS, type Brand } from '../data/brands';
 import { FAQ } from '../data/faq';
-import { REMOVABLE_TIERS, RULE_STATS, TIERS, TIER_3_RULE, tierFor, type TierId } from '../data/tiers';
+import { OTA_RULE, REMOVABLE_TIERS, RULE_STATS, TIERS, tierFor, type TierId } from '../data/tiers';
 import { SITE_VERSION } from '../lib/version';
 import { GITHUB_REPO, SITE_URL, faqNode, softwareApplicationNode } from '../lib/seo';
 
@@ -95,7 +95,7 @@ const restoreAdbLines: CodeLine[] = [
 const SAMPLE_PACKAGES: Record<TierId, string> = {
   1: 'com.miui.msa.global',
   2: 'com.samsung.android.spay',
-  3: TIER_3_RULE.package,
+  3: OTA_RULE.package,
   4: 'com.android.systemui',
 };
 

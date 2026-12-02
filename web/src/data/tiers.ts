@@ -39,20 +39,22 @@ export interface Tier {
 
 const { stats, rules } = rulesData;
 
-const TIER_3_RULES = rules.filter((rule) => rule.tier === 3);
-const TRANSSION_OTA = 'com.transsion.otaupdate';
-
-// The Tier 3 wording below (and the OTA answer in faq.ts) names the one Tier 3 rule. If the rule
-// set changes, fail the build so the copy is rewritten instead of going stale.
-if (TIER_3_RULES.length !== 1 || TIER_3_RULES[0].package !== TRANSSION_OTA) {
-  throw new Error(
-    `src/data/tiers.ts: expected exactly one Tier 3 rule (${TRANSSION_OTA}) but the dataset has ` +
-      `${TIER_3_RULES.length}. Update the Tier 3 description here and the OTA answer in src/data/faq.ts.`,
-  );
+/**
+ * A rule that the copy names as an example of its tier. If the rule set no longer has the package in
+ * that tier, fail the build so the copy is rewritten instead of going stale.
+ */
+function namedRule(pkg: string, tierId: TierId) {
+  const rule = rules.find((r) => r.package === pkg && r.tier === tierId);
+  if (!rule) {
+    throw new Error(`src/data/tiers.ts: the copy names ${pkg} as a Tier ${tierId} rule, but the dataset has no such rule. Update the copy that uses it.`);
+  }
+  return rule;
 }
 
-/** The only Tier 3 rule today. */
-export const TIER_3_RULE = TIER_3_RULES[0];
+/** The Tier 3 rule that stops system updates. The OTA answer in faq.ts is about it. */
+export const OTA_RULE = namedRule('com.transsion.otaupdate', 3);
+const GALAXY_STORE = namedRule('com.sec.android.app.samsungapps', 3);
+const DEVICE_HEALTH = namedRule('com.google.android.apps.turbo', 3);
 
 function tier(id: TierId, name: string, icon: TierIcon, count: number, audience: string, description: string): Tier {
   return {
@@ -92,7 +94,7 @@ export const TIERS: Tier[] = [
     'triangle-alert',
     stats.tier3Count,
     'Experts only.',
-    `System updaters. Today that is one rule, the Transsion OTA updater (${TRANSSION_OTA}) on Tecno, Infinix and itel phones. Disabling it stops system updates until it is enabled again.`,
+    `Packages whose loss also reaches people who never open them, such as the Transsion system updater (${OTA_RULE.package}, no system updates while it is off), ${GALAXY_STORE.name} on Samsung phones and ${DEVICE_HEALTH.name} on Pixel phones. Each rule says what stops working.`,
   ),
   tier(
     4,
@@ -100,7 +102,7 @@ export const TIERS: Tier[] = [
     'lock',
     stats.tier4CriticalCount,
     'Nobody. Hard-blocked.',
-    'Core Android packages such as the Android framework, System UI, telephony, Settings, the package installer and Google Play services. AI Phone Debloater never disables or uninstalls them, whatever tier, flag or prompt is used.',
+    'Core Android packages such as the Android framework, System UI, telephony, Settings, the package installer and Google Play services, and the stock home screen, keyboard, phone, SMS and contacts apps of the supported brands. AI Phone Debloater never disables or uninstalls them, whatever tier, flag or prompt is used.',
   ),
 ];
 
