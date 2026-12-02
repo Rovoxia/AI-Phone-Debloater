@@ -5,9 +5,9 @@ description: Turn off lock screen ads, app recommendations, Palm Store and AHA G
 answer: >-
   Run AI Phone Debloater over ADB with USB debugging on. For Tecno, Infinix and itel phones, Tier 1
   disables the Transsion ad framework, the lock screen magazine, app recommendation popups, Palm Store,
-  AHA Games and telemetry. Leave Tier 3 alone: its one rule switches off the system updater. A snapshot lets you undo any of it.
+  AHA Games and telemetry. Leave Tier 3 alone: on these phones it switches off the system updater. A snapshot lets you undo the changes.
 pubDate: 2026-11-01
-updatedDate: 2026-11-23
+updatedDate: 2026-12-02
 category: Brand guides
 tags: [Tecno, Infinix, itel, HiOS, XOS, Transsion]
 oemIds: [transsion]
@@ -17,7 +17,7 @@ oemIds: [transsion]
 
 Tecno, Infinix and itel are brands of one company, Transsion, and AI Phone Debloater keeps their rules in one file. It reads the manufacturer name from the phone and loads that file for all three, along with the [universal rules](/oems/universal) for carrier and partner apps. The file is written for HiOS on Tecno and XOS on Infinix.
 
-This is the only brand with rules in all three removable tiers. The table at the top of this page has the counts, and the [full list](#rules) is at the end.
+The Transsion file has rules in all three removable tiers. The table at the top of this page has the counts, and the [full list](#rules) is at the end.
 
 ## What does Tier 1 turn off?
 
@@ -57,9 +57,9 @@ python cli/src/debloat_engine.py --package com.transsion.hiparty --package com.t
 
 ## Why should you leave Tier 3 alone?
 
-Tier 3 (Extreme) has one rule: the Transsion OTA updater, `com.transsion.otaupdate`. Disabling it stops system updates until you switch it back on.
+On these phones Tier 3 (Extreme) is the Transsion OTA updater, `com.transsion.otaupdate`. Disabling it stops system updates until you switch it back on.
 
-Nothing else in the tool selects it. `--tier 1` and `--tier 2` do not include it, and in the menu it is its own option. If you did disable it, this brings it back:
+`--tier 1` and `--tier 2` do not include it, and in the menu it is its own option. If you did disable it, this brings it back:
 
 ```bash
 adb shell pm enable --user 0 com.transsion.otaupdate
@@ -67,7 +67,7 @@ adb shell pm enable --user 0 com.transsion.otaupdate
 
 ## What can the tool never touch?
 
-Tier 4 (Critical): core Android and Google Play services. The tool refuses those packages under any tier or flag, and the [protected package list](/oems/critical) names each one. Apps with no rule are listed as Unknown in a scan, and no tier selects them.
+Tier 4 (Critical): core Android and Google Play services, and stock apps of these phones: the HiOS Launcher, the XOS Launcher, the preinstalled emoji keyboard, the SmartCaller phone app and Transsion Messages. The tool refuses those packages under any tier or flag, and the [protected package list](/oems/critical) names each one. Apps with no rule are counted as Unknown in a scan, and no tier selects them.
 
 The tool does not root the phone, unlock the bootloader or write to the system partition.
 
@@ -89,7 +89,7 @@ The tool does not root the phone, unlock the bootloader or write to the system p
 
 4. **In the menu, choose 1** to scan. Nothing changes.
 5. **Choose 2** for a dry run of Tier 1. It prints the plan and changes nothing.
-6. **Choose 3** to apply Tier 1. You confirm the list, a snapshot is saved, and the packages are disabled.
+6. **Choose 3** to apply Tier 1. Press Enter at the action question to keep the default, disable. You confirm the list, a snapshot is saved, and the packages are disabled.
 7. **Stop there for a day.** Then decide about Tier 2. Option 5 is Tier 3: skip it.
 
 The same steps from a copy of the repository:
@@ -106,7 +106,7 @@ The [web app](/app) works too, over WebUSB in a Chromium browser. It asks before
 
 ## How do you undo it?
 
-In the menu, option 8 restores a snapshot and option 9 restores one package. From the command line:
+In the menu, option 8 restores a snapshot and option 9 lets you pick the packages to restore. From the command line:
 
 ```bash
 python cli/src/debloat_engine.py --restore

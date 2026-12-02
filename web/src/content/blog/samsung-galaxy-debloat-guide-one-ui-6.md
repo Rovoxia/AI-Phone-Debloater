@@ -4,11 +4,11 @@ seoTitle: Samsung Galaxy Debloat Guide (No Root)
 description: Turn off Bixby, AR Emoji, Samsung Free and other preinstalled One UI apps over ADB, without root. Every Samsung rule by tier, and how to undo a change.
 answer: >-
   Turn on USB debugging, connect the phone to a computer and run AI Phone Debloater. Preview Tier 1 with a
-  dry run, then apply it. That disables Bixby, AR Emoji, Samsung Free, Game Launcher and Samsung's
+  dry run, then apply it. That disables Bixby, AR Emoji, Samsung Free, Game Launcher and several Samsung
   telemetry services, along with carrier and partner apps. The phone is not rooted, and a snapshot saved
-  first lets you undo every change.
+  first lets you undo the changes.
 pubDate: 2026-11-01
-updatedDate: 2026-11-23
+updatedDate: 2026-12-02
 category: Brand guides
 tags: [Samsung, Galaxy, One UI, Bixby]
 oemIds: [samsung]
@@ -23,7 +23,7 @@ AI Phone Debloater changes the state of an app for your user profile on the phon
 
 Both are undone with one command. The tool does not root the phone, does not unlock the bootloader and does not write to the system partition, so the apps stay on the system image. A factory reset turns them back on, and a system update can turn some of them back on too.
 
-Whether any of this matters for Knox or for your warranty is for Samsung to say. What this guide can state is what the tool does, and that is the two commands above.
+Whether any of this matters for Knox or for your warranty is for Samsung to say. What this guide can state is how the tool turns an app off, and that is the two commands above.
 
 ## Which Samsung apps do the rules cover?
 
@@ -35,11 +35,17 @@ The table at the top of this page counts the Samsung rules in each tier, and the
 - **AR extras:** AR Zone, AR Emoji Studio and Editor, AR Emoji Stickers and Live Stickers.
 - **Samsung apps and feeds:** Samsung Free (Samsung News), Samsung Tips, Samsung Members, Samsung Kids and Samsung Checkout.
 - **Game services:** Gaming Hub (Game Launcher) and Game Optimizing Service.
-- **Background services:** the diagnostic monitor agent, Customization Service, Samsung Visit In, the Knox analytics uploader, the Knox BBC agent and Hiya Smart Call caller ID.
+- **Background services:** Customization Service, Samsung Visit In, the Knox analytics uploader, the Knox BBC agent and Hiya Smart Call caller ID.
 
-**Tier 2 (Advanced)** covers features that some people use every day: Samsung Wallet (Samsung Pay), Samsung Pass, DeX, Link to Windows, Call and Text on Other Devices, Galaxy Store, Galaxy Themes, SmartThings Find, Modes and Routines, Game Booster, Smart Switch, Samsung Core Services, the Quick Share media server, and the Knox attestation and cloud MDM services used on managed phones.
+**Tier 2 (Advanced)** covers features that some people use every day: Samsung Wallet (Samsung Pay), Samsung Pass, DeX, Link to Windows, Call and Text on Other Devices, Galaxy Themes, SmartThings Find, Game Booster, Smart Switch, Samsung Core Services, the Quick Share media server, and the Knox attestation and cloud MDM services used on managed phones.
 
-Tier 3 does not apply to a Galaxy. Its only rule is for Tecno, Infinix and itel phones.
+**Tier 3 (Extreme)** covers packages whose loss reaches you even if you never open them:
+
+- **Galaxy Store:** apps that come from it can no longer be installed or updated, and Samsung Wallet (Samsung Pay) stops working because it needs Galaxy Store.
+- **Modes and Routines:** your modes and routines no longer run.
+- **The diagnostic monitor agent:** it sends crash logs and analytics to Samsung. Once it is off, other services are reported to relaunch it every second, which heats the phone and drains the battery.
+
+Leave Tier 3 alone unless you accept those losses. `--tier 1` and `--tier 2` never select it.
 
 On top of the Samsung file, the tool loads the [universal rules](/oems/universal): preloaded partner apps such as Facebook, Netflix and the Microsoft Office apps, and carrier apps.
 
@@ -63,15 +69,12 @@ Each Tier 2 rule is a feature. Turn it off only if you do not use it:
 - **Samsung Pass:** saved passwords and their autofill.
 - **SmartThings Find:** Samsung's offline finding network. Keep it if you rely on Find My Mobile.
 - **DeX and Link to Windows:** the desktop mode, and the link to a Windows PC.
-- **Galaxy Store and Galaxy Themes:** keep Galaxy Store if you install or update apps from it.
-- **Modes and Routines:** your automations stop running.
+- **Galaxy Themes:** you can no longer get themes, wallpapers or icon packs. The rule file says that on some phones built-in wallpapers cannot be applied either.
 - **Knox Attestation and the Knox cloud MDM client:** leave both alone on a phone managed by an employer.
 
 ## What does the tool leave alone on a Galaxy?
 
-Tier 4 (Critical) is a fixed list that the tool refuses to disable or uninstall, whatever tier or flag you use. Besides core Android and Google Play services, it holds some Samsung packages, among them Samsung Internet, Samsung Cloud and Samsung One Connect. See the [protected package list](/oems/critical).
-
-Samsung Keyboard, Samsung Messages, the Phone app and the One UI home screen have no rule at all, so no tier selects them.
+Tier 4 (Critical) is a fixed list that the tool refuses to disable or uninstall, whatever tier or flag you use. Besides core Android and Google Play services, it holds some Samsung packages, among them Samsung Cloud and Samsung One Connect. Samsung Keyboard, Samsung Messages, Samsung Contacts, the Phone app and the One UI home screen are on it too. See the [protected package list](/oems/critical).
 
 ## How do you debloat a Samsung Galaxy step by step?
 
@@ -88,7 +91,7 @@ Samsung Keyboard, Samsung Messages, the Phone app and the One UI home screen hav
    ```
 
    The commands in the next steps are for a copy of the repository (`git clone https://github.com/Rovoxia/AI-Phone-Debloater.git`). The menu has the same actions under numbers.
-4. **Scan.** The scan lists every installed package with its tier and whether it is enabled. It changes nothing. Menu option 1.
+4. **Scan.** The scan prints a count for each tier and lists the Tier 1 to Tier 3 packages with their tier and whether they are enabled. It changes nothing. Menu option 1.
 
    ```bash
    python cli/src/debloat_engine.py --scan
