@@ -49,6 +49,9 @@ export const NOT_SYSTEM_APP =
 const UNINSTALL_REFUSED =
   'This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead.';
 
+// Neither client takes an empty package list for an answer: see WebAdbClient.listPackages().
+const NO_PACKAGES = 'The phone did not list its packages. If it was just restarted, wait until it has started.';
+
 // The apps a phone cannot be used without, asked from the phone in one shell call, so a launcher or
 // keyboard the user installed is covered as well as the stock one. Each entry is a role and its query.
 const IN_USE_QUERIES = [
@@ -57,20 +60,27 @@ const IN_USE_QUERIES = [
   ['phone app', 'telecom get-default-dialer'],
   ['SMS app', 'settings --user 0 get secure sms_default_application'],
 ];
-const IN_USE_SCRIPT = IN_USE_QUERIES.map(([, query], index) => `echo @${index}; ${query} 2>&1`).join('; ');
+// A marker before each query and one after the last, so an answer that was cut off shows.
+const IN_USE_SCRIPT =
+  IN_USE_QUERIES.map(([, query], index) => `echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`;
 
 /**
- * What IN_USE_SCRIPT printed, as package -> role. A query that failed or printed nothing useful
- * protects nothing. Every word that looks like a package ("pkg" or "pkg/component") counts: a word
- * that is no package on this phone can never match a run, so reading too much is harmless.
+ * What IN_USE_SCRIPT printed, as package -> role. null when the output lacks the line of the last
+ * marker: the phone gave no answer, or one that was cut off, and the caller must change nothing.
+ * One query that failed or printed nothing useful protects nothing for its role. Every word that
+ * looks like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone
+ * can never match a run, so reading too much is harmless.
  */
-export function parseInUse(output: string): Map<string, string> {
+function parseInUse(output: string): Map<string, string> | null {
   const found = new Map<string, string>();
+  let complete = false;
   let role: string | undefined;
   for (const line of output.split('\n')) {
     const marker = /^@(\d+)$/.exec(line.trim());
     if (marker) {
-      role = IN_USE_QUERIES[Number(marker[1])]?.[0];
+      const index = Number(marker[1]);
+      complete ||= index === IN_USE_QUERIES.length;
+      role = IN_USE_QUERIES[index]?.[0];
     } else if (role) {
       for (const word of line.split(/\s+/)) {
         const name = word.split('/', 1)[0];
@@ -78,7 +88,7 @@ export function parseInUse(output: string): Map<string, string> {
       }
     }
   }
-  return found;
+  return complete ? found : null;
 }
 
 interface ShellResult {
@@ -88,8 +98,9 @@ interface ShellResult {
 }
 
 /**
- * Same rule as the bridge's _pm_succeeded: the exit code decides, then pm's own failure text.
- * Without an exit code, empty output is a failure because pm always prints on success.
+ * The rule of pm_succeeded in cli/src/safety.py: the exit code decides, then pm's own failure text.
+ * The words looked for are wider here ("fail" and "error" in any word). Without an exit code,
+ * empty output is a failure because pm always prints on success.
  */
 function pmSucceeded(res: ShellResult, pkg: string): boolean {
   if (res.exitCode === null ? res.output === '' : res.exitCode !== 0) return false;
@@ -266,9 +277,7 @@ export class WebAdbClient {
    */
   public async listPackages(): Promise<string[]> {
     const packages = await this.pmList('pm list packages -u --user 0');
-    if (packages.length === 0) {
-      throw new Error('The phone did not list its packages. If it was just restarted, wait until it has started.');
-    }
+    if (packages.length === 0) throw new Error(NO_PACKAGES);
     return packages;
   }
 
@@ -291,6 +300,8 @@ export class WebAdbClient {
    * the home screen, keyboard, phone app or SMS app is turned off, only a system app is
    * uninstalled (restore could not bring another one back), and the run stops when going on
    * cannot work or when `signal` aborts. The packages after that point are 'not_attempted'.
+   * Throws before any package is touched when the phone does not say which apps are in use or,
+   * for an uninstall, which apps are system apps.
    * `onProgress` is called before each package that is sent to the phone, with its place in
    * `packages`, counted from 1.
    */
@@ -300,11 +311,14 @@ export class WebAdbClient {
     signal?: AbortSignal,
     onProgress?: (place: number) => void
   ): Promise<BatchResult> {
-    let inUse = new Map<string, string>();
+    let inUse: Map<string, string> | null = new Map();
     let system: Set<string> | null = null;
     if (action !== 'enable') {
-      // A query that cannot be run protects nothing; the protected list still applies.
-      inUse = await this.runShell(IN_USE_SCRIPT).then(parseInUse, () => inUse);
+      // A shell call that fails is no answer either.
+      inUse = await this.runShell(IN_USE_SCRIPT).then(parseInUse, () => null);
+      if (!inUse) {
+        throw new Error('Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed.');
+      }
       if (action === 'uninstall') {
         system = new Set(await this.listSystemPackages());
         if (system.size === 0) throw new Error('Nothing was changed: the phone did not say which apps are system apps.');
@@ -313,28 +327,41 @@ export class WebAdbClient {
     const results: ExecutionResult[] = [];
     let stopped = '';
     for (const pkg of packages) {
-      // Asked between two packages only: the one in progress is always finished.
-      if (!stopped && signal?.aborted) stopped = 'You stopped the run.';
       const role = inUse.get(pkg);
       const reason = role ? `In use as the phone's ${role}.` : system && !system.has(pkg) ? NOT_SYSTEM_APP : '';
       if (reason) {
         results.push({ package: pkg, status: 'skipped_protected', output: reason });
-      } else if (stopped) {
-        results.push({ package: pkg, status: 'not_attempted', output: '' });
+      } else if (stopped || signal?.aborted) {
+        // Stop is asked between two packages only: the one in progress is always finished. It
+        // counts where it leaves a package out, not before one that is skipped anyway.
+        stopped ||= 'You stopped the run.';
+        results.push({ package: pkg, status: 'not_attempted', output: 'Not attempted: the run stopped.' });
       } else {
         onProgress?.(results.length + 1);
-        const result = await this.executeOne(action, pkg);
-        results.push(result);
-        if (result.status === 'failed') {
-          // Going on cannot work when the phone refuses every uninstall of a system app, or is gone.
-          if (/only root can delete system app/i.test(result.output)) stopped = UNINSTALL_REFUSED;
-          else if (!this.adb) stopped = 'The phone is no longer reachable.';
+        // Read before the command: one that could not start has changed nothing.
+        const open = this.adb !== null;
+        try {
+          const result = await this.executeOne(action, pkg);
+          results.push(result);
+          // Going on cannot work when the phone refuses every uninstall of a system app.
+          if (result.status === 'failed' && /only root can delete system app/i.test(result.output)) stopped = UNINSTALL_REFUSED;
+        } catch (err) {
+          // Nor when a command gets no answer: it could not be sent, or the connection ended
+          // first. The phone may have carried it out all the same, so the result says so.
+          const why = err instanceof Error ? err.message : String(err);
+          results.push({
+            package: pkg,
+            status: 'failed',
+            output: open ? `No answer from the phone (${why.replace(/\.$/, '')}). It may or may not have been changed.` : why,
+          });
+          stopped = 'The phone is no longer reachable.';
         }
       }
     }
     return { results, stopped };
   }
 
+  /** One package. Throws when a command gets no answer from the phone. */
   private async executeOne(
     action: 'disable' | 'uninstall' | 'enable',
     pkg: string
@@ -347,34 +374,26 @@ export class WebAdbClient {
       };
     }
 
-    try {
-      if (action === 'enable') {
-        // Same order as the CLI's restore_package: put the package back for user 0, then
-        // enable it. `pm enable` alone does not bring back a package uninstalled for the user.
-        const reinstall = await this.run(`cmd package install-existing --user 0 ${pkg}`);
-        const enable = await this.run(`pm enable --user 0 ${pkg}`);
-        return {
-          package: pkg,
-          status: pmSucceeded(reinstall, pkg) && pmSucceeded(enable, pkg) ? 'success' : 'failed',
-          output: `${reinstall.output}\n${enable.output}`.trim(),
-        };
-      }
-
-      const res = await this.run(
-        action === 'disable' ? `pm disable-user --user 0 ${pkg}` : `pm uninstall -k --user 0 ${pkg}`
-      );
+    if (action === 'enable') {
+      // Same order as the CLI's restore_package: put the package back for user 0, then
+      // enable it. `pm enable` alone does not bring back a package uninstalled for the user.
+      const reinstall = await this.run(`cmd package install-existing --user 0 ${pkg}`);
+      const enable = await this.run(`pm enable --user 0 ${pkg}`);
       return {
         package: pkg,
-        status: pmSucceeded(res, pkg) ? 'success' : 'failed',
-        output: res.output,
-      };
-    } catch (err: any) {
-      return {
-        package: pkg,
-        status: 'failed',
-        output: err.message || String(err),
+        status: pmSucceeded(reinstall, pkg) && pmSucceeded(enable, pkg) ? 'success' : 'failed',
+        output: `${reinstall.output}\n${enable.output}`.trim(),
       };
     }
+
+    const res = await this.run(
+      action === 'disable' ? `pm disable-user --user 0 ${pkg}` : `pm uninstall -k --user 0 ${pkg}`
+    );
+    return {
+      package: pkg,
+      status: pmSucceeded(res, pkg) ? 'success' : 'failed',
+      output: res.output,
+    };
   }
 }
 
@@ -432,6 +451,12 @@ export function toBridgeError(err: unknown): BridgeError {
   if (err instanceof BridgeError) return err;
   return new BridgeError('unknown', err instanceof Error ? err.message : String(err), 0, { cause: err });
 }
+
+/**
+ * The end of every sentence that says a bridge is too old. The running bridge has to be stopped
+ * first: the one-click command cannot start a second one on its port.
+ */
+export const UPDATE_BRIDGE = 'To update it, stop it (Ctrl+C in its terminal window), then run the one-click command again.';
 
 /** The browser's answer about its permission for requests to this computer. 'unknown': it cannot be asked. */
 export type LoopbackPermission = PermissionState | 'unknown';
@@ -745,7 +770,7 @@ export class LocalBridgeClient {
     if (res.status === 404 && options.feature) {
       throw new BridgeError(
         'bridge_too_old',
-        `This bridge is too old for ${options.feature}. Run the one-click command again to update it.`,
+        `This bridge is too old for ${options.feature}. ${UPDATE_BRIDGE}`,
         404
       );
     }
@@ -866,9 +891,11 @@ export class LocalBridgeClient {
     return { connected: data.connected === true, serial: text(data.serial) || `${host}:${port}`, already: data.already === true };
   }
 
+  /** Every package known for user 0. Never empty, as over WebUSB. */
   public async listPackages(serial: string, options: BridgeRequestOptions = {}): Promise<string[]> {
     const data = await this.call(`/packages?serial=${encodeURIComponent(serial)}`, { timeoutMs: 45000, ...options });
-    return Array.isArray(data.packages) ? data.packages : [];
+    if (!Array.isArray(data.packages) || data.packages.length === 0) throw new BridgeError('unknown', NO_PACKAGES);
+    return data.packages;
   }
 
   private async listView(serial: string, view: 'disabled' | 'installed' | 'system', options: BridgeRequestOptions): Promise<string[]> {
@@ -1052,8 +1079,11 @@ export function toWebSnapshot(file: any): Partial<DebloatSnapshot> | null {
   }
   const entries: any[] = file.packages.filter((entry: any) => typeof entry?.name === 'string');
   if (entries.length === 0) return file;
+  // A scan export of the command-line tool lists every package of the phone in the same shape and
+  // records no change. It has no `created_at`, which every snapshot file carries.
+  if (typeof file.created_at !== 'string') return null;
   return {
-    timestamp: file.created_at ?? file.timestamp,
+    timestamp: file.created_at,
     model: file.device?.model,
     manufacturer: file.device?.manufacturer,
     serial: file.device?.serial,

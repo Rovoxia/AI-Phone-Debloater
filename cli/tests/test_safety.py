@@ -78,13 +78,25 @@ class TestInUsePackages(unittest.TestCase):
         self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.example.ime": "keyboard"})
 
 
-class TestUserTexts(unittest.TestCase):
-    def test_the_two_sentences_are_the_ones_the_web_app_shows(self):
-        # The web app has its own copy of both, so each is compared with the sentence itself, here and nowhere else.
-        self.assertEqual(safety.NOT_SYSTEM_APP,
-                         "Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone.")
-        self.assertEqual(safety.UNINSTALL_REFUSED,
-                         "This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead.")
+class TestWebAppCopy(unittest.TestCase):
+    """The web app applies the same guards over WebUSB, in TypeScript, so it has its own copy of the texts and of
+    the in-use question. Its source must hold each of them as the command-line tool and the bridge have it."""
+
+    def test_web_app_has_the_same_texts_and_asks_the_same_question(self):
+        root = TEST_DIR.parents[1]
+        page = (root / "web" / "src" / "lib" / "webadb.ts").read_text(encoding="utf-8")
+        engine = (CLI_SRC / "debloat_engine.py").read_text(encoding="utf-8")
+        bridge = (CLI_SRC / "bridge_server.py").read_text(encoding="utf-8")
+        no_answer = "Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed."
+        not_attempted = "Not attempted: the run stopped."
+        self.assertIn(no_answer, engine)
+        self.assertIn(not_attempted, bridge)
+        wanted = [safety.NOT_SYSTEM_APP, safety.UNINSTALL_REFUSED, no_answer, not_attempted,
+                  # The question: each role with its query for user 0, a marker before each and one after the last.
+                  *(f"['{role}', '{query.format(user=0)}']" for role, query in safety._IN_USE_QUERIES),
+                  "`echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`"]
+        for text in wanted:
+            self.assertIn(text, page)
 
 
 class TestProtectedReason(unittest.TestCase):

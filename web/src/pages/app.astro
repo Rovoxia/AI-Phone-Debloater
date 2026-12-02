@@ -12,6 +12,7 @@ import { BRANDS as BRAND_GROUPS } from '../data/brands';
 import { TIERS, REMOVABLE_TIERS, RULE_STATS } from '../data/tiers';
 import { SITE_VERSION } from '../lib/version';
 import { SITE_URL, webApplicationNode, type Crumb } from '../lib/seo';
+import { UPDATE_BRIDGE } from '../lib/webadb';
 
 const crumbs: Crumb[] = [
   { name: 'Home', path: '/' },
@@ -269,8 +270,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                 this computer on the same Wi-Fi network.
               </p>
               <p id="wifi-old" class="measure mt-2 text-sm" hidden>
-                This bridge is an older version and can pair with a QR code only. To pair with a pairing code, connect
-                by address or find phones on the network, run the one-click command again to update it.
+                This bridge is an older version and can pair with a QR code only. It cannot pair with a pairing code,
+                connect by address or find phones on the network. {UPDATE_BRIDGE}
               </p>
 
               <div class="wifi-grid">
@@ -625,7 +626,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
             >
               <p id="tier-filter-label" class="label">Tier</p>
               <div class="flex flex-wrap gap-2">
-                <!-- The filter a phone opens on: what the bloat tile of the device panel counts. -->
+                <!-- What the bloat tile of the device panel counts. A phone opens on this filter, unless it
+                     cannot say which packages are installed: see setLists(). -->
                 <button type="button" class="chip" data-tier="bloat" aria-pressed="true" title="Tier 1 to 3, still enabled">
                   Bloat found
                 </button>
@@ -642,7 +644,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
             </div>
           </div>
 
-          <!-- Why nothing can be uninstalled on this phone, written by the script: see whyNoUninstall(). -->
+          <!-- Why Uninstall, or Freeze as well, is switched off for the whole phone. Written by the script:
+               see setLists(). -->
           <p id="uninstall-off" class="callout callout-warn mt-stack empty:hidden" role="note"></p>
 
           <!-- One table, three layouts by the width of this box: see the container queries below.
@@ -739,7 +742,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
             <span id="term-count" class="font-normal text-faint"></span>
             <Icon name="chevron-down" class="dock-chevron" />
           </button>
-          <!-- The latest message, for the eye. The same text goes to #live for screen readers. -->
+          <!-- The latest message, for the eye. Messages also go to #live for screen readers; the
+               count of a run in progress does not. -->
           <p id="term-last" class="dock-status" aria-hidden="true"></p>
         </div>
 
@@ -857,7 +861,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         <p class="mt-1 text-sm font-medium text-ink" data-slot="name"></p>
         <p class="mt-1 max-w-measure text-sm font-normal text-muted" data-slot="desc"></p>
         <!-- Removed by the script unless the package failed in the last run: see `failed`. -->
-        <p class="mt-1 line-clamp-3 max-w-measure text-sm font-medium text-danger" data-slot="failed"></p>
+        <p class="mt-1 line-clamp-3 max-w-measure text-sm font-medium text-danger [overflow-wrap:anywhere]" data-slot="failed"></p>
       </th>
       <td role="cell" class="c-tier" data-slot="tier"></td>
       <td role="cell" class="c-cat">
@@ -959,6 +963,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       LocalBridgeClient,
       CRITICAL_PACKAGES,
       NOT_SYSTEM_APP,
+      UPDATE_BRIDGE,
       getLocalSnapshots,
       saveLocalSnapshot,
       deleteLocalSnapshot,
@@ -1068,14 +1073,18 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     let device: DeviceInfo | null = null;
     let rows: Row[] = [];
     const selected = new Set<string>();
-    // 'bloat' is the "Bloat found" filter (see isBloat()), which a phone opens on. '0' is "No rule".
+    // 'bloat' is the "Bloat found" filter (see isBloat()). A phone opens on it, or on 'all' when it
+    // cannot say which packages are installed (see setLists()). '0' is "No rule".
     let tierFilter: 'bloat' | 'all' | '0' | '1' | '2' | '3' | '4' = 'bloat';
     let page = 0;
     let busy = false;
     // Ends the WebUSB run in flight between two packages when it aborts (the Stop button). null: no such run.
     let stopper: AbortController | null = null;
-    // Why each package failed in the last run, shown on its row until the next run starts or the
-    // page is reloaded.
+    // Counts the runs started from this page. Package lists that were asked for before a run began
+    // are dropped once it has: they may be older than its results.
+    let runs = 0;
+    // Why each package failed in the last run, shown on its row until the next run starts, the
+    // package lists are read again or the page is reloaded.
     const failed = new Map<string, string>();
     // A phone is being opened (one at a time, whichever transport started it): the WebUSB picker
     // and handshake, or the package lists of a bridge device.
@@ -1103,6 +1112,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // The model adb listed for the open phone when it was opened. A different model under the same
     // serial later is another device, not this phone coming back.
     let openedModel = '';
+    // The bridge's /health answer when the open phone's package lists were last asked for. A later
+    // answer is the bridge started again, perhaps as another version: see onBridgeChange().
+    let listsHealth: BridgeSnapshot['health'] = null;
     // Counts the phones this page has closed. A run notes it when it starts; when it differs at
     // the end, the list on screen is not the one the run was started from.
     let workspaceId = 0;
@@ -1301,8 +1313,17 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     function whyNoUninstall(pkg: string): string {
       if (systemApps) return systemApps.has(pkg) ? '' : NOT_SYSTEM_APP;
       return transport === 'bridge' && !session.has('packages.system')
-        ? 'Uninstall is switched off: this bridge is too old to tell which apps are system apps. Run the one-click command again to update it.'
+        ? `Uninstall is switched off: this bridge is too old to tell which apps are system apps. ${UPDATE_BRIDGE}`
         : 'Uninstall is switched off: the phone did not say which apps are system apps. Disconnect and connect again.';
+    }
+
+    // Why Freeze and Uninstall are refused on this connection; '' when they are not. The bridge
+    // applies the rule that leaves the phone's home screen, keyboard, phone app and SMS app alone,
+    // and reports 'execute.guards' when it has it. An older bridge turns off whatever it is told to.
+    function whyNoChange(): string {
+      return transport === 'bridge' && !session.has('execute.guards')
+        ? `Freeze and Uninstall are switched off: this bridge is too old to leave the phone's home screen, keyboard, phone app and SMS app alone. ${UPDATE_BRIDGE}`
+        : '';
     }
 
     function commandFor(action: Action, pkg: string): string {
@@ -1397,17 +1418,32 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       });
     }
 
+    // The filters as a phone opens on them: the bloat from its first page, and nothing else set.
+    function resetFilters() {
+      $<HTMLInputElement>('search').value = '';
+      $<HTMLSelectElement>('filter-oem').value = 'all';
+      $<HTMLSelectElement>('filter-status').value = 'all';
+      tierFilter = 'bloat';
+      page = 0;
+      paintTierFilter();
+    }
+
     function renderTable() {
       const list = filtered();
       const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
       if (page >= pages) page = pages - 1;
       const slice = list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
       const body = $('pkg-body');
-      // The rows are rebuilt, so remember which control in which row has the keyboard focus.
+      // The rows are rebuilt, so remember which control in which row has the keyboard focus, and
+      // the place of that row: a row that leaves the list hands the focus to the one that follows it.
       const active = document.activeElement;
       const focused =
         active instanceof HTMLElement && body.contains(active)
-          ? { pkg: active.closest('tr')?.dataset.pkg, key: active.dataset.action ?? active.dataset.slot }
+          ? {
+              pkg: active.closest('tr')?.dataset.pkg,
+              key: active.dataset.action ?? active.dataset.slot,
+              place: active.closest('tr')?.sectionRowIndex ?? 0,
+            }
           : null;
       body.replaceChildren();
       $('empty-state').hidden = list.length > 0;
@@ -1482,8 +1518,12 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         for (const action of ACTIONS) {
           const btn = frag.querySelector(`[data-action="${action}"]`) as HTMLButtonElement;
           // A refused action stays in the row, switched off, with the reason as its tooltip and description.
-          const critical = row.locked && action !== 'enable';
-          const refused = critical ? 'Locked critical package' : action === 'uninstall' ? whyNoUninstall(row.pkg) : '';
+          const refused =
+            action === 'enable'
+              ? ''
+              : row.locked
+                ? 'Locked critical package'
+                : whyNoChange() || (action === 'uninstall' ? whyNoUninstall(row.pkg) : '');
           btn.disabled = refused !== '' || locked;
           btn.title = refused || (locked ? LOCKED_TITLE : commandFor(action, row.pkg));
           btn.setAttribute('aria-label', `${VERB[action]} ${row.pkg}`);
@@ -1493,11 +1533,12 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
 
       if (focused) {
-        const again = [...body.querySelectorAll<HTMLElement>('[data-action], [data-slot]')].find(
-          (el) =>
-            el.closest('tr')?.dataset.pkg === focused.pkg &&
-            (el.dataset.action ?? el.dataset.slot) === focused.key &&
-            !(el as HTMLButtonElement).disabled
+        // The row of the same package or, when that package has left the list, the row that took
+        // its place (the last row when it was the last one).
+        const drawn = [...body.children] as HTMLElement[];
+        const row = drawn.find((tr) => tr.dataset.pkg === focused.pkg) ?? drawn[Math.min(focused.place, drawn.length - 1)];
+        const again = [...(row?.querySelectorAll<HTMLElement>('[data-action], [data-slot]') ?? [])].find(
+          (el) => (el.dataset.action ?? el.dataset.slot) === focused.key && !(el as HTMLButtonElement).disabled
         );
         (again ?? $('pkg-table')).focus();
       }
@@ -1510,6 +1551,16 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       document.querySelectorAll<HTMLElement>('[data-setup]').forEach((list) => {
         list.hidden = list.dataset.setup !== setupBrand?.value;
       });
+    }
+
+    // True while the chosen brand is one that suggestBrand() chose for a phone. Such a brand goes
+    // when another phone is picked or opened; a brand the user chose stays.
+    let suggested = false;
+    function forgetBrand() {
+      if (!setupBrand || !suggested) return;
+      suggested = false;
+      setupBrand.value = '';
+      showSetup();
     }
 
     // Chooses the brand that a phone's manufacturer name belongs to, when the help has that brand.
@@ -1525,6 +1576,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         brands.find((option) => option.dataset.makers?.split(' ').includes(word));
       if (!match) return;
       setupBrand.value = match.value;
+      suggested = true;
       showSetup();
     }
 
@@ -1546,7 +1598,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       suggestBrand(device.manufacturer);
       updateCounts();
       renderTable();
-      if (!systemApps) log('BLOCKED', whyNoUninstall(''));
+      // The note above the table, in the log and the live region as well.
+      const off = $('uninstall-off').textContent;
+      if (off) log('BLOCKED', off);
       if (moveFocus) $('device-title').focus();
     }
 
@@ -1564,6 +1618,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       confirmDialog.close('cancel');
       installKnown = false;
       systemApps = null;
+      // The next phone opens as the first one did.
+      resetFilters();
+      $<HTMLSelectElement>('batch-action').value = 'disable';
       $('device-alert').hidden = true;
       const hadFocus = [$('btn-disconnect'), $('workspace'), $('batch-bar')].some((el) => el.contains(document.activeElement));
       $('app').dataset.view = 'connect';
@@ -1612,15 +1669,22 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // A selected package that the phone no longer lists is deselected.
     function setLists(packages: string[], disabled: string[], installed: string[], system: string[]) {
       rows = buildRows(packages, disabled, installed);
+      // These rows are what the phone reports, so the failures of the last run leave them.
+      failed.clear();
       for (const pkg of [...selected]) {
         if (!rows.some((row) => row.pkg === pkg)) selected.delete(pkg);
       }
       installKnown = installed.length > 0;
+      // Without that list the bloat is unknown, as its tile says: every package is shown, not a guess.
+      if (!installKnown && tierFilter === 'bloat') {
+        tierFilter = 'all';
+        paintTierFilter();
+      }
       systemApps = system.length > 0 ? new Set(system) : null;
       const option = $<HTMLOptionElement>('batch-uninstall');
       option.disabled = !systemApps;
       if (option.disabled && option.selected) $<HTMLSelectElement>('batch-action').value = 'disable';
-      $('uninstall-off').textContent = systemApps ? '' : whyNoUninstall('');
+      $('uninstall-off').textContent = whyNoChange() || (systemApps ? '' : whyNoUninstall(''));
     }
 
     // The package lists of the WebUSB phone, in the order setLists() takes them.
@@ -1641,7 +1705,10 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
       try {
         log('INFO', 'Opening the WebUSB device picker.');
-        const info = await webadb.connect(suggestBrand);
+        const info = await webadb.connect((maker) => {
+          forgetBrand();
+          suggestBrand(maker);
+        });
         log('INFO', `Authenticated ${info.model} (${info.serial}).`);
         const lists = await usbLists();
         // The phone becomes `device` only now, with its lists read and its connection still up:
@@ -1665,6 +1732,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // A serial alone does not identify a phone: emulators reuse theirs, and some phones share a
     // placeholder. The package list on screen belongs to the device that was opened, so on either
     // transport it is closed when another model answers under that serial, with this message.
+    // ponytail: a second phone with the same serial number and model is taken for the first one;
+    // its lists are read again, and every run asks first. An `android_id` comparison would close it.
     function otherDevice(serial: string, now: string, was: string): string {
       return `Another device now answers under the serial ${shortSerial(serial)}: ${now}, where ${was} was open. Its package list was closed.`;
     }
@@ -1820,7 +1889,13 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
           resetWorkspace();
         } else if (open) {
           if (mine) bridgeEntry = mine;
+          // The phone is back, or the bridge is: it has answered /health again since the lists.
+          const back = (deviceLost || snap.health !== listsHealth) && mine?.state === 'device';
           setDeviceLost(mine?.state !== 'device');
+          // A run that the phone left may have changed more than it reported, and a bridge that was
+          // started again may be another version, which decides what the page offers. So the lists
+          // are read again, as over WebUSB. Not during a run: its own results are still to come.
+          if (back && !busy) void rereadPackages();
         }
         if (!device && !connecting) {
           if (wanted.serial && Date.now() > wanted.until) setWanted('');
@@ -1901,6 +1976,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // The package lists of a bridge phone, in the order setLists() takes them. Only a bridge that
     // reports the capability is asked for the system apps.
     function bridgeLists(serial: string, options: BridgeRequestOptions) {
+      listsHealth = session.snapshot.health;
       return Promise.all([
         bridge.listPackages(serial, options),
         bridge.listDisabledPackages(serial, options),
@@ -1914,6 +1990,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     async function openDevice(entry: BridgeDevice) {
       if (connecting || device) return;
       connecting = true;
+      forgetBrand();
       setWanted('');
       bridgeError = '';
       // Aborted when the session stops. No token prompt from here: a 401 becomes the token form.
@@ -2654,6 +2731,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // bridge a run is one request, or two for a restore, and nothing is known until it answers.
     async function executeOnDevice(action: Action, packages: string[]): Promise<BatchResult> {
       if (!device || !transport) throw new Error('Not connected.');
+      runs += 1;
       // A new run: the failures of the run before it leave their rows.
       if (failed.size > 0) {
         failed.clear();
@@ -2699,16 +2777,18 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     }
 
     // Reads the package lists of the open bridge phone again and redraws the table: for when a
-    // change may have happened without the page seeing its result. False when they could not be
-    // read, or the page moved on meanwhile.
+    // change may have happened without the page seeing its result, or the bridge was started
+    // again. False when they could not be read, or the page moved on meanwhile: to another phone,
+    // or to a run (see `runs`).
     async function rereadPackages(): Promise<boolean> {
       if (!device || transport !== 'bridge') return false;
       const id = workspaceId;
+      const run = runs;
       const serial = device.serial;
       const options = { signal: session.signal, interactive: false };
       try {
         const lists = await bridgeLists(serial, options);
-        if (workspaceId !== id) return false;
+        if (workspaceId !== id || runs !== run) return false;
         setLists(...lists);
         renderTable();
         updateCounts();
@@ -2744,11 +2824,14 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // unknown result, and the lists are read again so the table shows what adb reports.
     async function reportRunError(err: unknown, origin: RunOrigin, verb: string) {
       const error = toBridgeError(err);
+      const here = workspaceId === origin.id;
       if (!origin.viaBridge || (error.code !== 'request_timeout' && error.code !== 'bridge_unreachable')) {
         log('ERROR', error.message);
+        // An error answer does not say that nothing was changed: a restore is two requests, and the
+        // first may have put packages back before the second was refused.
+        if (origin.viaBridge && here) await rereadPackages();
         return;
       }
-      const here = workspaceId === origin.id;
       log('ERROR', `The result of this ${verb.toLowerCase()} is unknown. ${error.message} The phone may have been changed.${here ? ' Reading its package lists again.' : ''}`);
       if (!here) return;
       if (await rereadPackages()) {
@@ -2790,7 +2873,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         return;
       }
       log('INFO', `Snapshot ${snapshot.id} saved locally before ${action} of ${actionable.length} package(s).`);
-      if (transport === 'bridge') {
+      // Not for a restore: the bridge writes no snapshot before one.
+      if (transport === 'bridge' && action !== 'enable') {
         log('INFO', 'The local bridge also writes its own pre-mutation snapshot before apply.', true);
       }
 
@@ -2828,6 +2912,11 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // dialog: the run itself starts from the dialog's `close` listener in wire().
     function requestRun(chosen: string[], action: Action) {
       if (busy || bridgeTrouble() || !device || chosen.length === 0) return;
+      const refused = action === 'enable' ? '' : whyNoChange();
+      if (refused) {
+        log('BLOCKED', `Nothing was changed. ${refused}`);
+        return;
+      }
       // An uninstall leaves out what whyNoUninstall() names, and says how many: the packages that
       // are not system apps or, without the phone's list of them, all of the packages.
       const packages = action === 'uninstall' ? chosen.filter((pkg) => !whyNoUninstall(pkg)) : chosen;
@@ -2979,10 +3068,15 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       ($('btn-webusb') as HTMLButtonElement).disabled = !usb;
       // A browser on a phone or tablet gets the note that the tool runs on a computer. Chromium
       // says so itself; the user agent string covers the other browsers, and Android tablets,
-      // which do not call themselves mobile.
+      // which do not call themselves mobile. Safari on an iPad names itself a Mac: only its touch
+      // screen tells it apart.
       const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
-      $('on-phone').hidden = !(uaData?.mobile || /Android|Mobi/i.test(navigator.userAgent));
-      setupBrand?.addEventListener('change', showSetup);
+      const ipad = navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
+      $('on-phone').hidden = !(uaData?.mobile || ipad || /Android|Mobi/i.test(navigator.userAgent));
+      setupBrand?.addEventListener('change', () => {
+        suggested = false;
+        showSetup();
+      });
 
       // One phone is opened at a time, whichever transport does it.
       $('btn-webusb').addEventListener('click', async () => {
@@ -3151,18 +3245,21 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       $('search').addEventListener('input', rerender);
       $('filter-oem').addEventListener('change', rerender);
       $('filter-status').addEventListener('change', rerender);
-      const showTier = (value: typeof tierFilter) => {
-        tierFilter = value;
-        paintTierFilter();
-        rerender();
-      };
       document.querySelectorAll<HTMLButtonElement>('[data-tier]').forEach((btn) => {
-        btn.addEventListener('click', () => showTier((btn.dataset.tier as typeof tierFilter) || 'all'));
+        btn.addEventListener('click', () => {
+          tierFilter = (btn.dataset.tier as typeof tierFilter) || 'all';
+          paintTierFilter();
+          rerender();
+        });
       });
-      // The bloat tile is above the table, so the focus goes to what it now shows.
+      // The bloat tile counts under no other filter, so its button clears them all. It is above the
+      // table: the focus goes to the table and the window to the start of it, because the focus
+      // alone would centre a table that lies below the window.
       $('btn-bloat').addEventListener('click', () => {
-        showTier('bloat');
-        $('pkg-table').focus();
+        resetFilters();
+        renderTable();
+        $('pkg-table').focus({ preventScroll: true });
+        $('pkg-table').closest('.pkg-wrap')?.scrollIntoView();
       });
       $('page-prev').addEventListener('click', () => { page = Math.max(0, page - 1); renderTable(); });
       $('page-next').addEventListener('click', () => { page += 1; renderTable(); });
@@ -3579,6 +3676,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
   }
 
   .stat-tile {
+    /* The box that .tile-link::after fills. On every tile, so that it does not depend on :has(). */
+    position: relative;
     min-width: 0;
     padding: 0.625rem 0.75rem;
     border: 1px solid var(--color-line);
@@ -3675,10 +3774,6 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
   }
 
   /* The bloat tile is a button: its label is the control, and ::after makes the whole tile the target. */
-  .stat-tile:has(.tile-link) {
-    position: relative;
-  }
-
   .tile-link {
     text-align: left;
     cursor: pointer;
