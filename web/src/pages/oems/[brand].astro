@@ -68,7 +68,7 @@ const title = brand.critical
     );
 
 const description = brand.critical
-  ? `The ${brand.count} core Android packages that ${SITE_NAME} never disables or uninstalls, with the reason each one is protected. No tier or flag overrides the list.`
+  ? `The ${brand.count} packages ${SITE_NAME} never changes, each with its reason: core Android packages and stock home screen, keyboard, phone, SMS and contacts apps.`
   : firstThatFits(
       [
         `${brand.listName} bloatware list: ${plural(brand.count, 'package rule')} (${tierSplitShort(brand)}) with the package name, what each app does and the recommended ADB action.`,
@@ -136,8 +136,9 @@ const brandDataset: JsonLdNode = {
         brand.critical ? (
           <>
             <p class="lead mt-stack">
-              {SITE_NAME} never disables or uninstalls these {plural(brand.count, 'core Android package')}, whatever
-              tier or flag is used. They are the critical list, {tierSplitText(brand)}.
+              {SITE_NAME} never disables or uninstalls these {plural(brand.count, 'package')}, whatever tier or flag is
+              used. They are the critical list, {tierSplitText(brand)}: core Android packages, plus stock home screen,
+              keyboard, phone, SMS and contacts apps of several brands.
             </p>
             <p class="measure mt-stack text-muted">
               The list holds {categorySplitText(brand)}. It is here so you can check a package name before you touch
@@ -154,7 +155,7 @@ const brandDataset: JsonLdNode = {
               {brand.scope} The recommended action is {joinList(actionParts)}.
               {brand.id === 'universal' ? (
                 <>
-                  The CLI loads this list for every phone, next to the rule file of the phone's own brand.
+                  The CLI loads this list for every phone, next to the rule files of the phone's own brand.
                   {critical && (
                     <>
                       The <a class="link" href={critical.path}>{plural(critical.count, 'critical package')}</a> are
@@ -231,8 +232,9 @@ const brandDataset: JsonLdNode = {
               <p class="eyebrow">Why</p>
               <h2 class="h2">Why these packages are never changed</h2>
               <p class="lead">
-                Android needs them to start, to place calls, to connect and to unlock. A phone without one of them may
-                not boot, or may lose calls, Wi-Fi, Bluetooth, settings or the lock screen.
+                A phone needs them to start, to place calls and send texts, to connect, to unlock, and to show a home
+                screen and a keyboard. Without one of them it may not boot, or may lose calls, texts, Wi-Fi, Bluetooth,
+                settings, the lock screen, the home screen or the keyboard.
               </p>
             </div>
 
@@ -269,7 +271,7 @@ const brandDataset: JsonLdNode = {
             <div class="section-head">
               <TierBadge tier={4} />
               <h2 class="h2">The {brand.count} protected packages</h2>
-              <p class="lead">Grouped by the part of Android they belong to, with the reason each one is protected.</p>
+              <p class="lead">Grouped by area, with the reason each one is protected.</p>
             </div>
 
             <div class="table-wrap">
@@ -307,7 +309,8 @@ const brandDataset: JsonLdNode = {
               <h2 class="h2">{brand.name} packages by tier</h2>
               <p class="lead">
                 Disable switches a package off and keeps it on the phone. Uninstall removes it for the current user
-                profile only; the system partition is not written to.
+                profile only; the system partition is not written to. An uninstall is refused for a package that is
+                not a system app, because restore could not bring it back.
               </p>
             </div>
 
@@ -403,8 +406,8 @@ const brandDataset: JsonLdNode = {
                 }
                 <ul class="mt-stack grid gap-2 text-sm text-muted">
                   <li>
-                    <code class="code">--tier</code> acts on one tier at a time, across this list and
-                    {brand.id === 'universal' ? "the rule file of the phone's brand" : 'the universal list'}.
+                    <code class="code">--tier</code> acts on one tier at a time, across every list the CLI loads for the
+                    phone, not only this one.
                   </li>
                   <li>
                     The default action is disable. Add <code class="code">--action uninstall</code> to uninstall
