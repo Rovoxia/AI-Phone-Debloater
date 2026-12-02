@@ -356,11 +356,19 @@ def failure_code(exc: BaseException) -> tuple[int, str]:
     return 502, "adb_failed"
 
 
+COMMAND_TEXT_MAX = 160  # characters of a command line that an error message quotes
+
+
 def _command_text(cmd: list[str], args: list[str]) -> str:
-    """The command line for an error message, with the code of `adb pair HOST:PORT CODE` masked."""
+    """The command line for an error message, with the code of `adb pair HOST:PORT CODE` masked.
+
+    Cut to COMMAND_TEXT_MAX characters: the user reads this text, and the in-use question alone is a
+    script of four commands.
+    """
     if args[:1] == ["pair"] and len(args) > 2:
         cmd = [*cmd[:len(cmd) - len(args) + 2], "******"]
-    return " ".join(cmd)
+    text = " ".join(cmd)
+    return text if len(text) <= COMMAND_TEXT_MAX else f"{text[:COMMAND_TEXT_MAX - 3]}..."
 
 
 def run_adb(args: list[str], adb_path: str, serial: str | None = None,

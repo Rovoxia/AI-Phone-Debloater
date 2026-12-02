@@ -383,6 +383,19 @@ class TestRunAdbAndValidation(unittest.TestCase):
         self.assertTrue(ctx.exception.__suppress_context__)
         self.assertIn("adb-test -s s pair 192.168.1.20:37123 ******", str(ctx.exception))
 
+    def test_long_command_is_cut_in_an_error(self):
+        """The user reads the error: it quotes the start of a long command line, not a whole script."""
+        script = "echo @0; " + "x" * 400
+        with mock.patch.object(bridge_server.subprocess, "run", side_effect=subprocess.TimeoutExpired(["adb-test"], 15)), \
+                self.assertRaises(bridge_server.AdbTimeoutError) as ctx:
+            bridge_server.run_adb(["shell", script], "adb-test", serial="s", timeout=15)
+        quoted = ("adb-test -s s shell " + script)[:bridge_server.COMMAND_TEXT_MAX - 3] + "..."
+        self.assertEqual(str(ctx.exception), f"command timed out after 15s: {quoted}")
+        self.assertEqual(len(quoted), bridge_server.COMMAND_TEXT_MAX)
+        # A command line of exactly that length is quoted whole.
+        whole = ["adb-test", "x" * (bridge_server.COMMAND_TEXT_MAX - len("adb-test "))]
+        self.assertEqual(bridge_server._command_text(whole, whole[1:]), " ".join(whole))
+
     def test_valid_host(self):
         for good in ("192.168.1.20", "10.0.0.7", "127.0.0.1", "172.16.254.1"):
             self.assertEqual(bridge_server.valid_host(good), good)
