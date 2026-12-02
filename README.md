@@ -18,7 +18,7 @@
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib%20Only)-teal.svg?style=flat-square)](cli/src/debloat_engine.py)
 [![Root: No Root Required](https://img.shields.io/badge/Root-100%25%20No%20Root-purple.svg?style=flat-square)](#technical-safety-architecture)
 [![CI Status](https://github.com/Rovoxia/AI-Phone-Debloater/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Rovoxia/AI-Phone-Debloater/actions/workflows/ci.yml)
-[![Curated Rules](https://img.shields.io/badge/Curated%20Rules-352%20Packages-orange.svg?style=flat-square)](cli/rules/)
+[![Curated Rules](https://img.shields.io/badge/Curated%20Rules-385%20Packages-orange.svg?style=flat-square)](cli/rules/)
 
 <p align="center">
   <a href="https://debloater.rovoxia.com">🌐 Official Website</a> •
@@ -45,26 +45,26 @@ Key technical facts and specifications:
 | **Is root required?** | **No root required.** Operates strictly via Android user-space (`User 0`) permissions (`pm disable-user`, `pm uninstall -k`). |
 | **Does it trip Samsung Knox or void warranty?** | It does not root the phone, unlock the bootloader, flash anything or write to the system partition. Whether that matters for Knox or for a warranty is for the manufacturer and the seller to say, so this project cannot promise how they treat a debloated phone. |
 | **Do banking apps and Google Pay continue working?** | This project does not test Play Integrity results or individual banking apps, so it makes no promise about them. An app that depends on a package you disabled can stop working; if that happens, restore the package from the snapshot. |
-| **Are package removals reversible?** | **100% reversible.** Automatic timestamped JSON snapshots are created in `~/AiPhoneDebloater/backups/` before any mutation (unless `--no-backup` is passed). |
-| **Can critical system packages be removed accidentally?** | **No.** Sentinel blacklist permanently protects **89 unique Tier 4 packages** (all 89 in `critical-do-not-touch.json`, loaded into `HARDCRITICAL_PACKAGES`; union 89) — SystemUI, Telephony, Keystore, framework, and modem HALs are never touched. |
+| **Are package removals reversible?** | **They can be undone.** A timestamped JSON snapshot is written to `~/AiPhoneDebloater/backups/` before every change (unless `--no-backup` is passed), and `--restore` puts each package of a snapshot back to the state it recorded. |
+| **Can critical system packages be removed accidentally?** | **No.** The engine refuses every package on the protected list (Tier 4, `critical-do-not-touch.json`, loaded into `HARDCRITICAL_PACKAGES`), whatever flag or prompt is used: System UI, telephony, the keystore, the framework, stock home screens, phone and SMS apps, and each brand's own keyboard. |
 | **What platforms are supported?** | Windows (PowerShell/CMD), macOS (Zsh/Bash), Linux (Bash), and Wireless ADB over Wi-Fi (wireless debugging needs Android 11 or newer). |
 
 ---
 
 ## 📌 Executive Summary
 
-**AI-Phone-Debloater** is an open-source, rootless Android optimization engine designed to safely freeze, disable, and uninstall preloaded carrier bloatware, aggressive OEM surveillance daemons, and background telemetry services without root, an unlocked bootloader or any write to the system partition.
+**AI-Phone-Debloater** is an open-source, rootless Android optimization engine designed to safely disable (freeze) and uninstall preloaded carrier bloatware, aggressive OEM surveillance daemons, and background telemetry services without root, an unlocked bootloader or any write to the system partition.
 
-Unlike legacy debloating scripts that execute unvetted package removal commands blindly, AI-Phone-Debloater introduces a **4-Tier Safety Model**, a **sentinel blacklist of 89 unique Tier 4 critical OS packages**, and an **automatic JSON rollback snapshot manager**. It operates strictly in Android user-space (`User 0`) with zero external pip dependencies — running entirely on Python's standard library and the official Android Debug Bridge (`adb`).
+Unlike legacy debloating scripts that execute unvetted package removal commands blindly, AI-Phone-Debloater introduces a **4-Tier Safety Model**, a **sentinel blacklist of 123 Tier 4 critical packages**, and an **automatic JSON rollback snapshot manager**. It operates strictly in Android user-space (`User 0`) with zero external pip dependencies — running entirely on Python's standard library and the official Android Debug Bridge (`adb`).
 
 ### 🚀 Key Benefits & Safeguards
 - **⚡ Less Background Activity:** Disabling preinstalled apps stops their background services, which frees memory and reduces background battery and data use. The gain depends on the phone and on what was running; this project does not publish measurements.
-- **🛡️ 100% Reversible & Safe:** Modifies only User 0 package registration state while keeping application private caches intact via the `-k` preservation flag.
+- **🛡️ Snapshot & Restore:** Changes only the package state of one Android user (User 0 by default). The engine writes a snapshot first (unless `--no-backup` is passed), `--restore` puts the packages back, and an uninstall keeps the app's data via the `-k` preservation flag.
 - **🔒 No Root, No Bootloader Unlock:** The tool does not root the phone, unlock the bootloader, flash anything or write to the system partition. This project does not test Knox, warranty, Play Integrity or banking-app outcomes, so it makes no promise about them.
 
 > [!WARNING]
 > ### ⚠️ Safety & Best Practices Notice • `No Root Required`
-> Uses safe User 0 commands (`disable-user` / `uninstall -k`) with 89 core OS packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
+> Uses safe User 0 commands (`disable-user` / `uninstall -k`) with the protected (Tier 4) packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
 
 ---
 
@@ -187,37 +187,37 @@ Wi-Fi needs Android 11 or newer, Wireless debugging turned on, and the phone on 
 <a id="safety-tiers"></a><a id="4-tier-safety-model"></a>
 ## 🛡️ 4-Tier Safety Model
 
-Every Android package evaluated by AI-Phone-Debloater is classified strictly into one of four safety tiers:
+Every package that has a rule in AI-Phone-Debloater is classified strictly into one of four safety tiers:
 
 | Tier | Category | Description | Typical Packages | Risk Level |
 | :---: | :--- | :--- | :--- | :---: |
-| **Tier 1** | **Safe Bloat** *(Default)* | 196 rules: carrier apps, preloaded partner apps, OEM ad daemons, telemetry, plus OEM extras like Bixby, AR Emoji/AR Zone, game hubs and duplicate OEM cloud apps. | `com.miui.msa.global`<br>`com.facebook.katana`<br>`com.amazon.appmanager`<br>`com.netflix.partner.activation` | 🟢 **Lowest Risk**<br>(Suitable for most users) |
-| **Tier 2** | **Advanced Debloat** | 66 rules: optional features some people use: wallets/Samsung Pass, DeX, Link to Windows, theme stores, Android Auto, Digital Wellbeing, routines, accessibility, OEM accounts/cloud, stock notes/recorder/file apps. | `com.samsung.android.app.routines`<br>`com.heytap.cloud`<br>`com.miui.notes`<br>`com.google.android.apps.wellbeing` | 🟡 **Low Risk**<br>(Review feature usage) |
-| **Tier 3** | **Extreme Debloat** | 1 rule: the Transsion OTA updater. Disabling it stops system updates. | `com.transsion.otaupdate` | 🟠 **Moderate Risk**<br>(Loses OS updates) |
-| **Tier 4** | **Critical Core** *(Sentinel)* | 89 packages: Android framework, telephony, keystore, package installer, plus stock dialer, contacts, SMS, keyboards and launchers. | `android`<br>`com.android.systemui`<br>`com.android.phone`<br>`com.android.packageinstaller` | 🔴 **HARD-BLOCKED**<br>(Never touched) |
+| **Tier 1** | **Safe Bloat** *(Default)* | 188 rules: carrier apps, preloaded partner apps, OEM ad daemons, telemetry, plus OEM extras like Bixby, AR Emoji/AR Zone, game hubs and duplicate OEM cloud apps. | `com.miui.msa.global`<br>`com.facebook.katana`<br>`com.amazon.appmanager`<br>`com.netflix.partner.activation` | 🟢 **Lowest Risk**<br>(Suitable for most users) |
+| **Tier 2** | **Advanced Debloat** | 67 rules: optional features some people use: wallets/Samsung Pass, DeX, Link to Windows, theme stores, Android Auto, Digital Wellbeing, accessibility, OEM accounts/cloud, stock notes/recorder/file apps. | `com.samsung.android.spay`<br>`com.heytap.cloud`<br>`com.miui.notes`<br>`com.google.android.apps.wellbeing` | 🟡 **Low Risk**<br>(Review feature usage) |
+| **Tier 3** | **Extreme Debloat** | 7 rules: packages whose loss also reaches people who never open them, such as the Transsion OTA updater (no system updates while it is off), Galaxy Store (Samsung Wallet stops working without it) and Pixel Device Health Services (battery time estimates stop). | `com.transsion.otaupdate`<br>`com.sec.android.app.samsungapps`<br>`com.google.android.apps.turbo`<br>`com.samsung.android.app.routines` | 🟠 **Moderate Risk**<br>(Read what each one breaks) |
+| **Tier 4** | **Critical Core** *(Sentinel)* | 123 packages: Android framework, telephony, keystore, package installer and Google Play services, plus stock home screens (launchers), phone, SMS and contacts apps and each brand's own keyboard. | `android`<br>`com.android.systemui`<br>`com.android.phone`<br>`com.android.packageinstaller` | 🔴 **HARD-BLOCKED**<br>(Never touched) |
 
 > [!WARNING]
 > ### ⚠️ Safety & Best Practices Notice • `No Root Required`
-> Uses safe User 0 commands (`disable-user` / `uninstall -k`) with 89 core OS packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
+> Uses safe User 0 commands (`disable-user` / `uninstall -k`) with the protected (Tier 4) packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
 
 ### ⚙️ How Safety Tiers Work (Engine Decision Pipeline)
 
 1. **Inviolable Core Sentinel (Tier 4 Guardrail)**  
-   The engine initializes by loading 89 critical operating system packages from `cli/rules/critical-do-not-touch.json` and internal kernel safeguards into memory. Any package marked as Tier 4 (`com.android.systemui`, telephony stack, keystore biometrics) is **permanently blocked** and cannot be removed, frozen, or bypassed by any argument or AI prompt.
+   The engine starts by loading the protected packages from `cli/rules/critical-do-not-touch.json`, and refuses to scan or debloat without that file. Any package on the list (`com.android.systemui`, the telephony stack, the keystore, stock home screens, each brand's own keyboard) is **permanently blocked**: no argument or AI prompt can disable or uninstall it. Before each disable or uninstall, also in a dry run, the engine asks the phone which app is its home screen, keyboard, phone app and SMS app, and skips those too, on every brand. This covers a launcher or keyboard that is not on the list, such as a third-party keyboard that the brand preloads or one that you installed. If the phone does not answer, only the list applies.
 
 2. **OEM Skin Auto-Discovery & Dynamic Rules**  
-   The engine queries device properties via ADB (`ro.product.manufacturer`, `ro.product.model`) and dynamically matches the corresponding OEM rulebook (`samsung-oneui.json`, `xiaomi-miui-hyperos.json`, `oneplus-oxygenos.json`, `google-pixel.json`, etc.) alongside `universal-safe-to-remove.json`.
+   The engine reads the phone's manufacturer over ADB (`ro.product.manufacturer`) and loads the matching OEM rulebook (`samsung-oneui.json`, `xiaomi-miui-hyperos.json`, `google-pixel.json`, etc.) alongside `universal-safe-to-remove.json`. OnePlus, Oppo and Realme phones load both `oneplus-oxygenos.json` and `bbk-oppo-vivo-realme.json`; Vivo and iQOO phones load the BBK file; Honor phones load `huawei-emui.json`; Redmi and POCO phones load the Xiaomi file. A brand without a rulebook gets the universal rules only; if the manufacturer cannot be read, every rulebook is loaded.
 
 3. **Classification & Targeted Debloat**  
-   - **`--tier 1` (Safe Bloat):** Recommended default. Freezes carrier apps, partner bloat (Facebook, Netflix, Microsoft), ad daemons, telemetry and OEM extras such as Bixby and AR Emoji, without affecting core OS features.
-   - **`--tier 2` (Advanced):** Freezes optional OEM and Google features (wallets, Samsung Pass, DeX, Link to Windows, theme stores, Digital Wellbeing, OEM accounts/cloud, stock utilities). Safe if you don't use those features.
-   - **`--tier 3` (Extreme):** Currently one rule: the Transsion OTA updater, which stops system updates when disabled. Stock dialer, contacts, SMS, keyboards and launchers are Tier 4 and never touched.
+   - **`--tier 1` (Safe Bloat):** Recommended default. Disables carrier apps, partner bloat (Facebook, Netflix, Microsoft), ad daemons, telemetry and OEM extras such as Bixby and AR Emoji.
+   - **`--tier 2` (Advanced):** Disables optional OEM and Google features (wallets, Samsung Pass, DeX, Link to Windows, theme stores, Digital Wellbeing, OEM accounts/cloud, stock utilities). Safe if you don't use those features.
+   - **`--tier 3` (Extreme):** Disables packages whose loss also reaches people who never open them, for example the Transsion OTA updater (no system updates while it is off), Galaxy Store (Samsung Wallet needs it) and Modes and Routines. Stock home screens, phone, SMS and contacts apps and each brand's own keyboard are Tier 4 and never touched.
 
 4. **Dry-Run Simulation Before Execution**  
-   Run `python cli/src/debloat_engine.py --tier 1 --dry-run` to inspect a full table of proposed changes, package descriptions, and reasons before modifying your device.
+   Run `python cli/src/debloat_engine.py --tier 1 --dry-run` to see the plan before anything changes. It prints the tier counts for your phone, then the packages the run would change: each with its app name and, when its rule has one, a sentence about what stops working. A package that is skipped as protected is listed with the reason. No snapshot is written and nothing on the phone changes.
 
 5. **Automated Rollback Snapshot & Reversible State**  
-   Before any package state is changed (unless `--no-backup` is passed), an automated timestamped JSON snapshot (`~/AiPhoneDebloater/backups/snapshot_<model>_<timestamp>.json`) is saved safely in your user home directory. Debloat commands use `disable-user` or `uninstall -k` (which preserves user application data in `/data/user/0/`), enabling instant 1-click restore via `--restore <SNAPSHOT>`.
+   Before any package state is changed (unless `--no-backup` is passed), an automated timestamped JSON snapshot (`~/AiPhoneDebloater/backups/snapshot_<model>_<timestamp>.json`) is saved in your user home directory; if it cannot be written, nothing is changed. Debloat commands use `disable-user` or `uninstall -k` (which preserves user application data in `/data/user/0/`), and `--restore <SNAPSHOT>` puts each package back to the state the snapshot recorded. A run stops at once when the phone is no longer reachable or refuses to uninstall system apps (reported for Android 17): the packages after that point are reported as not attempted.
 
 ---
 
@@ -231,7 +231,7 @@ How AI-Phone-Debloater compares against traditional Android debloating solutions
 | **AI Agent Native Integration** (Claude, Cursor, GPT) | ✅ **First-Class** | ❌ No | ❌ No | ❌ No | ❌ No |
 | **Zero-Git Single-Command Runners** (`run.ps1`/`run.sh`) | ✅ **Yes** | ❌ No | ❌ No | ❌ No | ❌ No |
 | **Python Standard Library Only** (0 pip install) | ✅ **Yes** | ❌ Rust binary | ❌ .NET binary | ❌ Android APK | ⚠️ Shell syntax |
-| **Protected Core Blacklist** (89 unique Tier 4) | ✅ **Inviolable** | ⚠️ Community list | ⚠️ Basic | ⚠️ None | ❌ None |
+| **Protected Core Blacklist** (Tier 4) | ✅ **Inviolable** | ⚠️ Community list | ⚠️ Basic | ⚠️ None | ❌ None |
 | **Automated JSON Rollback Snapshots** | ✅ **Automatic** | ⚠️ Partial | ⚠️ Paid edition | ❌ No | ❌ Manual |
 | **Root Required?** | ❌ **No Root** | ❌ No Root | ❌ No Root | ❌ No Root | ❌ No Root |
 | **Cross-Platform Support** (Windows, macOS, Linux) | ✅ **Native** | ✅ Native | ❌ Windows only | 📱 On-device | ✅ Native |
@@ -242,22 +242,22 @@ How AI-Phone-Debloater compares against traditional Android debloating solutions
 <a id="oem-coverage-matrix"></a>
 ## 📱 OEM Coverage Matrix
 
-Curated rule databases located in `cli/rules/` cover **352 unique packages** across the major Android OEM skins (263 removable bloat + 89 Tier 4 critical hard-blocked):
+Curated rule databases located in `cli/rules/` cover the major Android OEM skins, plus one file of protected (Tier 4) packages. The first column names the phone brands that load each file:
 
 | Manufacturer | System Skin | Rule Database File | Packages | Targeted Services |
 | :--- | :--- | :--- | :---: | :--- |
-| **Samsung** | One UI 1.0 – 6.1+ | [`samsung-oneui.json`](cli/rules/samsung-oneui.json) | 44 | Bixby, AR Zone, Game Optimizing Service (GOS), Knox Analytics, Link to Windows, Quick Share telemetry. |
+| **Samsung** | One UI 1.0 – 6.1+ | [`samsung-oneui.json`](cli/rules/samsung-oneui.json) | 44 | Bixby, AR Zone, Game Optimizing Service (GOS), Knox Analytics, Link to Windows, Samsung Free. |
 | **Xiaomi / POCO / Redmi** | HyperOS & MIUI 10 – 14 | [`xiaomi-miui-hyperos.json`](cli/rules/xiaomi-miui-hyperos.json) | 27 | MSA Ad Service, Joyose daemon, Mi Pay, GetApps store, Analytics, Hybrid Accessory, Mi Browser. |
-| **Google** | Pixel Experience | [`google-pixel.json`](cli/rules/google-pixel.json) | 23 | Pixel Tips, Ambient Music Recognition, Device Personalization Services, ARCore, Feedback loggers. |
-| **OnePlus** | OxygenOS & ColorOS Base | [`oneplus-oxygenos.json`](cli/rules/oneplus-oxygenos.json) | 19 | HeyTap Cloud, OPBugreport, Membership services, LogKit, Dirac Sound, Red Cable Club promo daemons. |
-| **Oppo / Vivo / Realme** | ColorOS, Funtouch, Realme UI | [`bbk-oppo-vivo-realme.json`](cli/rules/bbk-oppo-vivo-realme.json) | 21 | HeyTap Cloud, Game Space overlay, Jovi voice services, V-Appstore, Theme Store push daemons. |
-| **Motorola** | My UX & Hello UI | [`motorola.json`](cli/rules/motorola.json) | 15 | Moto Display, Moto Suggestions, Ready For analytics, Lenovo diagnostic telemetry. |
-| **Transsion** | Tecno HiOS, Infinix XOS, itel | [`transsion-tecno-infinix.json`](cli/rules/transsion-tecno-infinix.json) | 29 | Palm Store, Carlcare telemetry, AHA Games, Phone Master optimization ads, HiOS launcher ads. |
-| **Huawei** | EMUI | [`huawei-emui.json`](cli/rules/huawei-emui.json) | 4 | EMUI-specific bloat and telemetry daemons. |
-| **Universal (All OEMs)** | Cross-Carrier & Preloads | [`universal-safe-to-remove.json`](cli/rules/universal-safe-to-remove.json) | 81 | Facebook AppManager / Installer, Microsoft OneDrive / Link, Netflix Activation, Google Partner Setup. |
-| **Critical Core (Sentinel)** | Tier 4 — never touched | [`critical-do-not-touch.json`](cli/rules/critical-do-not-touch.json) | 89 | Android framework, telephony, keystore, package installer — hard-blocked. |
+| **Google** | Pixel Experience | [`google-pixel.json`](cli/rules/google-pixel.json) | 23 | Pixel Tips, Now Playing (Pixel Ambient Services), Google Wallet, Digital Wellbeing, Android Auto, Device Health Services. |
+| **OnePlus / Oppo / Realme** | OxygenOS & ColorOS Base | [`oneplus-oxygenos.json`](cli/rules/oneplus-oxygenos.json) | 19 | HeyTap Cloud, OPBugreport, Membership services, LogKit, OnePlus Diagnostics, Red Cable Club promo daemons. |
+| **Oppo / Realme / OnePlus / Vivo / iQOO** | ColorOS, Funtouch, Realme UI | [`bbk-oppo-vivo-realme.json`](cli/rules/bbk-oppo-vivo-realme.json) | 21 | App Market, Game Space overlay, Jovi voice services, V-Appstore, Theme Store. |
+| **Motorola** | My UX & Hello UI | [`motorola.json`](cli/rules/motorola.json) | 15 | Moto Display, Moto Gametime, Moto Family Space, FM Radio, Lenovo diagnostic telemetry. |
+| **Transsion** | Tecno HiOS, Infinix XOS, itel | [`transsion-tecno-infinix.json`](cli/rules/transsion-tecno-infinix.json) | 29 | Palm Store, Carlcare, AHA Games, Phone Master, Transsion Ads Framework. |
+| **Huawei / Honor** | EMUI | [`huawei-emui.json`](cli/rules/huawei-emui.json) | 4 | EMUI-specific bloat and telemetry daemons. |
+| **Universal (All OEMs)** | Cross-Carrier & Preloads | [`universal-safe-to-remove.json`](cli/rules/universal-safe-to-remove.json) | 80 | Facebook AppManager / Installer, Microsoft OneDrive / Link, Netflix Activation, Google Partner Setup. |
+| **Critical Core (Sentinel)** | Tier 4 — never touched | [`critical-do-not-touch.json`](cli/rules/critical-do-not-touch.json) | 123 | Android framework, telephony, keystore, package installer, stock home screens, phone and SMS apps, each brand's own keyboard — hard-blocked. |
 
-**Total:** 352 unique packages across 10 rule databases (263 removable bloat + 89 Tier 4 critical hard-blocked).
+**Total:** 385 unique packages across 10 rule databases (262 removable bloat + 123 Tier 4 critical hard-blocked).
 
 ---
 
@@ -279,7 +279,7 @@ Modern Android devices store system APKs inside read-only partitions (`/system`,
 When executing uninstalls, the `-k` parameter instructs Android's Package Manager to preserve the app's private data directory located in `/data/user/0/<package_name>/`. If an application is re-installed or re-enabled later, accounts, local preferences, and session tokens are preserved.
 
 ### 4. Code-Level Sentinel Blacklist
-The core engine enforces a set of 89 fundamental operating system packages loaded from `cli/rules/critical-do-not-touch.json`. Even if an AI agent, custom rule, or user argument commands the removal of packages such as `com.android.systemui` or `com.android.phone`, the engine **intercepts and aborts** the action immediately before execution.
+The core engine enforces the protected list loaded from `cli/rules/critical-do-not-touch.json`. Even if an AI agent, custom rule, or user argument commands the removal of packages such as `com.android.systemui` or `com.android.phone`, the engine **intercepts and aborts** the action immediately before execution. The local bridge applies the same checks to changes that the web app makes through it.
 
 ---
 
@@ -292,16 +292,22 @@ The core engine is located at `cli/src/debloat_engine.py` and supports full non-
 # Scan the connected device: tier counts and the Tier 1-3 packages (add --verbose to list every package)
 python cli/src/debloat_engine.py --scan
 
-# Export scan results to JSON for AI analysis
-python cli/src/debloat_engine.py --scan --export-json device_profile.json
+# Export scan results to JSON: every package, with the phone's serial number
+python cli/src/debloat_engine.py --scan --export-json scan.json
 
 # Export scan results to CSV, one row per package, for an inventory or a spreadsheet
 python cli/src/debloat_engine.py --scan --export-csv device_inventory.csv
 
+# Write the device profile for an AI assistant as Markdown (no serial number)
+python cli/src/debloat_engine.py --export-ai device-profile.md
+
+# Scan only the rules of one category (repeatable; also with --tier and --pick)
+python cli/src/debloat_engine.py --scan --category telemetry
+
 # Run dry-run simulation for Tier 1 bloat (read-only, no modifications)
 python cli/src/debloat_engine.py --tier 1 --dry-run
 
-# Execute safe freezing for Tier 1 packages (recommended action)
+# Disable the Tier 1 packages (the default and recommended action)
 python cli/src/debloat_engine.py --tier 1 --action disable
 
 # Execute safe uninstallation for Tier 1 packages (keeps app data via -k)
@@ -309,6 +315,12 @@ python cli/src/debloat_engine.py --tier 1 --action uninstall
 
 # Non-interactive script mode (bypasses terminal confirmation)
 python cli/src/debloat_engine.py --tier 1 --action disable --yes
+
+# Write a JSON report of the run, also when the run fails
+python cli/src/debloat_engine.py --tier 1 --action disable --yes --report-json run-report.json
+
+# After a change, restart the phone and wait until it has started (USB only)
+python cli/src/debloat_engine.py --tier 1 --action disable --reboot-check
 
 # Connect to device over Wireless ADB
 python cli/src/debloat_engine.py --wireless 192.168.1.100:5555
@@ -318,6 +330,12 @@ python cli/src/debloat_engine.py --serial R58M123456X --tier 1 --action disable
 
 # Preview one named package (repeatable; with --tier, only if it is in that tier)
 python cli/src/debloat_engine.py --package com.facebook.katana --dry-run
+
+# Take the package names from a file: one per line, or a snapshot (JSON)
+python cli/src/debloat_engine.py --packages-from my-packages.txt --dry-run
+
+# Leave a package alone in this run (repeatable)
+python cli/src/debloat_engine.py --tier 1 --exclude com.facebook.katana --dry-run
 
 # Choose packages from a checklist in the terminal (add --tier N to list one tier)
 python cli/src/debloat_engine.py --pick --dry-run
@@ -331,8 +349,17 @@ python cli/src/debloat_engine.py --list-snapshots
 # Restore the newest snapshot of the connected phone
 python cli/src/debloat_engine.py --restore
 
-# Restore device state from a specific snapshot
+# Restore the packages of a specific snapshot to the state it recorded
 python cli/src/debloat_engine.py --restore snapshot_SM-S911B_20261101_120000.json
+
+# Restore only one package of that snapshot (repeatable)
+python cli/src/debloat_engine.py --restore snapshot_SM-S911B_20261101_120000.json --package com.samsung.android.app.tips
+
+# Bring a package back directly, without a snapshot (repeatable)
+python cli/src/debloat_engine.py --restore --package com.samsung.android.app.tips
+
+# Choose what to bring back from a checklist of the packages that are uninstalled or disabled now
+python cli/src/debloat_engine.py --restore --pick
 
 # Start the local bridge for the web app (extra origin is optional, repeatable)
 python cli/src/debloat_engine.py --bridge --allow-origin http://localhost:4321
@@ -340,12 +367,20 @@ python cli/src/debloat_engine.py --bridge --allow-origin http://localhost:4321
 
 Notes:
 - `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`. With `--pick`, it skips the action question.
-- `--pick` needs a terminal. The arrow keys move, Space toggles a package, `1`-`3` toggle a tier, `a`/`n` select all or none of the rows shown, `/` filters while you type (every package, including those without a rule), Enter confirms, `q` cancels. Critical (Tier 4) packages are never listed.
-- Set `AI_PHONE_DEBLOATER_PICKER=line` for a picker that takes typed commands (`1,3,5-8`, `g1`, `a`/`n`, `/text`) instead of key presses, for example with a screen reader. The picker also switches to it when the terminal cannot report single keys.
-- `--scan` prints the tier counts and the Tier 1-3 packages; `--verbose` adds protected packages and packages without a rule. `--export-json` and `--export-csv` always hold every package and can be used together.
+- `--pick` needs a terminal. The arrow keys move, Space toggles a package, `1`-`3` toggle a tier, `a`/`n` select all or none of the rows shown, `/` filters while you type (every package, including those without a rule), Enter confirms, `q` cancels. Under the list the picker shows what the highlighted package is or, when its rule says so, what stops working without it; `/` searches that text too. Critical (Tier 4) packages are never listed.
+- Set `AI_PHONE_DEBLOATER_PICKER=line` for a picker that takes typed commands (`1,3,5-8`, `g1`, `a`/`n`, `/text`, `i 3` to describe row 3) instead of key presses, for example with a screen reader. The picker also switches to it when the terminal cannot report single keys.
+- `--scan` prints the tier counts and the Tier 1-3 packages; `--verbose` adds protected packages, packages without a rule and the adb commands, which hold the phone's serial number. `--export-json` and `--export-csv` always hold every package and the serial number, and can be used together.
+- `--category NAME` (repeatable) narrows `--scan`, `--tier` and `--pick` to the rules of that category: `bloatware`, `optional_feature`, `telemetry`, `carrier`, `adware` or `voice_assistant`. An unknown name stops the run and lists the known ones. The flag needs one of those three, and it does not filter a package named with `--package` or `--packages-from`.
 - `--package`: critical (Tier 4) packages are refused with a non-zero exit. A package with no rule is allowed with a warning and uses `--action`.
+- `--packages-from FILE` adds the names in a file to `--package`. The file is plain text (one name per line, `#` starts a comment) or JSON with a `packages` list, such as a snapshot from the CLI, the bridge or the web app. `--packages-from snapshot.json` plans the packages of that snapshot again; the action is the `--action` you pass (default `disable`), not the one the snapshot recorded. A scan export is read too, but it also lists the protected packages, so the run refuses it as it is.
+- `--exclude NAME` (repeatable): a run that disables or uninstalls leaves the package alone, whether it comes from `--tier`, `--package`, `--packages-from` or `--pick`.
+- `--restore` cannot be combined with `--tier`, `--scan`, `--action`, `--category` or an export flag. [Rollback & Disaster Recovery](#rollback-disaster-recovery) says what each form of it does.
 - `--user N`: snapshots record the user, and `--restore` uses the user stored in the snapshot.
 - The plan and the confirmation list show the app name beside each package id.
+- `--report-json PATH` writes one JSON file about the run, also when the run fails: the exit code, the error message if there was one, the device, and what happened to each package (done, failed, skipped as protected, not attempted). The file holds the phone's serial number.
+- `--export-ai [PATH]`, alone or with `--scan`, writes one Markdown file for an AI assistant; menu option `6` writes the same file. It lists the packages that have a Tier 1-3 rule and, of the packages without a rule, only the system apps. It holds no serial number. Without a path it goes to `~/AiPhoneDebloater/backups/`.
+- `--reboot-check`: after a change that succeeded, the engine restarts the phone and waits until it has started. If it does not, the engine prints how to restore and exits with `1`. USB only. `--yes` does not imply it; the interactive menu asks instead. This check, the in-use check, the limit of uninstalls to system apps and the early stop were tried on a simulated phone only: they are not yet confirmed on a real phone.
+- Exit codes: `0` done; `1` a package failed, the run was cancelled or stopped, or an error; `2` wrong usage; `130` interrupted with Ctrl+C.
 - The launchers (`cli/bin/debloat.sh`, `cli\bin\debloat.bat`) accept the same flags.
 
 ---
@@ -353,7 +388,7 @@ Notes:
 <a id="rollback-disaster-recovery"></a>
 ## 🔄 Rollback & Disaster Recovery
 
-Every action performed by AI-Phone-Debloater is 100% reversible:
+Every change AI-Phone-Debloater makes can be undone, from its snapshot or by hand:
 
 ### 1. Automated Snapshot Restore (1-Click)
 Before executing changes, the engine creates a timestamped JSON snapshot under `~/AiPhoneDebloater/backups/`:
@@ -361,7 +396,14 @@ Before executing changes, the engine creates a timestamped JSON snapshot under `
 python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>
 # or, with no value, the newest snapshot of the connected phone:
 python cli/src/debloat_engine.py --restore
+# only the named packages of a snapshot (repeatable):
+python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME> --package <package_name>
+# no snapshot needed: bring the named packages back directly (install for the user, then enable):
+python cli/src/debloat_engine.py --restore --package <package_name>
+# or tick them in a checklist of the packages that are uninstalled or disabled now:
+python cli/src/debloat_engine.py --restore --pick
 ```
+`--restore` puts each package of the snapshot back to the state the snapshot recorded: a package that was disabled before the run is still disabled after the restore. Packages that are not in the snapshot are left as they are. With `--dry-run` a restore prints what it would do and changes nothing. `--restore` also reads a snapshot file downloaded from the web app.
 
 ### 2. Manual Raw ADB Single-Package Recovery
 If you ever need to restore an individual app without running the full engine:
@@ -386,7 +428,7 @@ adb shell cmd package install-existing --user 0 <package_name>
 
 <details>
 <summary><strong>Will debloating affect OTA system software updates?</strong></summary>
-<p><strong>No, with one exception.</strong> Because debloating operates at the User 0 level without altering read-only system partitions (dm-verity remains intact), official manufacturer OTA updates continue to download and install normally. The exception is the single Tier 3 rule, the Transsion OTA updater (<code>com.transsion.otaupdate</code>): disabling it stops system updates until you enable it again. An update can also turn some disabled packages back on; run the tool again afterwards.</p>
+<p><strong>No, with one exception.</strong> Because debloating operates at the User 0 level without altering read-only system partitions (dm-verity remains intact), official manufacturer OTA updates continue to download and install normally. The exception is one Tier 3 rule, the Transsion OTA updater (<code>com.transsion.otaupdate</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again. An update can also turn some disabled packages back on; run the tool again afterwards.</p>
 </details>
 
 <details>
@@ -396,17 +438,17 @@ adb shell cmd package install-existing --user 0 <package_name>
 
 <details>
 <summary><strong>Can I restore an uninstalled app later?</strong></summary>
-<p><strong>Yes.</strong> Preloaded system apps live on the read-only system image and are only unregistered for User 0. You can re-register any app instantly using <code>adb shell cmd package install-existing &lt;package&gt;</code> or with our snapshot restore manager.</p>
+<p><strong>Yes.</strong> The tool uninstalls only system apps. They stay on the read-only system image and are only unregistered for User 0, so you can re-register one with <code>adb shell cmd package install-existing --user 0 &lt;package&gt;</code>, with <code>--restore --package &lt;package&gt;</code> or with a snapshot restore.</p>
 </details>
 
 <details>
 <summary><strong>What is the difference between disable and uninstall?</strong></summary>
-<p><code>disable</code> freezes the app in place so it cannot execute or consume background memory. <code>uninstall</code> (via <code>pm uninstall -k --user 0</code>) unregisters the package completely from User 0 while retaining user database files. We recommend <code>disable</code> as the safest primary choice.</p>
+<p><code>disable</code> freezes the app in place so it cannot execute or consume background memory. <code>uninstall</code> (via <code>pm uninstall -k --user 0</code>) unregisters the package completely from User 0 while retaining user database files. An uninstall is done only for system apps, the packages that <code>pm list packages -s</code> lists. Any other package is skipped with the reason, because restore could not bring it back: disable it instead, or uninstall it on the phone. We recommend <code>disable</code> as the safest primary choice.</p>
 </details>
 
 <details>
 <summary><strong>How do I undo all changes if I sell or service my phone?</strong></summary>
-<p>Run <code>python cli/src/debloat_engine.py --restore</code> (newest snapshot of the connected phone; <code>--list-snapshots</code> shows the others) to revert all packages to their exact previous state. Alternatively, a factory reset returns the device to factory stock condition since read-only system partitions (<code>/system</code>) are never altered.</p>
+<p>Each run has its own snapshot. <code>python cli/src/debloat_engine.py --restore</code> puts the packages of the newest snapshot of the connected phone back to the state that snapshot recorded; <code>--list-snapshots</code> shows the others, and each one is restored the same way. <code>--restore --pick</code> lists every package that is uninstalled or disabled now, so you can tick what to bring back. Alternatively, a factory reset returns the device to factory stock condition since read-only system partitions (<code>/system</code>) are never altered.</p>
 </details>
 
 <details>

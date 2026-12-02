@@ -18,7 +18,7 @@ assignees: ""
 <!-- Any other solutions or workarounds you've tried. -->
 
 ### Additional context
-<!-- Screenshots, example JSON plans, related OEM rule files, or links to similar tools. -->
+<!-- Screenshots, related OEM rule files, or links to similar tools. -->
 
 ### Checklist
 - [ ] I searched existing issues to avoid duplicates

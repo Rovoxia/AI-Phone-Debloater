@@ -1,6 +1,6 @@
 # 🚀 Quickstart Guide — AI-Phone-Debloater
 
-Clean your phone and remove preloaded OEM bloatware at the maximum safe level in under 2 minutes with **100% reversible execution** and **zero root required**.
+Remove preloaded OEM bloatware from your phone with **no root required**. By default the tool writes a snapshot before every change and can restore it, and it refuses the protected system packages.
 
 🌐 **Official Website & Docs:** [https://debloater.rovoxia.com](https://debloater.rovoxia.com)  
 🤖 **Master AI Prompt Raw Endpoint:** [https://debloater.rovoxia.com/prompt.md](https://debloater.rovoxia.com/prompt.md)
@@ -19,7 +19,7 @@ Change nothing on the phone until I reply PROCEED to the plan it tells you to sh
 
 If your assistant can neither open web pages nor run commands, open the prompt yourself and paste its full text instead. The same prompt is served as an installable skill file at [https://debloater.rovoxia.com/skill.md](https://debloater.rovoxia.com/skill.md): save it as `ai-phone-debloater/SKILL.md` in your agent's skills folder.
 
-The AI agent will detect your phone, verify safety guardrails (0 collisions with critical system packages), simulate the run, wait for your `PROCEED`, and safely debloat your device with an automated backup snapshot.
+The AI agent will detect your phone, simulate the run, wait for your `PROCEED`, and safely debloat your device with an automated backup snapshot.
 
 ---
 
@@ -66,16 +66,17 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 ### Step 3: Choose Your Action from the Menu
 
 From the interactive menu:
-- Press **`1`** to **Scan & Audit** your phone (classifies all installed apps into Safety Tiers and lists the Tier 1-3 ones).
+- Press **`1`** to **Scan & Audit** your phone (classifies the installed apps that have a rule into Safety Tiers and lists the Tier 1-3 ones).
 - Press **`2`** to **Dry-Run Simulate Tier 1** (simulates removal without making any device changes).
 - Press **`3`** to **Safely Debloat Tier 1** (carrier apps, preloaded bloatware, ad daemons, telemetry, and OEM extras like Bixby and AR Emoji).
 - Press **`4`** to **Deep Debloat Tier 2** (optional features such as wallets, Samsung Pass, DeX, theme stores, Digital Wellbeing, and OEM accounts/cloud).
-- Press **`5`** to **Extreme Debloat Tier 3** (the Transsion OTA updater, the only Tier 3 rule; this stops system updates).
-- Options `3`, `4` and `5` ask whether to **disable** (the default, reversible) or **uninstall**, then show the plan and ask for confirmation.
-- Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those).
-- Press **`6`** to **Export for AI** (creates a JSON device profile for Claude, ChatGPT, or Cursor).
+- Press **`5`** to **Extreme Debloat Tier 3** (packages whose loss also reaches people who never open them, such as the Transsion OTA updater, Galaxy Store or Pixel Device Health Services).
+- Options `3`, `4` and `5` ask whether to **disable** (the default, reversible) or **uninstall**, then show the plan and ask for confirmation. Under a package the plan says what stops working when its rule has such a sentence.
+- An uninstall is done only for system apps, and the apps in use as home screen, keyboard, phone app or SMS app are skipped. After a change the menu asks whether to restart the phone to check that it starts (USB only). These three checks are not yet confirmed on a real phone.
+- Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those; the line under the list says what the highlighted app is or what stops working without it).
+- Press **`6`** to **Export for AI** (writes a Markdown device profile for Claude, ChatGPT, or Cursor, without the phone's serial number).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
-- Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores everything, or untick the apps to leave as they are).
+- Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores every app in the snapshot to the state it recorded, or untick the apps to leave as they are).
 - Press **`9`** to **Pick Packages to Restore** (lists the apps that are disabled or uninstalled; tick the ones to bring back, then confirm the list).
 - Press **`w`** to **Connect via Wireless ADB (Wi-Fi)** (debloat without USB cable).
 
@@ -85,6 +86,7 @@ bash cli/bin/debloat.sh --package com.facebook.katana --dry-run   # preview one 
 bash cli/bin/debloat.sh --pick --dry-run                          # choose apps from a checklist
 bash cli/bin/debloat.sh --list-snapshots                          # backups, newest first
 bash cli/bin/debloat.sh --restore                                 # restore the newest snapshot of this phone
+bash cli/bin/debloat.sh --restore --package com.facebook.katana   # bring one app back, no snapshot needed
 ```
 
 ---
@@ -103,7 +105,8 @@ bash cli/bin/debloat.sh --restore                                 # restore the 
 
 ---
 
-### 🛡️ Why Your Data Is 100% Safe:
+### 🛡️ How Your Data Is Protected:
 - We never touch the read-only `/system` partition (`dm-verity` protected).
-- All operations run on `user 0` using the preservation flag (`-k`).
-- Your contacts, WhatsApp messages, photos, accounts, and saved logins are **100% untouched**.
+- All operations run on `user 0`, and an uninstall uses the preservation flag (`-k`), which keeps the app's data.
+- The tool runs no command that deletes files: your contacts, WhatsApp messages, photos, accounts, and saved logins are not deleted. Data that belongs to an app you turned off is available again once you restore that app.
+- A snapshot records package states, not your files, so back up important data first.
