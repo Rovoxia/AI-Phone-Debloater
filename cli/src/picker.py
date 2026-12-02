@@ -528,7 +528,8 @@ class KeyUI:
         detail = []
         if extra:
             text = _safe(self.list.rows[self.list.view[self.cursor]].detail) if self.list.view else ""
-            detail = textwrap.wrap(text, width, max_lines=extra, placeholder="...")
+            # textwrap raises for a width that its "..." does not fit in: such a window gets empty description lines.
+            detail = textwrap.wrap(text, width, max_lines=extra, placeholder="...") if width >= 3 else []
             detail += [""] * (extra - len(detail))
         return [*head, "", *window, "", *detail, *(self.style.dim(_clip(line, width)) for line in help_lines)]
 

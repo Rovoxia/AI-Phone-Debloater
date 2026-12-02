@@ -273,7 +273,8 @@ class TestKeyUI(unittest.TestCase):
         rows = [pk.Row(f"com.vendor.application.number{i:03d}", i % 2, "A long description of the package " * 4,
                        detail="What this package does, told at length. " * 5) for i in range(60)]
         ui = self.make(rows)
-        for columns, lines in ((80, 24), (40, 10), (200, 50), (10, 3), (5, 1), (12, 6), (30, 8), (1, 1)):
+        # The last three: tall enough for the description lines, too narrow for a single word of them.
+        for columns, lines in ((80, 24), (40, 10), (200, 50), (10, 3), (5, 1), (12, 6), (30, 8), (1, 1), (3, 30), (2, 40), (1, 30)):
             for key in ("down", "/", "z"):  # the list, then the search box, then "No package matches."
                 frame = ui.frame(columns, lines)
                 self.assertLessEqual(len(frame), lines, (columns, lines))
@@ -425,9 +426,9 @@ class TestLineMode(unittest.TestCase):
 
     def test_describe_command_prints_one_description(self):
         rows = [pk.Row("com.a", 0, detail="Shows adverts."), pk.Row("com.b", 0)]
-        chosen, out = self.pick("i 1", "i2", "i 9", "", rows=rows)
+        chosen, out = self.pick("i 1", "i2", "i 9", "i 0", "", rows=rows)
         self.assertEqual(chosen, [])
-        for line in ("  com.a: Shows adverts.", "  com.b: no description", "  No row 9.", "i 3      describe row 3"):
+        for line in ("  com.a: Shows adverts.", "  com.b: no description", "  No row 9.", "  No row 0.", "i 3      describe row 3"):
             self.assertIn(line, out)
         self.assertNotIn("describe row", self.pick("")[1])  # offered only when a row has a description
 
