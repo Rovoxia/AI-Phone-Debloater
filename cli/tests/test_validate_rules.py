@@ -196,12 +196,18 @@ class TestRuleFolder(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("(com.example.bloat): invalid category None", out)
 
-    def test_every_entry_needs_a_description(self):
-        # The plan, the picker, the site and the protected-list page show it as the reason.
-        for description in ("", "  ", 5, None):
-            for code, out in (self.validate(protected={**PROTECTED, "description": description}), self.validate(rule={**RULE, "description": description})):
-                self.assertEqual(code, 1, description)
-                self.assertIn("needs a 'description'", out)
+    def test_name_and_description_are_printable_text(self):
+        # The scan, the plan and the site show both as they are. A description is required, a name is not.
+        for field in ("name", "description"):
+            for value in ("", "  ", 5, None, ["Bloat"], "Bloat\x1b[2J", "two\nlines"):
+                for code, out in (self.validate(protected={**PROTECTED, field: value}), self.validate(rule={**RULE, field: value})):
+                    self.assertEqual(code, 1, (field, value))
+                    self.assertIn(f"'{field}' must be printable text on one line", out)
+        code, out = self.validate(rule={key: value for key, value in RULE.items() if key != "name"})
+        self.assertEqual(code, 0, out)
+        code, out = self.validate(rule={key: value for key, value in RULE.items() if key != "description"})
+        self.assertEqual(code, 1)
+        self.assertIn("(com.example.bloat): 'description' must be printable text on one line", out)
 
 
 class TestDatasetGenerator(unittest.TestCase):

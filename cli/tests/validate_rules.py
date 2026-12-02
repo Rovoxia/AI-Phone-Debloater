@@ -4,8 +4,8 @@ Validation script for AI-Phone-Debloater JSON rules.
 Verifies JSON syntax, structure, and ensures zero collisions with the critical OS blacklist.
 A package may appear in one rule file only; a second entry is an error, and the message
 says so when the two entries also disagree on the tier.
-Every package id must be one the engine accepts, and every entry has a description. A rule has a tier
-and one of the CATEGORIES; an entry of the critical blacklist has no tier.
+Every package id must be one the engine accepts. Every entry has a description; it and the name are
+printable text on one line. A rule has a tier and one of the CATEGORIES; an entry of the critical blacklist has no tier.
 Optional fields are checked when present: `applies_to` and `setup` in a file header, `breaks` on a rule.
 A Tier 2 or Tier 3 rule must have a `breaks` sentence, and no `breaks` sentence is longer than BREAKS_MAX characters.
 Cross-platform: works identically on Windows, Linux, and macOS.
@@ -139,9 +139,12 @@ def main() -> int:
             if r == critical_file and "tier" in entry:
                 # The web dataset copies a tier it finds, and the web app locks a package only when that tier is 4.
                 errors.append(f"{r.name}[{idx}] ({pkg}): a protected entry must not have a tier")
-            if not isinstance(entry.get("description"), str) or not entry["description"].strip():
-                # The plan, the picker and the site show it as the reason for the tier or the protection.
-                errors.append(f"{r.name}[{idx}] ({pkg}): needs a 'description'")
+            for field in ("name", "description"):
+                # The scan, the plan and the site show both as they are. Every entry has a description: it is
+                # the reason for the tier or the protection.
+                value = entry.get(field)
+                if (field in entry or field == "description") and not (isinstance(value, str) and value.strip() and value.isprintable()):
+                    errors.append(f"{r.name}[{idx}] ({pkg}): '{field}' must be printable text on one line")
             if r != critical_file and entry.get("category") not in CATEGORIES:
                 errors.append(f"{r.name}[{idx}] ({pkg}): invalid category {entry.get('category')!r} (must be one of {', '.join(CATEGORIES)})")
             if pkg is not None:
