@@ -228,8 +228,9 @@
       "package": "com.miui.weather2",
       "name": "Mi Weather",
       "tier": 1,
-      "category": "adware",
+      "category": "optional_feature",
       "description": "Pre-installed weather app displaying promotional articles and ads at the bottom of forecasts.",
+      "breaks": "You lose the preinstalled Mi Weather app.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },

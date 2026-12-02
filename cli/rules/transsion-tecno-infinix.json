@@ -265,7 +265,7 @@
       "package": "com.transsion.vassistant",
       "name": "Transsion Voice Assistant",
       "tier": 2,
-      "category": "optional_feature",
+      "category": "voice_assistant",
       "description": "OEM voice assistant feature. Optional preload.",
       "breaks": "The built-in voice assistant stops working.",
       "safe_to_remove": true,

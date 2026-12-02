@@ -135,7 +135,7 @@
       "package": "com.samsung.android.voc",
       "name": "Samsung Members",
       "tier": 1,
-      "category": "telemetry",
+      "category": "bloatware",
       "description": "Community forum client, hardware diagnostics, and promotional trade-in banner service.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
@@ -220,7 +220,7 @@
       "package": "com.samsung.android.game.gos",
       "name": "Game Optimizing Service (GOS)",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "Performance regulation service that identifies app package IDs and throttles CPU/GPU frequencies.",
       "safe_to_remove": true,
       "recommended_action": "disable"
@@ -395,8 +395,8 @@
     {
       "package": "com.samsung.android.smartcallprovider",
       "name": "Hiya Smart Call Caller ID",
-      "tier": 1,
-      "category": "telemetry",
+      "tier": 2,
+      "category": "optional_feature",
       "description": "Third-party spam database integration that uploads unknown inbound phone numbers to Hiya servers.",
       "breaks": "The Phone app no longer identifies unknown callers or helps block spam calls.",
       "safe_to_remove": true,

@@ -58,6 +58,17 @@ class TestStringListError(unittest.TestCase):
             self.assertTrue(validate_rules.string_list_error(value, words=True), value)
             self.assertEqual(validate_rules.string_list_error(value), "", value)
 
+    def test_a_word_the_engine_replaces_by_an_alias_is_rejected(self):
+        # The engine turns redmi and poco into xiaomi, and iqoo into vivo, before it looks at `applies_to`:
+        # a file that lists one of them would never load for that brand.
+        for word, alias in (("redmi", "xiaomi"), ("poco", "xiaomi"), ("iqoo", "vivo")):
+            self.assertIn(f"the engine reads as '{alias}'", validate_rules.string_list_error(["oppo", word], words=True))
+            self.assertEqual(validate_rules.string_list_error([word]), "", word)
+
+    def test_an_entry_listed_twice_is_rejected(self):
+        self.assertIn("'oppo' more than once", validate_rules.string_list_error(["oppo", "realme", "oppo"], words=True))
+        self.assertIn("more than once", validate_rules.string_list_error(["Turn on USB debugging."] * 2))
+
 
 class TestBreaksProblem(unittest.TestCase):
     def test_tier_2_and_3_rules_need_the_sentence(self):
@@ -79,8 +90,21 @@ class TestBreaksProblem(unittest.TestCase):
 
     def test_a_sentence_over_the_length_limit_is_invalid(self):
         limit = validate_rules.BREAKS_MAX
-        self.assertEqual(validate_rules.breaks_problem({"tier": 2, "breaks": "x" * limit}), "")
-        self.assertIn(f"at most {limit}", validate_rules.breaks_problem({"tier": 2, "breaks": "x" * (limit + 1)}))
+        self.assertEqual(validate_rules.breaks_problem({"tier": 2, "breaks": "x" * (limit - 1) + "."}), "")
+        self.assertIn(f"at most {limit}", validate_rules.breaks_problem({"tier": 2, "breaks": "x" * limit + "."}))
+
+    def test_text_that_is_not_one_sentence_with_a_final_period_is_invalid(self):
+        for value in ("Samsung Wallet stops working", "Samsung Wallet stops working!", "Samsung Wallet stops. Your cards are gone.",
+                      "Samsung Wallet stops! Your cards are gone.", "Does Samsung Wallet stop? Yes."):
+            self.assertIn("one sentence that ends with a period", validate_rules.breaks_problem({"tier": 2, "breaks": value}), value)
+
+    def test_unprintable_characters_and_spaces_at_either_end_are_invalid(self):
+        # The engine prints the sentence as it is, so a line break or an escape sequence would reach the terminal.
+        for value in ("Samsung Wallet stops.\nYour cards are gone.", "Samsung Wallet\tstops.", "Samsung Wallet stops.\r",
+                      "Samsung Wallet stops.\x1b[2J", "Samsung\u00a0Wallet stops.", "Samsung Wallet stops.\u202e"):
+            self.assertIn("cannot be printed", validate_rules.breaks_problem({"tier": 1, "breaks": value}), repr(value))
+        for value in (" Samsung Wallet stops.", "Samsung Wallet stops. "):
+            self.assertIn("starts or ends with a space", validate_rules.breaks_problem({"tier": 1, "breaks": value}), repr(value))
 
 
 class TestRepositoryRules(unittest.TestCase):
@@ -100,6 +124,77 @@ class TestRepositoryRules(unittest.TestCase):
             self.assertEqual(validate_rules.main(), 1)
         for field in ("applies_to", "setup"):  # the checked-in rule files have both
             self.assertIn(f"'{field}' must be a non-empty list of strings", out.getvalue())
+
+
+PROTECTED = {"package": "com.example.core", "name": "Core", "category": "framework_core", "description": "Core."}
+RULE = {"package": "com.example.bloat", "name": "Bloat", "tier": 1, "category": "bloatware", "description": "Bloat."}
+
+
+class TestRuleFolder(unittest.TestCase):
+    """The validator on a folder written for the test: a protected file and a rule file with one rule."""
+
+    def validate(self, protected=PROTECTED, rule=RULE):
+        """(exit code, output) of the validator for this protected entry and this rule."""
+        # A second protected entry, so that the file still protects something when the one under test has no usable name.
+        files = {"critical-do-not-touch.json": [{"package": "com.example.kernel"}, protected], "universal-safe-to-remove.json": [rule]}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, entries in files.items():
+                Path(tmp, name).write_text(json.dumps({"description": name, "rules": entries}), encoding="utf-8")
+            with patch.object(validate_rules, "RULES_DIR", Path(tmp)), patch("sys.stdout", io.StringIO()) as out:
+                return validate_rules.main(), out.getvalue()
+
+    def test_a_folder_without_mistakes_is_valid(self):
+        code, out = self.validate()
+        self.assertEqual(code, 0, out)
+
+    def test_a_protected_entry_with_a_tier_is_rejected(self):
+        # The web dataset copies a tier it finds, and the web app locks a package only when that tier is 4.
+        # The entry has a `breaks` sentence, so the check for a Tier 2 or Tier 3 rule without one does not report it.
+        for tier in (1, 2, 4, None):
+            code, out = self.validate(protected={**PROTECTED, "tier": tier, "breaks": "The phone stops."})
+            self.assertEqual(code, 1, tier)
+            self.assertIn("(com.example.core): a protected entry must not have a tier", out)
+
+    def test_an_id_that_is_not_a_package_name_is_rejected_in_every_file(self):
+        # No package on a phone has such a name, so a protected entry with a space after its name protects nothing.
+        for name in ("com.example.other ", "com example", "", 5, ["com.example.other"]):
+            for code, out in (self.validate(protected={**PROTECTED, "package": name}), self.validate(rule={**RULE, "package": name})):
+                self.assertEqual(code, 1, name)
+                self.assertIn(f"{name!r} is not a valid package name", out)
+
+    def test_an_entry_without_a_package_is_rejected_in_every_file(self):
+        for code, out in (self.validate(protected={"name": "Core"}), self.validate(rule={"name": "Bloat", "tier": 1, "category": "bloatware"})):
+            self.assertEqual(code, 1)
+            self.assertIn("Missing 'package' field", out)
+
+    def test_a_rule_needs_a_tier_from_1_to_3(self):
+        for tier in (0, 4, "1", 1.0, True, None):
+            code, out = self.validate(rule={**RULE, "tier": tier})
+            self.assertEqual(code, 1, tier)
+            self.assertIn(f"(com.example.bloat): invalid tier {tier!r} (must be 1, 2 or 3)", out)
+
+    def test_a_protected_package_cannot_also_be_a_rule(self):
+        code, out = self.validate(rule={**RULE, "package": PROTECTED["package"]})
+        self.assertEqual(code, 1)
+        self.assertIn("DUPLICATE: com.example.core also in ", out)
+        self.assertIn("SAFETY COLLISION: com.example.core in universal-safe-to-remove.json", out)
+        # A package on the list the engine loaded from the checked-in file; the folder under test does not protect it.
+        package = next(iter(validate_rules.HARDCRITICAL_PACKAGES))
+        code, out = self.validate(rule={**RULE, "package": package})
+        self.assertEqual(code, 1)
+        self.assertIn(f"HARDCRITICAL COLLISION: {package} in universal-safe-to-remove.json", out)
+
+    def test_a_rule_needs_one_of_the_six_categories(self):
+        for category in ("bloatware", "optional_feature", "telemetry", "carrier", "adware", "voice_assistant"):
+            code, out = self.validate(rule={**RULE, "category": category})
+            self.assertEqual(code, 0, out)
+        for category in ("telemetery", "Telemetry", "framework_core", "", 7, ["telemetry"], None):
+            code, out = self.validate(rule={**RULE, "category": category})
+            self.assertEqual(code, 1, category)
+            self.assertIn(f"(com.example.bloat): invalid category {category!r}", out)
+        code, out = self.validate(rule={key: value for key, value in RULE.items() if key != "category"})
+        self.assertEqual(code, 1)
+        self.assertIn("(com.example.bloat): invalid category None", out)
 
 
 class TestDatasetGenerator(unittest.TestCase):

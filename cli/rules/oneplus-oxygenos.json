@@ -84,7 +84,7 @@
     {
       "package": "com.heytap.mcs",
       "name": "HeyTap Mobile Cloud Push Service",
-      "tier": 1,
+      "tier": 2,
       "category": "optional_feature",
       "description": "BBK / HeyTap background push notification channel for cloud services.",
       "breaks": "HeyTap Cloud, the App Market, screencasting, PC Connect and Quick device connect can stop working without this push service.",
@@ -115,7 +115,7 @@
       "package": "com.heytap.openid",
       "name": "HeyTap OpenID",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "HeyTap cross-app advertising tracking identifier.",
       "breaks": "Cloud drive features are reported to misbehave once this is off.",
       "safe_to_remove": true,
@@ -169,10 +169,10 @@
     },
     {
       "package": "com.oplus.postmanservice",
-      "name": "OPlus Postman Service",
+      "name": "OPlus Diagnostics (Postman Service)",
       "tier": 1,
       "category": "telemetry",
-      "description": "Internal push notification router for Oppo/OnePlus bundled apps.",
+      "description": "Diagnostics service, used for the calibration of hardware.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },

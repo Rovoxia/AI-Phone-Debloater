@@ -164,8 +164,8 @@
     {
       "package": "com.coloros.assistantscreen",
       "name": "Smart Assistant (Breeno Feed)",
-      "tier": 1,
-      "category": "adware",
+      "tier": 2,
+      "category": "optional_feature",
       "description": "ColorOS leftmost smart widget screen displaying sponsored cards and quick apps.",
       "breaks": "The Smart Assistant (Shelf) screen goes away, and the Now Playing notification on the lock screen can stop working.",
       "safe_to_remove": true,

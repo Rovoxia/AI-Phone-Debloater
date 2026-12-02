@@ -10,16 +10,6 @@
   "rule": "oem-rules",
   "rules": [
     {
-      "package": "com.huawei.sysappcontrol",
-      "name": "Huawei System App Controller",
-      "tier": 2,
-      "category": "bloatware",
-      "safe_to_remove": true,
-      "recommended_action": "disable",
-      "description": "Huawei system app controller and OEM background service.",
-      "breaks": "What relies on this Huawei background service is not documented, so the effect of turning it off is unknown."
-    },
-    {
       "package": "com.huawei.allshare",
       "name": "Huawei AllShare",
       "tier": 2,

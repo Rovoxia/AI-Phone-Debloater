@@ -251,7 +251,7 @@
     {
       "package": "com.amazon.venezia",
       "name": "Amazon Appstore",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Preloaded Amazon Appstore marketplace client.",
       "breaks": "On Amazon Fire TV devices the app drawer is reported to break without it.",
@@ -379,7 +379,7 @@
       "package": "com.google.android.partnersetup",
       "name": "Google Partner Setup",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "OEM partner customization configuration for Google suite preloads.",
       "safe_to_remove": true,
       "recommended_action": "disable"
@@ -388,7 +388,7 @@
       "package": "com.google.android.apps.carrier.carrierwifi",
       "name": "Google Carrier Wi-Fi Provisioner",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "Auto-connects device to carrier-sponsored public Wi-Fi hotspots and logs network telemetry.",
       "safe_to_remove": true,
       "recommended_action": "disable"
@@ -441,7 +441,7 @@
     {
       "package": "com.android.bookmarkprovider",
       "name": "Bookmark Provider",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Obsolete bookmark sync provider for legacy stock AOSP browser.",
       "breaks": "Apps that still read the old browser bookmarks can crash without it.",
@@ -542,10 +542,10 @@
     },
     {
       "package": "com.customermobile.preload.vzw",
-      "name": "Verizon App Selector",
+      "name": "Verizon Store / Retail Demo Mode",
       "tier": 1,
       "category": "carrier",
-      "description": "Silent carrier app downloader that pushes sponsored games and apps after setup.",
+      "description": "Verizon's store and retail demo mode. It requires many permissions and downloads a remote configuration file over plain-text HTTP, which leaves the phone vulnerable.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -569,10 +569,10 @@
     },
     {
       "package": "com.tmobile.pr.adapt",
-      "name": "T-Mobile Play (AppEdge)",
+      "name": "T-Mobile Diagnostic Tool",
       "tier": 1,
       "category": "carrier",
-      "description": "Promotional news feed, game recommendations, and sponsored app installer.",
+      "description": "Diagnostic tool that constantly runs in the background. It can see all your installed apps, whether unknown sources are allowed and whether the phone is rooted.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -596,10 +596,10 @@
     },
     {
       "package": "com.sprint.ms.cdm",
-      "name": "Sprint Zone",
+      "name": "Sprint Device Manager",
       "tier": 1,
       "category": "carrier",
-      "description": "Legacy Sprint carrier account and app portal.",
+      "description": "Sprint's mobile device management (MDM) tool. MDM lets a company's IT department check in the background that the phone is secure, know where it is and erase its data remotely.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
