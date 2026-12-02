@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "cli" / "src"))
 
 import bridge_server
+import safety
 from connection.adb_client import AdbClient
 from connection.exceptions import (
     OperationCancelledError,
@@ -979,7 +980,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 self.assertIn("protected", r["output"])
 
 
-    # -- guards shared with the CLI: preinstalled only, apps in use, early stop -------------------
+    # -- guards shared with the CLI: system apps only, apps in use, early stop -------------------
 
     def _apply(self, action, packages, tmp):
         with mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
@@ -988,7 +989,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         return data
 
     def _phone(self, system=("com.sys.one", "com.sys.two"), in_use="", change=None):
-        """A phone with two preinstalled packages and one the user installed; `change` answers disable/uninstall."""
+        """A phone with two system apps and one the user installed; `change` answers disable/uninstall."""
         installed = (*system, "com.user.app")
 
         def pm(args):
@@ -1000,7 +1001,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         self.adb.answers["shell"] = pm
         self.adb.devices = "S1\tdevice product:p model:M device:d transport_id:1"
 
-    def test_system_view_lists_the_preinstalled_packages(self):
+    def test_system_view_lists_the_system_apps(self):
         self._phone()
         self.assertEqual(self._get("/packages?serial=S1&view=system")[1], {"view": "system", "packages": ["com.sys.one", "com.sys.two"]})
         self.assertIn(["shell", "pm", "list", "packages", "-s", "-u", "--user", "0"], self.adb.calls)
@@ -1012,7 +1013,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             data = self._apply("uninstall", ["com.sys.one", "com.user.app"], tmp)
             self.assertEqual({r["package"]: r["status"] for r in data["results"]},
                              {"com.user.app": "skipped_protected", "com.sys.one": "success"})
-            self.assertIn("Not preinstalled", data["results"][0]["output"])
+            self.assertEqual(data["results"][0]["output"], safety.NOT_SYSTEM_APP)
             self.assertFalse(any("uninstall" in " ".join(c) and "com.user.app" in " ".join(c) for c in self.adb.calls))
             snapshot = json.loads(next(Path(tmp).glob("snapshot_*.json")).read_text(encoding="utf-8"))
             self.assertEqual((snapshot["action"], [p["name"] for p in snapshot["packages"]]), ("uninstall", ["com.sys.one"]))
@@ -1054,7 +1055,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         self.assertEqual([r["status"] for r in data["results"]], ["failed", "success"])
         self.assertNotIn("stopped", data)
 
-    def test_no_change_when_the_preinstalled_list_cannot_be_read(self):
+    def test_no_change_when_the_system_app_list_cannot_be_read(self):
         self._phone()
         self.adb.answers["shell"] = lambda args: (1, "", "error: closed")
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):

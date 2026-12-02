@@ -583,7 +583,7 @@ def await_device(adb_path: str, serial: str, seconds: float) -> str:
             return state
 
 
-# /packages?view=... -> the flags of `pm list packages`. "system" is every preinstalled package.
+# /packages?view=... -> the flags of `pm list packages`. "system" is every system app, the only kind an uninstall can be undone for.
 PACKAGE_VIEWS = {"all": ("-u",), "installed": (), "disabled": ("-d",), "system": ("-s", "-u")}
 
 
@@ -1398,11 +1398,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
         wait_for_adb()  # a dry run above needs no adb and never waits
         if action != "enable":
             # The same guards as the CLI: nothing in use as home screen, keyboard, phone or SMS app is turned
-            # off, and only a preinstalled package is uninstalled, because restore cannot bring another one back.
+            # off, and only a system app is uninstalled, because restore cannot bring another one back.
             try:
                 system = set(pm_list(adb_path, serial, *PACKAGE_VIEWS["system"])) if action == "uninstall" else set()
             except RuntimeError as exc:
-                self._send_failure(exc, "cannot tell which packages are preinstalled, nothing changed: ")
+                self._send_failure(exc, "cannot tell which packages are system apps, nothing changed: ")
                 return
             in_use = in_use_packages(lambda script: run_adb(["shell", script], adb_path, serial=serial, timeout=15.0))
             allowed = []

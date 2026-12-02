@@ -258,15 +258,15 @@ class TestGuards(EngineTestCase):
         self.addCleanup(p.stop)
 
     def test_uninstall_skips_an_app_the_user_installed_but_disable_is_allowed(self):
-        self.pm_lists["-s"] = (NORULE, CRITICAL)  # BLOAT is not preinstalled
+        self.pm_lists["-s"] = (NORULE, CRITICAL)  # BLOAT is not a system app
         report = self.make_engine().debloat_packages([BLOAT], action="uninstall")
-        self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": safety.NOT_PREINSTALLED}])
+        self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": safety.NOT_SYSTEM_APP}])
         self.assertEqual(self.mutating(), [])
         self.assertEqual(self.make_engine().debloat_packages([BLOAT])["executed"], [{"package": BLOAT, "status": "success"}])
 
     def test_uninstall_without_scan_data_is_refused(self):
-        report = self.make_engine().execute_plan([BLOAT], action="uninstall")  # nothing says the package is preinstalled
-        self.assertEqual(report["skipped_protected"][0]["reason"], safety.NOT_PREINSTALLED)
+        report = self.make_engine().execute_plan([BLOAT], action="uninstall")  # nothing says the package is a system app
+        self.assertEqual(report["skipped_protected"][0]["reason"], safety.NOT_SYSTEM_APP)
         self.assertEqual(self.mutating(), [])
 
     def test_app_in_use_as_home_screen_is_skipped_also_in_a_dry_run(self):
@@ -485,13 +485,13 @@ class TestRunFiles(EngineTestCase):
         text = path.read_text(encoding="utf-8")
         self.assertIn(f"| {BLOAT} | Example Bloat | 1 | enabled | yes | adware | bloat | You lose the example. |", text)
         self.assertIn("Not listed: 1 protected packages", text)
-        self.assertIn("## Preinstalled packages without a rule (0)", text)
+        self.assertIn("## System apps without a rule (0)", text)
         for private in ("SERIAL1", NORULE, CRITICAL):
             self.assertNotIn(private, text)
 
-    def test_ai_profile_lists_preinstalled_packages_without_a_rule(self):
+    def test_ai_profile_lists_system_apps_without_a_rule(self):
         text = self.make_engine().export_for_ai(self.tmp / "profile.md").read_text(encoding="utf-8")
-        self.assertIn(f"## Preinstalled packages without a rule (1)\n\nNo rule means unknown risk. At most freeze them, one at a time, "
+        self.assertIn(f"## System apps without a rule (1)\n\nNo rule means unknown risk. At most disable (freeze) them, one at a time, "
                       f"and only when the user asks.\n\n- {NORULE}\n", text)
 
     def test_main_writes_the_ai_profile(self):

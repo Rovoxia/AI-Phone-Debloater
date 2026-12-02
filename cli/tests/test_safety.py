@@ -61,8 +61,8 @@ class TestProtectedReason(unittest.TestCase):
             self.assertEqual(safety.protected_reason("com.launcher", action, self.IN_USE, {"com.launcher"}),
                              "In use as the phone's home screen.")
 
-    def test_only_preinstalled_packages_may_be_uninstalled(self):
-        self.assertEqual(safety.protected_reason("com.user.app", "uninstall", {}, {"com.system.app"}), safety.NOT_PREINSTALLED)
+    def test_only_system_apps_may_be_uninstalled(self):
+        self.assertEqual(safety.protected_reason("com.user.app", "uninstall", {}, {"com.system.app"}), safety.NOT_SYSTEM_APP)
         self.assertIsNone(safety.protected_reason("com.system.app", "uninstall", {}, {"com.system.app"}))
         self.assertIsNone(safety.protected_reason("com.user.app", "disable", {}, set()))  # a disable can always be undone
 

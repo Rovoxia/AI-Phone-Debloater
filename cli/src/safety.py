@@ -10,8 +10,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection
 
-NOT_PREINSTALLED = "Not preinstalled: an uninstall could not be undone by restore. Freeze it, or uninstall it on the phone."
-UNINSTALL_REFUSED = "This phone does not let adb uninstall system apps (reported for Android 17). Use disable instead."
+NOT_SYSTEM_APP = "Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone."
+UNINSTALL_REFUSED = "This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead."
 _UNINSTALL_REFUSED_RE = re.compile(r"only root can delete system app", re.IGNORECASE)
 
 # The apps a phone cannot be used without. Asked from the phone, so a launcher or keyboard the user
@@ -54,11 +54,11 @@ def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0)
 
 
 def protected_reason(pkg: str, action: str, in_use: dict[str, str], system: Collection[str]) -> str | None:
-    """Why a disable or uninstall must leave this package alone, or None. `system` holds the preinstalled packages."""
+    """Why a disable or uninstall must leave this package alone, or None. `system` holds the system apps (`pm list packages -s`)."""
     if pkg in in_use:
         return f"In use as the phone's {in_use[pkg]}."
     if action == "uninstall" and pkg not in system:
-        return NOT_PREINSTALLED
+        return NOT_SYSTEM_APP
     return None
 
 
