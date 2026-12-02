@@ -33,7 +33,7 @@
       "package": "com.huawei.pushservice",
       "name": "Huawei Push Service",
       "tier": 2,
-      "category": "telemetry",
+      "category": "optional_feature",
       "safe_to_remove": true,
       "recommended_action": "disable",
       "description": "Huawei push notification daemon.",

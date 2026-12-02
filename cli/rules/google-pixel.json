@@ -27,7 +27,7 @@
       "package": "com.google.android.apps.turbo",
       "name": "Device Health Services",
       "tier": 3,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "Works out the battery time estimates and the adaptive brightness models. With it off those stop, and the Battery screen in Settings is reported to break.",
       "breaks": "Battery time estimates and adaptive brightness learning stop, and the Battery screen in Settings is reported to break.",
       "safe_to_remove": true,

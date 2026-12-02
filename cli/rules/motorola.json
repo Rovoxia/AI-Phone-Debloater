@@ -99,7 +99,7 @@
       "package": "com.motorola.audiomonitor",
       "name": "Motorola Audio Monitor",
       "tier": 1,
-      "category": "telemetry",
+      "category": "voice_assistant",
       "description": "Moto Voice service: listens for Motorola's hands-free voice commands.",
       "breaks": "Moto Voice stops, so its hands-free voice commands no longer work.",
       "safe_to_remove": true,

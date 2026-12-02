@@ -299,7 +299,7 @@
       "package": "com.sec.enterprise.knox.attestation",
       "name": "Knox Attestation Service",
       "tier": 2,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "Device hardware integrity and enterprise boot-status verifier.",
       "breaks": "Knox device integrity checks stop; phones managed by an employer use them.",
       "safe_to_remove": true,
