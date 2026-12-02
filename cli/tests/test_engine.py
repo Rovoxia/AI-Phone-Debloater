@@ -20,6 +20,7 @@ if str(CLI_SRC) not in sys.path:
     sys.path.insert(0, str(CLI_SRC))
 
 import debloat_engine as eng
+import safety
 
 BLOAT = "com.example.bloat"        # tier 1 rule, app name "Example Bloat"
 NORULE = "com.example.norule"      # installed, no rule
@@ -44,11 +45,15 @@ class EngineTestCase(unittest.TestCase):
         rules.mkdir()
         write_json(rules / "critical-do-not-touch.json", {"rules": [{"package": CRITICAL, "name": "Core", "description": "core"}]})
         write_json(rules / "universal-safe-to-remove.json",
-                   {"rules": [{"package": BLOAT, "name": "Example Bloat", "tier": 1, "description": "bloat"}]})
+                   {"rules": [{"package": BLOAT, "name": "Example Bloat", "tier": 1, "category": "adware", "description": "bloat",
+                               "breaks": "You lose the example."},
+                              {"package": "com.example.absent", "name": "Not On This Phone", "tier": 1, "category": "telemetry"}]})
         self.rules_dir = rules
         self.backups = self.tmp / "backups"
         self.commands: list[str] = []
-        self.pm_lists: dict[str, tuple[str, ...]] = {}  # "pm list packages" flag ("-d", "-e", "-u", "" for none) -> output
+        self.pm_lists: dict[str, tuple[str, ...]] = {}  # "pm list packages" flag ("-d", "-e", "-u", "-s", "" for none) -> output
+        # Part of a command line -> its answer: (rc, stdout, stderr), an exception to raise, or a list of those used in turn.
+        self.answers: dict = {}
         # The same output wherever the tests run: typed picker commands and no colour codes, also in a terminal.
         for p in (patch.dict(os.environ, {"AI_PHONE_DEBLOATER_PICKER": "line"}), patch.object(eng, "USE_COLOR", False)):
             p.start()
@@ -65,8 +70,13 @@ class EngineTestCase(unittest.TestCase):
         line = " ".join(cmd[1:])
         self.commands.append(line)
         if "pm list packages" in line:
-            flag = next((f for f in ("-d", "-e", "-u") if f in line.split()), "")
+            flag = next((f for f in ("-d", "-e", "-u", "-s") if f in line.split()), "")
             return 0, "".join(f"package:{name}\n" for name in self.pm_lists.get(flag, INSTALLED)), ""
+        for part, answer in self.answers.items():
+            if part in line:
+                if isinstance(answer, list): answer = answer.pop(0) if len(answer) > 1 else answer[0]
+                if isinstance(answer, BaseException): raise answer
+                return answer
         return 0, "Success", ""
 
     def make_engine(self, **kwargs):
@@ -80,7 +90,8 @@ class EngineTestCase(unittest.TestCase):
         return engine
 
     def mutating(self):
-        return [c for c in self.commands if "pm list packages" not in c]
+        """The commands that change the phone: everything but the package lists and the in-use query."""
+        return [c for c in self.commands if "pm list packages" not in c and "resolve-activity" not in c]
 
 
 class TestPackageFilter(EngineTestCase):
@@ -237,6 +248,298 @@ class TestBridgeFlag(unittest.TestCase):
             eng.main(["--allow-origin", "http://localhost:4321", "--scan"])
 
 
+class TestGuards(EngineTestCase):
+    """What a plan refuses to change, and when a batch stops."""
+
+    def setUp(self):
+        super().setUp()
+        p = patch("sys.stderr", io.StringIO())  # the failures below are reported there
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_uninstall_skips_an_app_the_user_installed_but_disable_is_allowed(self):
+        self.pm_lists["-s"] = (NORULE, CRITICAL)  # BLOAT is not preinstalled
+        report = self.make_engine().debloat_packages([BLOAT], action="uninstall")
+        self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": safety.NOT_PREINSTALLED}])
+        self.assertEqual(self.mutating(), [])
+        self.assertEqual(self.make_engine().debloat_packages([BLOAT])["executed"], [{"package": BLOAT, "status": "success"}])
+
+    def test_uninstall_without_scan_data_is_refused(self):
+        report = self.make_engine().execute_plan([BLOAT], action="uninstall")  # nothing says the package is preinstalled
+        self.assertEqual(report["skipped_protected"][0]["reason"], safety.NOT_PREINSTALLED)
+        self.assertEqual(self.mutating(), [])
+
+    def test_app_in_use_as_home_screen_is_skipped_also_in_a_dry_run(self):
+        self.answers["resolve-activity"] = (0, f"@0\n{BLOAT}/.Home\n@1\nnull\n", "")
+        for dry_run in (True, False):
+            report = self.make_engine(dry_run=dry_run).debloat_packages([BLOAT, NORULE])
+            self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": "In use as the phone's home screen."}])
+        self.assertEqual(self.mutating(), [f"shell pm disable-user --user 0 {NORULE}"])
+
+    def test_refused_uninstall_stops_the_batch(self):
+        self.answers["pm uninstall"] = (1, "Failure [only root can delete system app for a particular user]", "")
+        engine = self.make_engine()
+        report = engine.debloat_packages([BLOAT, NORULE], action="uninstall")
+        self.assertEqual((report["stopped"], report["not_attempted"], report["executed"]), (safety.UNINSTALL_REFUSED, [NORULE], []))
+        self.assertEqual(len(self.mutating()), 1)
+        self.assertEqual(eng.exit_code(engine, report), 1)
+
+    def test_lost_phone_stops_the_batch(self):
+        self.answers["pm disable-user"] = (1, "", "adb: device 'SERIAL1' not found")
+        engine = self.make_engine()
+        engine.connection_mgr.validate_active_device.side_effect = [(True, ""), (False, "offline")]  # before the run, after the failure
+        report = engine.debloat_packages([BLOAT, NORULE])
+        self.assertEqual(report["stopped"], "The phone is no longer reachable (offline).")
+        self.assertEqual(([f["package"] for f in report["failed"]], report["not_attempted"]), ([BLOAT], [NORULE]))
+
+    def test_one_failed_package_does_not_stop_the_others(self):
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = (1, "Failure [x]", "")
+        report = self.make_engine().debloat_packages([BLOAT, NORULE])
+        self.assertEqual((report["stopped"], report["not_attempted"]), (None, []))
+        self.assertEqual(report["executed"], [{"package": NORULE, "status": "success"}])
+
+    def test_ctrl_c_ends_the_batch_with_a_report_and_exit_code_130(self):
+        self.answers["pm disable-user"] = KeyboardInterrupt()
+        engine = self.make_engine()
+        report = engine.debloat_packages([BLOAT, NORULE])
+        self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [NORULE]))
+        self.assertIn("snapshot", report)
+        self.assertEqual(eng.exit_code(engine, report), 130)
+
+    def test_exclude_leaves_a_package_alone_in_every_flow(self):
+        engine = self.make_engine(dry_run=True, exclude=[BLOAT])
+        self.assertEqual(engine.debloat_tier(1)["total"], 0)
+        report = engine.debloat_packages([BLOAT, NORULE])
+        self.assertEqual((report["planned"], report["skipped_protected"]), ([NORULE], [{"package": BLOAT, "reason": "excluded with --exclude"}]))
+        with self.assertRaises(eng.DebloatError):
+            self.make_engine(exclude=["bad name"])
+
+    def test_plan_shows_what_the_user_loses(self):
+        engine = self.make_engine(dry_run=True, quiet=False)
+        with patch("sys.stdout", io.StringIO()) as out:
+            engine.debloat_tier(1)
+        self.assertIn(f"  - {BLOAT} (Example Bloat)\n      You lose the example.\n", out.getvalue())
+
+    def test_snapshot_records_the_action(self):
+        report = self.make_engine().debloat_packages([BLOAT], action="uninstall")
+        self.assertEqual(json.loads(Path(report["snapshot"]).read_text(encoding="utf-8"))["action"], "uninstall")
+
+
+class TestCategory(EngineTestCase):
+    def test_category_limits_tier_runs_and_the_scan_listing(self):
+        self.assertEqual(self.make_engine(dry_run=True, categories=["adware"]).debloat_tier(1)["planned"], [BLOAT])
+        self.assertEqual(self.make_engine(dry_run=True, categories=["telemetry"]).debloat_tier(1)["total"], 0)
+        engine = self.make_engine(quiet=False, categories=["telemetry"])
+        with patch("sys.stdout", io.StringIO()) as out:
+            results = engine.scan()
+        self.assertNotIn(f"{BLOAT} ", out.getvalue().split("Debloat Candidates")[1])
+        self.assertEqual(next(p for p in results if p["name"] == BLOAT)["category"], "adware")  # the data stays complete
+
+    def test_unknown_category_names_the_known_ones(self):
+        with self.assertRaises(eng.DebloatError) as ctx:
+            self.make_engine(categories=["adwares"]).scan()
+        self.assertEqual(str(ctx.exception), "Unknown --category: adwares. Known: adware, telemetry.")
+
+    def test_category_needs_something_to_filter(self):
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            eng.main(["--category", "adware", "--package", BLOAT])
+
+
+class TestRuleFiles(EngineTestCase):
+    def loaded(self, manufacturer):
+        rules = eng.RuleSet(eng.Logger(quiet=True))
+        rules.load(self.rules_dir, manufacturer=manufacturer)
+        return sorted(Path(f).name for f in rules.loaded_files if "universal" not in f and "critical" not in f)
+
+    def test_applies_to_decides_which_brands_load_a_file(self):
+        rule = {"rules": [{"package": "com.example.oem", "tier": 1, "category": "carrier"}]}
+        write_json(self.rules_dir / "oneplus-oxygenos.json", {"manufacturer": "OnePlus", "applies_to": ["oneplus", "oppo", "vivo"], **rule})
+        write_json(self.rules_dir / "motorola.json", {"manufacturer": "Motorola", "rules": [{"package": "com.example.moto", "tier": 2}]})
+        self.assertEqual(self.loaded("OPPO"), ["oneplus-oxygenos.json"])
+        self.assertEqual(self.loaded("iQOO"), ["oneplus-oxygenos.json"])  # alias of vivo
+        self.assertEqual(self.loaded("OnePlus"), ["oneplus-oxygenos.json"])
+        self.assertEqual(self.loaded("motorola"), ["motorola.json"])  # no applies_to: the file name decides, as before
+        self.assertEqual(self.loaded("samsung"), [])
+        self.assertEqual(self.loaded(None), ["motorola.json", "oneplus-oxygenos.json"])
+
+    def test_categories_cover_the_files_another_brand_would_load(self):
+        write_json(self.rules_dir / "motorola.json", {"manufacturer": "Motorola", "rules": [{"package": "com.example.moto", "tier": 2, "category": "carrier"}]})
+        rules = eng.RuleSet(eng.Logger(quiet=True))
+        rules.load(self.rules_dir, manufacturer="samsung")
+        self.assertEqual(rules.categories, {"adware", "telemetry", "carrier"})
+        self.assertEqual(rules.safe[BLOAT]["breaks"], "You lose the example.")
+
+
+class TestRestoreFlags(EngineTestCase):
+    def snapshot(self, packages, **extra):
+        path = self.tmp / "snap.json"
+        write_json(path, {"created_at": "2026-01-01T00:00:00", "device": {"model": "TestPhone", "serial": "SERIAL1"}, "packages": packages, **extra})
+        return str(path)
+
+    def test_packages_come_back_without_a_snapshot(self):
+        report = self.make_engine().restore_packages([BLOAT, BLOAT])
+        self.assertEqual((report["restored"], report["snapshot"]), ([BLOAT], None))
+        self.assertEqual(self.mutating(), [f"shell pm enable --user 0 {BLOAT}"])
+        with self.assertRaises(eng.DebloatError):
+            self.make_engine().restore_packages(["bad name"])
+
+    def test_named_package_missing_from_the_snapshot_is_reported(self):
+        path = self.snapshot([{"name": BLOAT, "enabled": True}, {"name": NORULE, "enabled": True}])
+        with patch("sys.stderr", io.StringIO()):
+            report = self.make_engine().restore(path, selected_pkgs=[BLOAT, "com.not.there"])
+        self.assertEqual((report["restored"], report["failed"]), ([BLOAT], [{"package": "com.not.there", "error": "not in this snapshot"}]))
+
+    def test_dry_run_says_would_and_reports_planned(self):
+        path = self.snapshot([{"name": BLOAT, "enabled": True}])
+        engine = self.make_engine(dry_run=True, quiet=False)
+        with patch("sys.stdout", io.StringIO()) as out:
+            report = engine.restore(path)
+        self.assertEqual((report["planned"], report["restored"]), ([BLOAT], []))
+        self.assertIn(f"Would restore {BLOAT}", out.getvalue())
+        self.assertNotIn("[OK]", out.getvalue())
+        self.assertIn("Restore (dry run, nothing changed): 1 planned, 0 failed, 0 skipped.", out.getvalue())
+        self.assertEqual(self.mutating(), [])
+
+    def test_web_app_snapshot_is_restored_and_listed(self):
+        path = self.snapshot([BLOAT, NORULE], disabledPackagesBefore=[NORULE], serial="SERIAL1", model="TestPhone", manufacturer="Test",
+                             timestamp="2026-01-02T00:00:00.000Z", action="disable", mode="apply", id="x")
+        report = self.make_engine().restore(path)
+        self.assertEqual(report["restored"], [BLOAT, NORULE])
+        self.assertEqual(self.mutating(), [f"shell pm enable --user 0 {BLOAT}"])  # NORULE was off before: it stays off
+        data = eng.SnapshotManager(self.backups, eng.Logger(quiet=True)).load(path)
+        self.assertEqual((data["device"]["model"], data["user"], data["package_count"]), ("TestPhone", 0, 2))
+
+    def test_snapshot_without_packages_is_an_error(self):
+        with self.assertRaises(eng.DebloatError):
+            self.make_engine().restore(self.snapshot([]))
+
+    def test_main_routes_the_restore_flags(self):
+        engine = self.make_engine()
+        for name in ("restore", "restore_packages", "pick_restore"):
+            setattr(engine, name, MagicMock(return_value=eng.DebloatEngine._restore_report()))
+        with patch.object(eng, "DebloatEngine", return_value=engine), patch.object(eng.DebloatEngine, "_tty", return_value=True, create=True):
+            self.assertEqual(eng.main(["--restore", "--package", BLOAT]), 0)
+            engine.restore_packages.assert_called_once_with([BLOAT])
+            self.assertEqual(eng.main(["--restore", "snap.json", "--package", BLOAT]), 0)
+            engine.restore.assert_called_once_with("snap.json", selected_pkgs=[BLOAT])
+            self.assertEqual(eng.main(["--restore"]), 0)
+            engine.restore.assert_called_with(None, selected_pkgs=None)
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            eng.main(["--restore", "--tier", "1"])
+
+
+class TestRunFiles(EngineTestCase):
+    """--report-json, --packages-from, --export-ai."""
+
+    def main(self, *argv, engine=None):
+        engine = engine or self.make_engine(dry_run="--dry-run" in argv)
+        with patch.object(eng, "DebloatEngine", return_value=engine), patch("sys.stderr", io.StringIO()):
+            return eng.main(["--adb-path", str(self.adb_file), *argv])
+
+    def test_report_is_written_for_a_run(self):
+        path = self.tmp / "run.json"
+        self.assertEqual(self.main("--tier", "1", "--dry-run", "--report-json", str(path)), 0)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((data["schema"], data["exit_code"], data["error"], data["user"]), (1, 0, None, 0))
+        self.assertEqual((data["device"]["serial"], data["report"]["planned"], data["report"]["dry_run"]), ("SERIAL1", [BLOAT], True))
+
+    def test_report_is_written_for_a_run_that_fails(self):
+        path = self.tmp / "run.json"
+        self.assertEqual(self.main("--package", CRITICAL, "--report-json", str(path)), 1)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((data["exit_code"], data["report"]), (1, None))
+        self.assertIn("Refusing critical", data["error"])
+
+    def test_report_that_cannot_be_written_fails_the_run(self):
+        self.assertEqual(self.main("--tier", "1", "--dry-run", "--report-json", str(self.tmp / "missing" / "run.json")), 1)
+
+    def test_package_names_from_text_and_json(self):
+        text = self.tmp / "names.txt"
+        text.write_text(f"# my list\n{BLOAT}  # trailing comment\n\n{NORULE}\n", encoding="utf-8")
+        self.assertEqual(eng.read_package_names(text), [BLOAT, NORULE])
+        snapshot = self.tmp / "snap.json"
+        write_json(snapshot, {"packages": [{"name": BLOAT}, NORULE]})
+        self.assertEqual(eng.read_package_names(snapshot), [BLOAT, NORULE])
+        write_json(snapshot, {"report": {}})
+        for bad in (snapshot, self.tmp / "absent.txt"):
+            with self.assertRaises(eng.DebloatError):
+                eng.read_package_names(bad)
+
+    def test_packages_from_joins_package_and_is_validated(self):
+        names = self.tmp / "names.txt"
+        names.write_text(f"{NORULE}\n", encoding="utf-8")
+        engine = self.make_engine(dry_run=True)
+        engine.debloat_packages = MagicMock(return_value=engine._change_report("disable"))
+        self.assertEqual(self.main("--package", BLOAT, "--packages-from", str(names), "--dry-run", engine=engine), 0)
+        self.assertEqual(engine.debloat_packages.call_args.args[0], [BLOAT, NORULE])
+        write_json(names, {"packages": [{"no": "name"}, 7]})
+        self.assertEqual(self.main("--packages-from", str(names), "--dry-run"), 1)  # not package names: refused, nothing run
+        self.assertEqual(self.mutating(), [])
+
+    def test_ai_profile_has_no_serial_and_no_user_apps(self):
+        self.pm_lists["-s"] = (BLOAT, CRITICAL)  # NORULE was installed by the user
+        path = self.make_engine().export_for_ai(self.tmp / "out" / "profile.md")
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(f"| {BLOAT} | Example Bloat | 1 | enabled | yes | adware | bloat | You lose the example. |", text)
+        self.assertIn("Not listed: 1 protected packages", text)
+        self.assertIn("## Preinstalled packages without a rule (0)", text)
+        for private in ("SERIAL1", NORULE, CRITICAL):
+            self.assertNotIn(private, text)
+
+    def test_ai_profile_lists_preinstalled_packages_without_a_rule(self):
+        text = self.make_engine().export_for_ai(self.tmp / "profile.md").read_text(encoding="utf-8")
+        self.assertIn(f"## Preinstalled packages without a rule (1)\n\nNo rule means unknown risk. At most freeze them, one at a time, "
+                      f"and only when the user asks.\n\n- {NORULE}\n", text)
+
+    def test_main_writes_the_ai_profile(self):
+        path = self.tmp / "profile.md"
+        self.assertEqual(self.main("--export-ai", str(path), "--quiet"), 0)
+        self.assertTrue(path.read_text(encoding="utf-8").startswith("# Device profile:"))
+
+
+class TestRebootCheck(EngineTestCase):
+    def run_check(self, boot, serial="SERIAL1", **kwargs):
+        """Apply one change with the restart check on; `boot` is what sys.boot_completed answers, in turn."""
+        self.answers["getprop sys.boot_completed"] = boot
+        engine = self.make_engine(reboot_check=kwargs.pop("reboot_check", True), **kwargs)
+        engine.device.serial = serial
+        with patch.object(eng, "REBOOT_POLL", 0), patch("sys.stderr", io.StringIO()) as err:
+            report = engine.debloat_packages([BLOAT])
+        return engine, report, err.getvalue()
+
+    def test_waits_until_the_phone_is_down_and_up_again(self):
+        engine, report, _err = self.run_check([(0, "1", ""), (1, "", "device offline"), (0, "0", ""), (0, "1", "")])
+        self.assertIs(report["restarted"], True)
+        self.assertIn("reboot", self.commands)
+        self.assertEqual(eng.exit_code(engine, report), 0)
+
+    def test_phone_that_does_not_come_back_fails_the_run_and_names_the_snapshot(self):
+        with patch.object(eng, "REBOOT_UP_WAIT", 0):
+            engine, report, err = self.run_check([(0, "1", ""), (1, "", "")])
+        self.assertIs(report["restarted"], False)
+        self.assertIn(f"--restore {report['snapshot']}", err)
+        self.assertEqual(eng.exit_code(engine, report), 1)
+
+    def test_phone_that_never_goes_down_is_not_called_restarted(self):
+        with patch.object(eng, "REBOOT_DOWN_WAIT", 0):
+            _engine, report, _err = self.run_check([(0, "1", "")])
+        self.assertIs(report["restarted"], False)
+
+    def test_wifi_connection_and_dry_run_never_restart(self):
+        _engine, report, _err = self.run_check([(0, "1", "")], serial="192.168.1.5:5555")
+        self.assertNotIn("restarted", report)
+        _engine, report, _err = self.run_check([(0, "1", "")], dry_run=True)
+        self.assertNotIn("restarted", report)
+        self.assertNotIn("reboot", self.commands)
+
+    def test_menu_asks_first(self):
+        for answer, restarted in (("n", False), ("y", True)):
+            self.commands.clear()
+            with patch("builtins.input", return_value=answer), patch("sys.stdout", io.StringIO()):
+                self.run_check([(0, "1", ""), (1, "", ""), (0, "1", "")], reboot_check="ask")
+            self.assertEqual("reboot" in self.commands, restarted)
+
+
 class TestPickFlows(EngineTestCase):
     def run_with(self, answers, call):
         """Run call() with these typed answers; returns (result, stdout, stderr)."""
@@ -323,7 +626,7 @@ class TestPickFlows(EngineTestCase):
         engine = self.make_engine(dry_run=True)
         engine._confirmed = False
         report, _out, _err = self.run_with(["1", ""], engine.pick_restore)
-        self.assertEqual(report["restored"], [BLOAT])
+        self.assertEqual((report["planned"], report["restored"]), ([BLOAT], []))
         self.assertEqual(self.mutating(), [])
 
     def test_pick_restore_connects_before_the_spinner_starts(self):
@@ -348,7 +651,7 @@ class TestPickFlows(EngineTestCase):
     def test_pick_restore_reports_when_nothing_is_disabled_or_uninstalled(self):
         self.pm_lists["-d"] = ()
         report, out, _err = self.run_with([], self.make_engine(quiet=False).pick_restore)
-        self.assertEqual(report, {"restored": [], "failed": [], "cancelled": False})
+        self.assertEqual((report["restored"], report["failed"], report["cancelled"]), ([], [], False))
         self.assertIn("No disabled or uninstalled package found", out)
 
 
@@ -396,8 +699,8 @@ class TestExport(EngineTestCase):
         self.assertEqual(set(by_name), set(INSTALLED))
         self.assertEqual(by_name[BLOAT], {
             "device_serial": "SERIAL1", "device_model": "TestPhone", "android_release": "", "package": BLOAT,
-            "app_name": "Example Bloat", "tier": "1", "tier_label": "Tier 1", "enabled": "true", "critical": "false",
-            "reason": "bloat", "source": "universal-safe-to-remove.json"})
+            "app_name": "Example Bloat", "tier": "1", "tier_label": "Tier 1", "enabled": "true", "system": "true", "critical": "false",
+            "category": "adware", "reason": "bloat", "breaks": "You lose the example.", "source": "universal-safe-to-remove.json"})
         self.assertEqual((by_name[CRITICAL]["tier_label"], by_name[CRITICAL]["critical"]), ("CRITICAL", "true"))
         self.assertEqual(by_name[NORULE]["tier_label"], "unknown")
 

@@ -87,6 +87,10 @@ class TestChecklist(unittest.TestCase):
         self.assertEqual(self.list.matches("  "), [0, 1, 2])
         self.assertEqual(self.list.matches("absent"), [])
 
+    def test_search_reads_the_description_too(self):
+        rows = [pk.Row("com.a", 0, "Store", detail="Shows adverts on the lock screen."), pk.Row("com.b", 0)]
+        self.assertEqual(pk.Checklist(rows, GROUPS).matches("lock screen"), [0])
+
     def test_all_and_none_act_on_the_rows_shown(self):
         self.list.select_shown()
         self.list.view = self.list.matches("wallet")
@@ -266,7 +270,8 @@ class TestKeyUI(unittest.TestCase):
             self.make().handle("interrupt")
 
     def test_frame_fits_the_terminal(self):
-        rows = [pk.Row(f"com.vendor.application.number{i:03d}", i % 2, "A long description of the package " * 4) for i in range(60)]
+        rows = [pk.Row(f"com.vendor.application.number{i:03d}", i % 2, "A long description of the package " * 4,
+                       detail="What this package does, told at length. " * 5) for i in range(60)]
         ui = self.make(rows)
         for columns, lines in ((80, 24), (40, 10), (200, 50), (10, 3), (5, 1), (12, 6), (30, 8), (1, 1)):
             for key in ("down", "/", "z"):  # the list, then the search box, then "No package matches."
@@ -298,6 +303,20 @@ class TestKeyUI(unittest.TestCase):
         self.press(ui, "end", *["up"] * 19)  # up to the first Tier 2 row
         self.assertEqual(ui.cursor, 20)
         self.assertIn("Tier 2 - Advanced", "\n".join(ui.frame(80, 12)))
+
+    def test_description_of_the_highlighted_row_sits_above_the_help(self):
+        long = "Turning this off stops contactless payment. " * 8
+        ui = self.make([pk.Row("com.a", 0, detail="Shows adverts."), pk.Row("com.b", 0, detail=long), pk.Row("com.c", 0)])
+        frame = ui.frame(120, 20)  # wide enough for the help to be one line, the last one
+        self.assertEqual(frame[-3:-1], ["Shows adverts.", ""])
+        ui.handle("down")
+        frame = ui.frame(120, 20)
+        self.assertTrue(frame[-3].startswith("Turning this off stops contactless payment."))
+        self.assertTrue(frame[-2].endswith("..."))  # more text than the two lines hold
+        ui.handle("down")
+        frame = ui.frame(120, 20)
+        self.assertEqual((frame[-3:-1], len(frame)), (["", ""], 20))  # no description: the lines stay, so nothing jumps
+        self.assertFalse(self.make().list.has_detail)  # no row has a description: no lines are kept for one
 
     def test_status_line(self):
         ui = self.make()
@@ -403,6 +422,14 @@ class TestLineMode(unittest.TestCase):
         self.assertEqual(chosen, [])  # "s" shows the selection, so "n" clears it
         self.assertEqual(out.count("this help"), 2)
         self.assertIn("g1 g2", out)
+
+    def test_describe_command_prints_one_description(self):
+        rows = [pk.Row("com.a", 0, detail="Shows adverts."), pk.Row("com.b", 0)]
+        chosen, out = self.pick("i 1", "i2", "i 9", "", rows=rows)
+        self.assertEqual(chosen, [])
+        for line in ("  com.a: Shows adverts.", "  com.b: no description", "  No row 9.", "i 3      describe row 3"):
+            self.assertIn(line, out)
+        self.assertNotIn("describe row", self.pick("")[1])  # offered only when a row has a description
 
     def test_empty_list_returns_at_once(self):
         self.assertEqual(self.pick(rows=())[0], [])

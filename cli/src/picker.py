@@ -20,12 +20,14 @@ import re
 import shutil
 import signal
 import sys
+import textwrap
 import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 PICKER_ENV = "AI_PHONE_DEBLOATER_PICKER"
 NAME_WIDTH = 48  # longer package ids are printed in full and take the space from the note
+DETAIL_LINES = 2  # screen lines kept for the description of the highlighted row
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,7 @@ class Row:
     group: int = 0  # index into the picker's groups
     note: str = ""
     listed: bool = True  # False: the row is reachable by search only
+    detail: str = ""  # a longer description, shown for one row at a time
 
 
 def parse_selection(text: str, count: int) -> list[int]:
@@ -74,6 +77,7 @@ class Checklist:
                 raise ValueError(f"{row.name}: group {row.group} does not exist")
         names = set(selected)
         self.selected = {i for i, r in enumerate(self.rows) if r.name in names}
+        self.has_detail = any(r.detail for r in self.rows)
         self.view = self.default_view()  # the rows on screen
 
     def toggle(self, indices: Iterable[int]) -> None:
@@ -104,11 +108,11 @@ class Checklist:
         self.selected -= set(self.view)
 
     def matches(self, text: str) -> list[int]:
-        """Rows whose name or note contains the text, unlisted rows included. Empty text: the default view."""
+        """Rows whose name, note or description contains the text, unlisted rows included. Empty text: the default view."""
         text = text.strip().lower()
         if not text:
             return self.default_view()
-        return [i for i, r in enumerate(self.rows) if text in r.name.lower() or text in r.note.lower()]
+        return [i for i, r in enumerate(self.rows) if any(text in field.lower() for field in (r.name, r.note, r.detail))]
 
     def group_keys(self) -> list[str]:
         return [g.key for g in self.groups if g.key]
@@ -507,8 +511,9 @@ class KeyUI:
         """The screen content for a terminal of this size, at most `rows` lines."""
         width = max(columns - 1, 1)  # the last column stays empty so no terminal wraps the line
         help_lines = _pack(self._help(), width)
-        roomy = rows >= 7 + len(help_lines)  # title, status, two blank lines, the help and three body lines
-        height = rows - 4 - len(help_lines) if roomy else max(rows - 2, 1)
+        extra = DETAIL_LINES if self.list.has_detail else 0
+        roomy = rows >= 7 + extra + len(help_lines)  # title, status, two blank lines, the help and three body lines
+        height = rows - 4 - extra - len(help_lines) if roomy else max(rows - 2, 1)
         self.page = max(height - 1, 1)
         body, cursor_line, anchor = self._body(width)
         self.top = min(self.top, anchor)
@@ -519,8 +524,13 @@ class KeyUI:
         head = [self.style.bold(_clip(self.title, width)), _clip(self._status(), width)]
         if not roomy:
             return [*head, *window][-max(rows, 1):]  # a tiny terminal: the rows matter more than the help
-        window += [""] * (height - len(window))  # the help stays on the same line
-        return [*head, "", *window, "", *(self.style.dim(_clip(line, width)) for line in help_lines)]
+        window += [""] * (height - len(window))  # the description and the help stay on the same lines
+        detail = []
+        if extra:
+            text = _safe(self.list.rows[self.list.view[self.cursor]].detail) if self.list.view else ""
+            detail = textwrap.wrap(text, width, max_lines=extra, placeholder="...")
+            detail += [""] * (extra - len(detail))
+        return [*head, "", *window, "", *detail, *(self.style.dim(_clip(line, width)) for line in help_lines)]
 
     def loop(self, keys, screen: _Screen, size=_terminal_size) -> list[str] | None:
         while True:
@@ -574,9 +584,10 @@ class Picker:
     def _line_help(self) -> str:
         keys = self.list.group_keys()
         group = f"{' '.join('g' + k for k in keys):<9} toggle a group" if keys else ""  # of the rows shown, like a and n
+        describe = "\n  i 3      describe row 3" if self.list.has_detail else ""
         return (f"  1,3,5-8  toggle rows     {group:<27}a / n  all / none of the rows shown\n"
                 "  /text    search          l         show the list    s      show the selection\n"
-                "  Enter    done            q         cancel           ?      this help")
+                f"  Enter    done            q         cancel           ?      this help{describe}")
 
     def _print_status(self) -> None:
         print(f"  {self.style.bold(str(len(self.list.selected)))} selected")
@@ -623,6 +634,10 @@ class Picker:
                     self._print_rows(sorted(self.list.selected))
                 else:
                     self._print_status()
+            elif re.fullmatch(r"i\s*\d+", low):
+                index = int(low[1:]) - 1
+                row = self.list.rows[index] if 0 <= index < len(self.list.rows) else None
+                print(f"  {_safe(row.name)}: {_safe(row.detail) or 'no description'}" if row else f"  No row {index + 1}.")
             elif command.startswith("/"):
                 found = self.list.matches(command[1:]) if command[1:].strip() else []
                 if found:

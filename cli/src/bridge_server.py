@@ -58,6 +58,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+try:
+    from safety import in_use_packages, protected_reason, stop_reason
+except ImportError:
+    from .safety import in_use_packages, protected_reason, stop_reason
+
 # A device model or home directory in a log line must not abort a request.
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -128,7 +133,7 @@ _PAIR: dict[str, Any] = dict(_PAIR_IDLE)
 # What /health reports, so the web app can tell this bridge from an older one without
 # the device long poll and the pairing and connect routes.
 API_LEVEL = 2
-CAPABILITIES = ("devices.wait", "pair.code", "connect", "reconnect", "mdns", "pair.qr")
+CAPABILITIES = ("devices.wait", "pair.code", "connect", "reconnect", "mdns", "pair.qr", "packages.system", "execute.guards")
 
 # Device list. One `adb devices -l` serves every request that arrives within
 # DEVICES_FRESH_FOR seconds; a held /devices request reads it again every
@@ -578,21 +583,16 @@ def await_device(adb_path: str, serial: str, seconds: float) -> str:
             return state
 
 
-def adb_disabled_packages(adb_path: str, serial: str) -> list[str]:
-    rc, out, err = run_adb(
-        ["shell", "pm", "list", "packages", "-d", "--user", "0"],
-        adb_path,
-        serial=serial,
-        timeout=30.0,
-    )
+# /packages?view=... -> the flags of `pm list packages`. "system" is every preinstalled package.
+PACKAGE_VIEWS = {"all": ("-u",), "installed": (), "disabled": ("-d",), "system": ("-s", "-u")}
+
+
+def pm_list(adb_path: str, serial: str, *flags: str) -> list[str]:
+    """`pm list packages` with these flags, for user 0."""
+    rc, out, err = run_adb(["shell", "pm", "list", "packages", *flags, "--user", "0"], adb_path, serial=serial, timeout=30.0)
     if rc != 0:
-        raise AdbError(f"pm list packages -d failed: {err.strip() or out.strip()}")
-    pkgs: list[str] = []
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("package:"):
-            pkgs.append(line[len("package:"):].strip())
-    return pkgs
+        raise AdbError(f"pm list packages failed: {err.strip() or out.strip()}")
+    return [line.strip()[len("package:"):].strip() for line in out.splitlines() if line.strip().startswith("package:")]
 
 
 def adb_device_props(adb_path: str, serial: str) -> dict[str, str]:
@@ -613,21 +613,36 @@ def adb_device_props(adb_path: str, serial: str) -> dict[str, str]:
     return props
 
 
-def adb_packages(adb_path: str, serial: str, installed_only: bool = False) -> list[str]:
-    rc, out, err = run_adb(
-        ["shell", "pm", "list", "packages", *([] if installed_only else ["-u"]), "--user", "0"],
-        adb_path,
-        serial=serial,
-        timeout=30.0,
-    )
-    if rc != 0:
-        raise AdbError(f"pm list packages failed: {err.strip() or out.strip()}")
-    pkgs: list[str] = []
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("package:"):
-            pkgs.append(line[len("package:"):].strip())
-    return pkgs
+def device_reachable(adb_path: str, serial: str) -> tuple[bool, str]:
+    """(True, "") while the device is attached and authorized; else (False, why)."""
+    try:
+        state = await_device(adb_path, serial, 0)
+    except RuntimeError as exc:
+        return False, str(exc)
+    return state == "device", state or "not attached"
+
+
+def run_batch(packages: list[str], step: Callable[[str], tuple[bool, str]], adb_path: str, serial: str,
+              label: str) -> tuple[list[dict[str, str]], str | None]:
+    """Run step(pkg) -> (ok, output) for each package. Returns the results and, when the batch ended early, why.
+
+    A failure ends the batch when going on cannot work: the phone is gone, or it refuses to uninstall
+    system apps. The packages after that point are reported as "not_attempted".
+    """
+    results: list[dict[str, str]] = []
+    for index, pkg in enumerate(packages):
+        try:
+            ok, output = step(pkg)
+        except RuntimeError as exc:
+            ok, output = False, str(exc)
+        results.append({"package": pkg, "status": "success" if ok else "failed", "output": output})
+        _log(f"{label} {'ok' if ok else 'failed'}: {pkg}{'' if ok else ': ' + output}")
+        stopped = None if ok else stop_reason(output, lambda: device_reachable(adb_path, serial))
+        if stopped:
+            results += [{"package": rest, "status": "not_attempted", "output": ""} for rest in packages[index + 1:]]
+            _log(f"{label} stopped: {stopped}")
+            return results, stopped
+    return results, None
 
 
 def _pm_succeeded(rc: int, out: str, err: str, pkg: str = "") -> bool:
@@ -654,7 +669,7 @@ def snapshot_path(model: str, ts: str | None = None) -> Path:
 
 
 def write_snapshot(model: str, packages_meta: list[dict[str, Any]], adb_path: str,
-                   serial: str, targeted_pkgs: list[str]) -> Path:
+                   serial: str, targeted_pkgs: list[str], action: str) -> Path:
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime(TIMESTAMP_FORMAT)
     path = snapshot_path(model, ts)
@@ -689,6 +704,7 @@ def write_snapshot(model: str, packages_meta: list[dict[str, Any]], adb_path: st
         "created_at": datetime.now().isoformat(),
         "timestamp": ts,
         "device": {"serial": serial, "model": model},
+        "action": action,
         "package_count": len(entries),
         "packages": entries,
     }
@@ -1166,17 +1182,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
             if not serial:
                 self._send_error(400, "bad_request", "serial query parameter is required")
                 return
+            view = params.get("view") if params.get("view") in PACKAGE_VIEWS else "all"
             wait_for_adb()
             try:
-                if params.get("view") == "disabled":
-                    pkgs = adb_disabled_packages(adb_path, serial)
-                    self._send_json(200, {"view": "disabled", "packages": pkgs})
-                elif params.get("view") == "installed":
-                    pkgs = adb_packages(adb_path, serial, installed_only=True)
-                    self._send_json(200, {"view": "installed", "packages": pkgs})
-                else:
-                    pkgs = adb_packages(adb_path, serial)
-                    self._send_json(200, {"view": "all", "packages": pkgs})
+                self._send_json(200, {"view": view, "packages": pm_list(adb_path, serial, *PACKAGE_VIEWS[view])})
             except RuntimeError as exc:
                 self._send_failure(exc)
         elif path in ("/pair/status", "/api/pair/status"):
@@ -1371,15 +1380,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 continue
             actionable.append(pkg)
 
+        command = {"disable": "pm disable-user", "uninstall": "pm uninstall -k", "enable": "pm enable"}[action]
         if mode == "dry-run":
             for pkg in actionable:
-                if action == "disable":
-                    cmd = f"adb -s {serial} shell pm disable-user --user 0 {pkg}"
-                elif action == "uninstall":
-                    cmd = f"adb -s {serial} shell pm uninstall -k --user 0 {pkg}"
-                else:
-                    cmd = f"adb -s {serial} shell pm enable --user 0 {pkg}"
-                planned.append(cmd)
+                planned.append(f"adb -s {serial} shell {command} --user 0 {pkg}")
                 results.append({"package": pkg, "status": "success", "output": "dry-run (planned)"})
             self._send_json(200, {
                 "success": True,
@@ -1392,6 +1396,28 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
         # ---- apply mode --------------------------------------------------
         wait_for_adb()  # a dry run above needs no adb and never waits
+        if action != "enable":
+            # The same guards as the CLI: nothing in use as home screen, keyboard, phone or SMS app is turned
+            # off, and only a preinstalled package is uninstalled, because restore cannot bring another one back.
+            try:
+                system = pm_list(adb_path, serial, *PACKAGE_VIEWS["system"]) if action == "uninstall" else ()
+            except RuntimeError as exc:
+                self._send_failure(exc, "cannot tell which packages are preinstalled, nothing changed: ")
+                return
+            in_use = in_use_packages(lambda script: run_adb(["shell", script], adb_path, serial=serial, timeout=15.0))
+            allowed = []
+            for pkg in actionable:
+                reason = protected_reason(pkg, action, in_use, system)
+                if reason:
+                    results.append({"package": pkg, "status": "skipped_protected", "output": reason})
+                    _log(f"skipped {pkg}: {reason}")
+                else:
+                    allowed.append(pkg)
+            actionable = allowed
+        if not actionable:
+            self._send_json(200, {"success": True, "mode": "apply", "action": action, "results": results})
+            return
+
         # Pre-mutation snapshot.
         model = "unknown"
         try:
@@ -1402,7 +1428,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             pass
 
         try:
-            snap = write_snapshot(model, [], adb_path, serial, actionable)
+            snap = write_snapshot(model, [], adb_path, serial, actionable, action)
             _log(f"snapshot written: {snap}")
         except (OSError, RuntimeError) as exc:
             _log(f"snapshot failed, nothing changed: {exc}")
@@ -1411,26 +1437,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self._send_error(500, failure_code(exc)[1], f"snapshot failed, aborting: {exc}")
             return
 
-        for pkg in actionable:
-            if action == "disable":
-                shell_cmd = f"pm disable-user --user 0 {pkg}"
-            elif action == "uninstall":
-                shell_cmd = f"pm uninstall -k --user 0 {pkg}"
-            else:
-                shell_cmd = f"pm enable --user 0 {pkg}"
-            try:
-                rc, out, err = run_adb(["shell", shell_cmd], adb_path, serial=serial)
-                if _pm_succeeded(rc, out, err, pkg):
-                    results.append({"package": pkg, "status": "success", "output": (out or err or "").strip()})
-                    _log(f"{action} ok: {pkg}")
-                else:
-                    results.append({"package": pkg, "status": "failed", "output": (err.strip() or out.strip() or f"exit {rc}")})
-                    _log(f"{action} failed: {pkg}: {err.strip() or out.strip()}")
-            except RuntimeError as exc:
-                results.append({"package": pkg, "status": "failed", "output": str(exc)})
-                _log(f"{action} error: {pkg}: {exc}")
+        def change(pkg: str) -> tuple[bool, str]:
+            rc, out, err = run_adb(["shell", f"{command} --user 0 {pkg}"], adb_path, serial=serial)
+            ok = _pm_succeeded(rc, out, err, pkg)
+            return ok, (out or err or "").strip() if ok else err.strip() or out.strip() or f"exit {rc}"
 
-        self._send_json(200, {"success": True, "mode": "apply", "action": action, "results": results})
+        done, stopped = run_batch(actionable, change, adb_path, serial, action)
+        self._send_json(200, {"success": True, "mode": "apply", "action": action, "results": results + done,
+                              **({"stopped": stopped} if stopped else {})})
 
     def _handle_restore(self, body: dict[str, Any]) -> None:
         serial = body.get("serial", "")
@@ -1443,28 +1457,21 @@ class BridgeHandler(BaseHTTPRequestHandler):
             return
 
         adb_path = discover_adb()
-        results: list[dict[str, str]] = []
-        for pkg in packages:
-            if not is_valid_package(pkg):
-                results.append({"package": str(pkg), "status": "failed", "output": "invalid package name"})
-                continue
+        valid = [pkg for pkg in packages if is_valid_package(pkg)]
+        results = [{"package": pkg, "status": "failed", "output": "invalid package name"} for pkg in packages if pkg not in valid]
+
+        def reinstall(pkg: str) -> tuple[bool, str]:
             # No critical guard: reinstalling a package for user 0 is recovery.
-            shell_cmd = f"cmd package install-existing --user 0 {pkg}"
-            wait_for_adb()  # returns at once after the first time
-            try:
-                rc, out, err = run_adb(["shell", shell_cmd], adb_path, serial=serial, timeout=30.0)
+            for command in ("cmd package install-existing", "pm install-existing"):  # the second for older Android releases
+                rc, out, err = run_adb(["shell", f"{command} --user 0 {pkg}"], adb_path, serial=serial, timeout=30.0)
                 if _pm_succeeded(rc, out, err, pkg):
-                    results.append({"package": pkg, "status": "success", "output": (out or err or "").strip()})
-                else:
-                    # Fallback to pm install-existing on older Android releases.
-                    rc2, out2, err2 = run_adb(["shell", f"pm install-existing --user 0 {pkg}"], adb_path, serial=serial, timeout=30.0)
-                    if _pm_succeeded(rc2, out2, err2, pkg):
-                        results.append({"package": pkg, "status": "success", "output": (out2 or err2 or "").strip()})
-                    else:
-                        results.append({"package": pkg, "status": "failed", "output": (err2.strip() or out2.strip() or f"exit {rc2}")})
-            except RuntimeError as exc:
-                results.append({"package": pkg, "status": "failed", "output": str(exc)})
-        self._send_json(200, {"success": True, "results": results})
+                    return True, (out or err or "").strip()
+            return False, err.strip() or out.strip() or f"exit {rc}"
+
+        if valid:
+            wait_for_adb()
+        done, stopped = run_batch(valid, reinstall, adb_path, serial, "restore")
+        self._send_json(200, {"success": True, "results": results + done, **({"stopped": stopped} if stopped else {})})
 
     def _handle_pair_start(self) -> None:
         """Start the one QR pairing session in a daemon thread and answer with its QR matrix.
