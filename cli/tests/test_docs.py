@@ -28,6 +28,7 @@ class TestQuotedCounts(unittest.TestCase):
         per_file = Counter((rule["oemId"], rule["tier"]) for rule in dataset["rules"])
         cls.counts = {stats["totalRules"], stats["tier4CriticalCount"], sum(tiers), *tiers,
                       *stats["oemBreakdown"].values(), *per_file.values()}
+        cls.protected = [rule["package"] for rule in dataset["rules"] if rule["tier"] == 4]
 
     def test_numbers_on_lines_about_rules_are_current_counts(self):
         stale = []
@@ -42,6 +43,12 @@ class TestQuotedCounts(unittest.TestCase):
     def test_readme_badge_shows_the_rule_total(self):
         badges = BADGE.findall((ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertEqual(badges, [str(self.stats["totalRules"])])
+
+    def test_reference_file_lists_every_protected_package(self):
+        # llms-full.txt names every protected package, in groups, under its heading for the critical list.
+        section = (ROOT / "web/public/llms-full.txt").read_text(encoding="utf-8").split("\n## 4. The critical list", 1)[1].split("\n## ", 1)[0]
+        listed = [name for line in section.splitlines() if line.startswith("- ") for name in re.findall(r"`([^`]+)`", line)]
+        self.assertEqual(sorted(listed), sorted(self.protected))
 
 
 if __name__ == "__main__":

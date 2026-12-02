@@ -18,7 +18,7 @@
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib%20Only)-teal.svg?style=flat-square)](cli/src/debloat_engine.py)
 [![Root: No Root Required](https://img.shields.io/badge/Root-100%25%20No%20Root-purple.svg?style=flat-square)](#technical-safety-architecture)
 [![CI Status](https://github.com/Rovoxia/AI-Phone-Debloater/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Rovoxia/AI-Phone-Debloater/actions/workflows/ci.yml)
-[![Curated Rules](https://img.shields.io/badge/Curated%20Rules-385%20Packages-orange.svg?style=flat-square)](cli/rules/)
+[![Curated Rules](https://img.shields.io/badge/Curated%20Rules-403%20Packages-orange.svg?style=flat-square)](cli/rules/)
 
 <p align="center">
   <a href="https://debloater.rovoxia.com">🌐 Official Website</a> •
@@ -55,7 +55,7 @@ Key technical facts and specifications:
 
 **AI-Phone-Debloater** is an open-source, rootless Android optimization engine designed to safely disable (freeze) and uninstall preloaded carrier bloatware, aggressive OEM surveillance daemons, and background telemetry services without root, an unlocked bootloader or any write to the system partition.
 
-Unlike legacy debloating scripts that execute unvetted package removal commands blindly, AI-Phone-Debloater introduces a **4-Tier Safety Model**, a **sentinel blacklist of 123 Tier 4 critical packages**, and an **automatic JSON rollback snapshot manager**. It operates strictly in Android user-space (`User 0`) with zero external pip dependencies — running entirely on Python's standard library and the official Android Debug Bridge (`adb`).
+Unlike legacy debloating scripts that execute unvetted package removal commands blindly, AI-Phone-Debloater introduces a **4-Tier Safety Model**, a **sentinel blacklist of 142 Tier 4 critical packages**, and an **automatic JSON rollback snapshot manager**. It operates strictly in Android user-space (`User 0`) with zero external pip dependencies — running entirely on Python's standard library and the official Android Debug Bridge (`adb`).
 
 ### 🚀 Key Benefits & Safeguards
 - **⚡ Less Background Activity:** Disabling preinstalled apps stops their background services, which frees memory and reduces background battery and data use. The gain depends on the phone and on what was running; this project does not publish measurements.
@@ -191,10 +191,10 @@ Every package that has a rule in AI-Phone-Debloater is classified strictly into 
 
 | Tier | Category | Description | Typical Packages | Risk Level |
 | :---: | :--- | :--- | :--- | :---: |
-| **Tier 1** | **Safe Bloat** *(Default)* | 188 rules: carrier apps, preloaded partner apps, OEM ad daemons, telemetry, plus OEM extras like Bixby, AR Emoji/AR Zone, game hubs and duplicate OEM cloud apps. | `com.miui.msa.global`<br>`com.facebook.katana`<br>`com.amazon.appmanager`<br>`com.netflix.partner.activation` | 🟢 **Lowest Risk**<br>(Suitable for most users) |
-| **Tier 2** | **Advanced Debloat** | 67 rules: optional features some people use: wallets/Samsung Pass, DeX, Link to Windows, theme stores, Android Auto, Digital Wellbeing, accessibility, OEM accounts/cloud, stock notes/recorder/file apps. | `com.samsung.android.spay`<br>`com.heytap.cloud`<br>`com.miui.notes`<br>`com.google.android.apps.wellbeing` | 🟡 **Low Risk**<br>(Review feature usage) |
+| **Tier 1** | **Safe Bloat** *(Default)* | 182 rules: carrier apps, preloaded partner apps, OEM ad daemons, telemetry, plus OEM extras like Bixby, AR Emoji/AR Zone, game hubs and duplicate OEM cloud apps. | `com.miui.msa.global`<br>`com.facebook.katana`<br>`com.amazon.appmanager`<br>`com.netflix.partner.activation` | 🟢 **Lowest Risk**<br>(Suitable for most users) |
+| **Tier 2** | **Advanced Debloat** | 72 rules: optional features some people use: wallets/Samsung Pass, DeX, Link to Windows, theme stores, Android Auto, Digital Wellbeing, accessibility, OEM accounts/cloud, stock notes/recorder/file apps. | `com.samsung.android.spay`<br>`com.heytap.cloud`<br>`com.miui.notes`<br>`com.google.android.apps.wellbeing` | 🟡 **Low Risk**<br>(Review feature usage) |
 | **Tier 3** | **Extreme Debloat** | 7 rules: packages whose loss also reaches people who never open them, such as the Transsion OTA updater (no system updates while it is off), Galaxy Store (Samsung Wallet stops working without it) and Pixel Device Health Services (battery time estimates stop). | `com.transsion.otaupdate`<br>`com.sec.android.app.samsungapps`<br>`com.google.android.apps.turbo`<br>`com.samsung.android.app.routines` | 🟠 **Moderate Risk**<br>(Read what each one breaks) |
-| **Tier 4** | **Critical Core** *(Sentinel)* | 123 packages: Android framework, telephony, keystore, package installer and Google Play services, plus stock home screens (launchers), phone, SMS and contacts apps and each brand's own keyboard. | `android`<br>`com.android.systemui`<br>`com.android.phone`<br>`com.android.packageinstaller` | 🔴 **HARD-BLOCKED**<br>(Never touched) |
+| **Tier 4** | **Critical Core** *(Sentinel)* | 142 packages: Android framework, telephony, keystore, package installer and Google Play services, plus stock home screens (launchers), phone, SMS and contacts apps and each brand's own keyboard. | `android`<br>`com.android.systemui`<br>`com.android.phone`<br>`com.android.packageinstaller` | 🔴 **HARD-BLOCKED**<br>(Never touched) |
 
 > [!WARNING]
 > ### ⚠️ Safety & Best Practices Notice • `No Root Required`
@@ -253,11 +253,11 @@ Curated rule databases located in `cli/rules/` cover the major Android OEM skins
 | **Oppo / Realme / OnePlus / Vivo / iQOO** | ColorOS, Funtouch, Realme UI | [`bbk-oppo-vivo-realme.json`](cli/rules/bbk-oppo-vivo-realme.json) | 21 | App Market, Game Space overlay, Jovi voice services, V-Appstore, Theme Store. |
 | **Motorola** | My UX & Hello UI | [`motorola.json`](cli/rules/motorola.json) | 15 | Moto Display, Moto Gametime, Moto Family Space, FM Radio, Lenovo diagnostic telemetry. |
 | **Transsion** | Tecno HiOS, Infinix XOS, itel | [`transsion-tecno-infinix.json`](cli/rules/transsion-tecno-infinix.json) | 29 | Palm Store, Carlcare, AHA Games, Phone Master, Transsion Ads Framework. |
-| **Huawei / Honor** | EMUI | [`huawei-emui.json`](cli/rules/huawei-emui.json) | 4 | EMUI-specific bloat and telemetry daemons. |
+| **Huawei / Honor** | EMUI | [`huawei-emui.json`](cli/rules/huawei-emui.json) | 3 | EMUI-specific bloat and telemetry daemons. |
 | **Universal (All OEMs)** | Cross-Carrier & Preloads | [`universal-safe-to-remove.json`](cli/rules/universal-safe-to-remove.json) | 80 | Facebook AppManager / Installer, Microsoft OneDrive / Link, Netflix Activation, Google Partner Setup. |
-| **Critical Core (Sentinel)** | Tier 4 — never touched | [`critical-do-not-touch.json`](cli/rules/critical-do-not-touch.json) | 123 | Android framework, telephony, keystore, package installer, stock home screens, phone and SMS apps, each brand's own keyboard — hard-blocked. |
+| **Critical Core (Sentinel)** | Tier 4 — never touched | [`critical-do-not-touch.json`](cli/rules/critical-do-not-touch.json) | 142 | Android framework, telephony, keystore, package installer, stock home screens, phone and SMS apps, each brand's own keyboard — hard-blocked. |
 
-**Total:** 385 unique packages across 10 rule databases (262 removable bloat + 123 Tier 4 critical hard-blocked).
+**Total:** 403 unique packages across 10 rule databases (261 removable bloat + 142 Tier 4 critical hard-blocked).
 
 ---
 

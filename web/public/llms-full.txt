@@ -19,7 +19,7 @@ AI Phone Debloater is a free, open-source (MIT) tool by Rovoxia that removes pre
 - A web app at https://debloater.rovoxia.com/app that reaches the phone over WebUSB (Chromium browsers) or through a local ADB bridge on `127.0.0.1:53123`.
 
 Key facts:
-- 385 curated rules: 188 Tier 1 (Safe), 67 Tier 2 (Advanced), 7 Tier 3 (Extreme) and 123 Tier 4 (Critical). 262 rules can be acted on; the Tier 4 packages are blocked.
+- 403 curated rules: 182 Tier 1 (Safe), 72 Tier 2 (Advanced), 7 Tier 3 (Extreme) and 142 Tier 4 (Critical). 261 rules can be acted on; the Tier 4 packages are blocked.
 - Rules for Samsung, Xiaomi (with Redmi and POCO), Google Pixel, OnePlus, Oppo, Realme, Vivo (with iQOO), Motorola, Huawei (with Honor) and Transsion (Tecno, Infinix, itel), plus a universal file of partner and carrier apps found on many brands.
 - Changes are made with `pm disable-user` and `pm uninstall -k` for one Android user (user 0 by default, `--user N` for another such as a work profile) and can be undone. An uninstall is only run on a system app, because no command brings back any other kind of package. The system partition is not modified.
 - No root and no bootloader unlock are needed, and the tool does not write to the system partition.
@@ -60,10 +60,10 @@ The packages listed in `cli/rules/critical-do-not-touch.json` (section 4): the A
 
 | Tier | Name | Rules | Who it is for | Can be changed |
 |------|------|-------|---------------|----------------|
-| 1 | Safe | 188 | Most users | Yes |
-| 2 | Advanced | 67 | Users who know they do not use the feature | Yes |
+| 1 | Safe | 182 | Most users | Yes |
+| 2 | Advanced | 72 | Users who know they do not use the feature | Yes |
 | 3 | Extreme | 7 | Only on explicit request | Yes |
-| 4 | Critical | 123 | Nobody | No, refused by the engine and the bridge |
+| 4 | Critical | 142 | Nobody | No, refused by the engine and the bridge |
 
 ---
 
@@ -98,15 +98,15 @@ The list holds the Android core (framework, System UI, settings, telephony, conn
 
 Every package on the list (name and reason for each: https://debloater.rovoxia.com/oems/critical):
 - Framework: `android`, `com.android.server`, `com.android.server.account`, `com.android.server.activitymanager`, `com.android.server.appops`, `com.android.server.audio`, `com.android.server.backup`, `com.android.server.bluetooth`, `com.android.server.display`, `com.android.server.input`, `com.android.server.location`, `com.android.server.nfc`, `com.android.server.pm`, `com.android.server.power`, `com.android.server.telecom`, `com.android.server.telephony`, `com.android.server.wifi`
-- System UI, settings, security and storage: `com.android.systemui`, `com.android.systemui.navbar`, `com.android.settings`, `com.android.providers.settings`, `com.android.keyguard`, `com.android.locksettings`, `com.android.biometrics`, `com.android.fingerprint`, `com.android.keychain`, `com.android.packageinstaller`, `com.android.shell`, `com.android.documentsui`, `com.android.externalstorage`, `com.android.providers.media`, `com.android.providers.downloads`, `com.android.sharedstoragebackup`, `com.android.mediacaserver`, `com.android.onetimeinitializer`, `com.android.partnercustomization`, `com.android.inputdevices`, `com.android.location`, `com.android.twilight`, `com.android.systemupdate`
-- Phone, messaging and network: `com.android.phone`, `com.android.telephony`, `com.android.providers.telephony`, `com.android.dialer`, `com.android.incallui`, `com.android.contacts`, `com.android.providers.contacts`, `com.android.messaging`, `com.android.smspush`, `com.android.cellbroadcastreceiver`, `com.android.emergency`, `com.android.stk`, `com.android.ims`, `com.android.ims.rcsservice`, `com.android.carrierconfig`, `com.android.networkstack`, `com.android.ipsec`, `com.android.vpn`, `com.android.wifi`, `com.android.wifi.service`, `com.android.bluetooth`, `com.android.nfc`, `com.android.mms`
+- System UI, settings, security and storage: `com.android.systemui`, `com.android.systemui.navbar`, `com.android.settings`, `com.android.providers.settings`, `com.android.keyguard`, `com.android.locksettings`, `com.android.biometrics`, `com.android.fingerprint`, `com.android.keychain`, `com.android.packageinstaller`, `com.android.shell`, `com.android.documentsui`, `com.android.externalstorage`, `com.android.providers.media`, `com.android.providers.downloads`, `com.android.sharedstoragebackup`, `com.android.mediacaserver`, `com.android.onetimeinitializer`, `com.android.partnercustomization`, `com.android.inputdevices`, `com.android.location`, `com.android.twilight`, `com.android.systemupdate`, `com.google.android.packageinstaller`, `com.android.permissioncontroller`, `com.google.android.permissioncontroller`, `com.google.android.documentsui`, `com.google.android.providers.media.module`, `com.android.timezone.updater`
+- Phone, messaging and network: `com.android.phone`, `com.android.telephony`, `com.android.providers.telephony`, `com.android.dialer`, `com.android.incallui`, `com.android.contacts`, `com.android.providers.contacts`, `com.android.messaging`, `com.android.smspush`, `com.android.cellbroadcastreceiver`, `com.android.emergency`, `com.android.stk`, `com.android.ims`, `com.android.ims.rcsservice`, `com.android.carrierconfig`, `com.android.networkstack`, `com.android.ipsec`, `com.android.vpn`, `com.android.wifi`, `com.android.wifi.service`, `com.android.bluetooth`, `com.android.nfc`, `com.android.mms`, `com.google.android.cellbroadcastreceiver`, `com.google.android.networkstack`
 - Stock apps and services: `com.android.launcher`, `com.android.launcher3`, `com.android.keyboard`, `com.android.providers.userdictionary`, `com.android.calendar`, `com.android.providers.calendar`, `com.android.desktopclock`, `com.android.browser`, `com.android.webview`, `com.android.wallpaper`, `com.android.printspooler`, `com.android.bips`, `com.android.vending`, `com.android.vending.licensing`, `com.android.inputmethod.latin`
 - Google: `com.google.android.gms`, `com.google.android.gms.auth`, `com.google.android.gms.account`, `com.google.android.gsf`, `com.google.android.ext.services`, `com.google.android.inputmethod.latin`, `com.google.android.webview`, `com.google.android.apps.nexuslauncher`, `com.google.android.dialer`, `com.google.android.apps.messaging`, `com.google.android.contacts`
-- Samsung: `com.samsung.android.app.rss`, `com.samsung.android.app.samsungshare`, `com.samsung.android.app.sbrowser`, `com.samsung.android.mdxservice`, `com.samsung.android.oneconnect`, `com.samsung.android.scloud`, `com.sec.android.app.launcher`, `com.samsung.android.honeyboard`, `com.sec.android.inputmethod`, `com.samsung.android.dialer`, `com.samsung.android.incallui`, `com.samsung.android.app.telephonyui`, `com.samsung.android.messaging`, `com.samsung.android.app.contacts`
-- Xiaomi and POCO: `com.miui.home`, `com.mi.android.globallauncher`
+- Samsung: `com.samsung.android.app.rss`, `com.samsung.android.app.samsungshare`, `com.samsung.android.app.sbrowser`, `com.samsung.android.mdxservice`, `com.samsung.android.oneconnect`, `com.samsung.android.scloud`, `com.sec.android.app.launcher`, `com.samsung.android.honeyboard`, `com.sec.android.inputmethod`, `com.samsung.android.dialer`, `com.samsung.android.incallui`, `com.samsung.android.app.telephonyui`, `com.samsung.android.messaging`, `com.samsung.android.app.contacts`, `com.samsung.android.kgclient`, `com.samsung.android.timezone.data_R`, `com.samsung.android.timezone.data_Q`, `com.samsung.android.timezone.data.P`, `com.samsung.android.timezone.data.updater`, `com.samsung.android.timezone.autoupdate_O`
+- Xiaomi and POCO: `com.miui.home`, `com.mi.android.globallauncher`, `com.miui.securitycenter`, `com.miui.securitycore`, `com.lbe.security.miui`, `com.xiaomi.finddevice`
 - OnePlus: `net.oneplus.launcher`, `com.oneplus.dialer`, `com.oneplus.mms`, `com.oneplus.contacts`
 - Oppo and Vivo: `com.oppo.launcher`, `com.bbk.launcher2`
-- Motorola: `com.motorola.launcher3`
+- Motorola: `com.motorola.launcher3`, `com.motorola.timezonedata`
 - Huawei and Honor: `com.huawei.android.launcher`, `com.hihonor.android.launcher`, `com.huawei.ohos.inputmethod`, `com.huawei.contacts`, `com.hihonor.contacts`
 - Transsion (Tecno, Infinix, itel): `com.transsion.hilauncher`, `com.transsion.XOSLauncher`, `com.facemoji.lite.transsion`, `com.sh.smart.caller`, `com.transsion.smartmessage`
 - Verizon: `com.vzw.apnlib`
@@ -119,16 +119,16 @@ Every package on the list (name and reason for each: https://debloater.rovoxia.c
 
 | File | Loads for | Rules | Tier 1 / 2 / 3 |
 |------|-----------|-------|----------------|
-| `universal-safe-to-remove.json` | Every phone | 80 | 77 / 3 / 0 |
-| `samsung-oneui.json` | Samsung | 44 | 24 / 17 / 3 |
+| `universal-safe-to-remove.json` | Every phone | 80 | 75 / 5 / 0 |
+| `samsung-oneui.json` | Samsung | 44 | 23 / 18 / 3 |
 | `xiaomi-miui-hyperos.json` | Xiaomi, Redmi, POCO | 27 | 25 / 2 / 0 |
 | `google-pixel.json` | Google (Pixel) | 23 | 6 / 16 / 1 |
-| `oneplus-oxygenos.json` | OnePlus, Oppo, Realme | 19 | 15 / 4 / 0 |
-| `bbk-oppo-vivo-realme.json` | Oppo, Realme, OnePlus, Vivo, iQOO | 21 | 15 / 4 / 2 |
-| `huawei-emui.json` | Huawei, Honor | 4 | 0 / 4 / 0 |
-| `motorola.json` | Motorola | 15 | 11 / 4 / 0 |
+| `oneplus-oxygenos.json` | OnePlus, Oppo, Realme | 19 | 14 / 5 / 0 |
+| `bbk-oppo-vivo-realme.json` | Oppo, Realme, OnePlus, Vivo, iQOO | 21 | 14 / 5 / 2 |
+| `huawei-emui.json` | Huawei, Honor | 3 | 0 / 3 / 0 |
+| `motorola.json` | Motorola | 15 | 10 / 5 / 0 |
 | `transsion-tecno-infinix.json` | Tecno, Infinix, itel | 29 | 15 / 13 / 1 |
-| `critical-do-not-touch.json` | Every phone (Tier 4) | 123 | blocked |
+| `critical-do-not-touch.json` | Every phone (Tier 4) | 142 | blocked |
 
 Fields of a rule: `package`, `name`, `tier`, `category` (`bloatware`, `optional_feature`, `telemetry`, `carrier`, `adware` or `voice_assistant`), `description`, `recommended_action` and `breaks` (one sentence about what the user loses; the validator requires it on Tier 2 and Tier 3 rules). The site's rule lists show `recommended_action`; the CLI does not read it and takes its action from `--action`, which is `disable` unless `uninstall` is given. A file header can carry `applies_to` (see above) and `setup`: steps the user must do on the phone before adb can change packages. Today the Xiaomi file has a `setup` list: tap MIUI version or OS version seven times to unlock Developer options, then turn on Install via USB and USB debugging (Security settings).
 

@@ -11,7 +11,7 @@ Source: https://github.com/Rovoxia/AI-Phone-Debloater
 - ADB debloat engine with no root needed (Python 3.11+, standard library only, nothing to pip-install)
 - Interactive CLI menu, USB and wireless ADB, and QR pairing on Android 11+
 - Web app at https://debloater.rovoxia.com/app over WebUSB or a local bridge with a per-session token
-- 385 curated rules in four tiers: Tier 1 Safe (188), Tier 2 Advanced (67), Tier 3 Extreme (7) and Tier 4 Critical (123, blocked)
+- 403 curated rules in four tiers: Tier 1 Safe (182), Tier 2 Advanced (72), Tier 3 Extreme (7) and Tier 4 Critical (142, blocked)
 - A critical list of system packages that the engine and the bridge refuse to disable or uninstall
 - Master AI prompt for coding agents (`prompt/master-prompt.md`), served at https://debloater.rovoxia.com/prompt.md and, as an installable agent skill, at https://debloater.rovoxia.com/skill.md
 - One-line installers: `irm https://debloater.rovoxia.com/run.ps1 | iex` (Windows) and `curl -fsSL https://debloater.rovoxia.com/run.sh | bash` (macOS, Linux)
