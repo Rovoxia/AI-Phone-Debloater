@@ -4,6 +4,8 @@ Validation script for AI-Phone-Debloater JSON rules.
 Verifies JSON syntax, structure, and ensures zero collisions with the critical OS blacklist.
 A package may appear in one rule file only; a second entry is an error, and the message
 says so when the two entries also disagree on the tier.
+Optional fields are checked when present: `applies_to` and `setup` in a file header, `breaks` on a rule.
+A Tier 2 or Tier 3 rule must have a `breaks` sentence, and no `breaks` sentence is longer than BREAKS_MAX characters.
 Cross-platform: works identically on Windows, Linux, and macOS.
 """
 
@@ -21,6 +23,32 @@ def duplicate_error(pkg, first, second) -> str:
         # The engine keeps the entry it loads last, so the tier a user gets would depend on file order.
         message += f" (TIER CONFLICT: Tier {first_tier} in {first_file}, Tier {second_tier} in {second_file})"
     return message
+
+
+def string_list_error(value, words=False) -> str:
+    """What is wrong with a header list, "" when nothing is. It must be a non-empty list of
+    non-empty strings; with `words` (`applies_to`) each one is a single lowercase word."""
+    if not isinstance(value, list) or not value:
+        return "must be a non-empty list of strings"
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            return f"holds {item!r}, which is not a non-empty string"
+        if words and (item != item.lower() or item.split() != [item]):
+            return f"holds {item!r}, which is not one lowercase word"
+    return ""
+
+
+BREAKS_MAX = 140  # one short sentence
+
+
+def breaks_problem(entry) -> str:
+    """What is wrong with a rule's `breaks` sentence, "" when nothing is. Tier 2 and Tier 3 rules must have one."""
+    if "breaks" not in entry:
+        return "a Tier 2 or Tier 3 rule needs a 'breaks' sentence" if entry.get("tier") in (2, 3) else ""
+    value = entry["breaks"]  # a JSON null is a value too: the dataset must hold a string
+    if not isinstance(value, str) or not value.strip():
+        return "'breaks' must be a non-empty string"
+    return f"'breaks' is {len(value)} characters long (at most {BREAKS_MAX})" if len(value) > BREAKS_MAX else ""
 
 
 def main() -> int:
@@ -68,6 +96,9 @@ def main() -> int:
 
         if not ("name" in data or "description" in data):
             errors.append(f"{r.name}: Missing top-level 'name' or 'description'")
+        for field, words in (("applies_to", True), ("setup", False)):
+            if field in data and (problem := string_list_error(data[field], words)):
+                errors.append(f"{r.name}: '{field}' {problem}")
 
         rule_entries = data.get("rules", []) or data.get("packages", [])
         if not rule_entries:
@@ -93,6 +124,8 @@ def main() -> int:
                 errors.append(f"HARDCRITICAL COLLISION: {pkg} in {r.name} is in engine HARDCRITICAL_PACKAGES (silently dropped)!")
             if r != critical_file and pkg in crit_pkgs:
                 errors.append(f"SAFETY COLLISION: {pkg} in {r.name} is also in critical-do-not-touch!")
+            if problem := breaks_problem(entry):
+                errors.append(f"{r.name}[{idx}] ({pkg}): {problem}")
 
     if errors:
         print("Validation errors encountered:")

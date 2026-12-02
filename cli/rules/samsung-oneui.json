@@ -61,9 +61,10 @@
     {
       "package": "com.samsung.android.app.routines",
       "name": "Modes and Routines (Bixby Routines)",
-      "tier": 2,
+      "tier": 3,
       "category": "optional_feature",
-      "description": "Contextual automation trigger engine based on location and time. Safe to disable if not using automation routines.",
+      "description": "Runs Modes and Routines: actions triggered by a place, a time or an event. With it off, your modes and routines no longer run.",
+      "breaks": "Your modes and routines no longer run.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -142,9 +143,10 @@
     {
       "package": "com.sec.android.diagmonagent",
       "name": "Samsung Diagnostic Monitor Agent",
-      "tier": 1,
+      "tier": 3,
       "category": "telemetry",
-      "description": "Background crash log generator, analytics harvester, and telemetry transmitter.",
+      "description": "Samsung's diagnostics agent: it collects crash logs and analytics and sends them to Samsung. With it off, other services are reported to relaunch it every second, which heats the phone and drains the battery.",
+      "breaks": "Other services are reported to relaunch it every second once it is off, which heats the phone and drains the battery.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -163,6 +165,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Background NLP search indexing, OCR photo search, and deep link provider for Samsung native apps.",
+      "breaks": "Samsung apps such as Gallery, Camera and Finder lose their text and image search features.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -190,6 +193,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "In-app purchase billing platform for Galaxy Store themes and custom fonts.",
+      "breaks": "Paying for apps, themes or fonts in Galaxy Store can stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -208,6 +212,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "In-game floating toolbar for screen recording, touch lock, and temperature monitoring.",
+      "breaks": "The in-game toolbar is gone: no game recording, touch lock or temperature monitor.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -226,6 +231,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Background companion daemon that mirrors notifications, SMS, and screen to Microsoft Windows PCs.",
+      "breaks": "Link to Windows stops: no notifications, messages or screen mirroring on your Windows PC.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -235,6 +241,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Platform bridge supporting Link to Windows cross-device clipboard and audio streaming.",
+      "breaks": "Samsung multi-device features that rely on it can stop, such as Link to Windows clipboard sharing and Quick Share connections.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -244,6 +251,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "DLNA media streaming and local device discovery daemon.",
+      "breaks": "Streaming media from the phone to a smart TV or other DLNA device can stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -253,6 +261,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Biometric password manager from Samsung. Safe to remove if using Bitwarden, 1Password, or Google Password Manager.",
+      "breaks": "Samsung Pass stops: its saved passwords and biometric sign-in are not available.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -262,6 +271,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Credential autofill provider plugin for Samsung Pass.",
+      "breaks": "Samsung Pass no longer fills in your saved passwords.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -271,6 +281,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Contactless mobile payment and digital wallet app from Samsung. Safe to remove if using Google Wallet.",
+      "breaks": "Samsung Wallet (Samsung Pay) stops: no contactless payments or stored cards from it.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -280,6 +291,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Card tokenization and security handshake framework for Samsung Pay.",
+      "breaks": "Samsung Wallet (Samsung Pay) stops working, because it needs this framework.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -289,6 +301,7 @@
       "tier": 2,
       "category": "telemetry",
       "description": "Device hardware integrity and enterprise boot-status verifier.",
+      "breaks": "Knox device integrity checks stop; phones managed by an employer use them.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -307,6 +320,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Corporate mobile device management enrollment client.",
+      "breaks": "The phone can no longer be enrolled in an employer's Knox device management.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -325,6 +339,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Desktop PC environment UI shell when connected to external monitors or HDMI docks.",
+      "breaks": "Samsung DeX no longer starts on an external monitor or dock.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -334,15 +349,17 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "USB streaming client for projecting desktop DeX inside a Windows or Mac computer window.",
+      "breaks": "Samsung DeX no longer opens in a window on a Windows or Mac computer.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
     {
       "package": "com.sec.android.app.samsungapps",
       "name": "Galaxy Store",
-      "tier": 2,
+      "tier": 3,
       "category": "optional_feature",
-      "description": "Secondary app market from Samsung. Safe to disable if you install all apps from Google Play Store.",
+      "description": "Samsung's app store. With it off, apps that come from Galaxy Store can no longer be installed or updated, and Samsung Wallet (Samsung Pay) stops working because it needs Galaxy Store.",
+      "breaks": "Galaxy Store apps can no longer be installed or updated, and Samsung Wallet (Samsung Pay) stops working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -352,6 +369,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Storefront for purchasing wallpapers, AOD clocks, and system icon packs.",
+      "breaks": "You can no longer get themes, wallpapers or icon packs; on some phones built-in wallpapers cannot be applied either.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -370,6 +388,7 @@
       "tier": 2,
       "category": "bloatware",
       "description": "Data transfer utility for copying contacts and photos from an old phone during initial unboxing setup.",
+      "breaks": "You lose Smart Switch, which moves contacts, photos and other content between phones.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -379,6 +398,7 @@
       "tier": 1,
       "category": "telemetry",
       "description": "Third-party spam database integration that uploads unknown inbound phone numbers to Hiya servers.",
+      "breaks": "The Phone app no longer identifies unknown callers or helps block spam calls.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -388,6 +408,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Cloud relay daemon allowing Samsung Galaxy Tab and Galaxy Book to make cellular calls through phone.",
+      "breaks": "Calls and texts on your other Samsung devices through this phone stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -397,6 +418,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Offline finding location beacon network for Samsung devices.",
+      "breaks": "You can no longer find, lock or wipe this phone remotely with SmartThings Find (Find My Mobile).",
       "safe_to_remove": true,
       "recommended_action": "disable"
     }

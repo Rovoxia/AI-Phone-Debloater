@@ -4,6 +4,7 @@
 Stdlib-only. Reads every rule database, merges them into a single rules list,
 derives per-rule fields (brand, oemId, oemGroup, severity), computes stats, and
 writes a JSON dataset matching the schema consumed by web/src/pages/oems.astro.
+A file's `setup` steps are copied to the top-level `setup` object under the file's oemId.
 """
 
 import json
@@ -37,7 +38,9 @@ SEVERITY_BY_TIER = {1: "SAFE", 2: "CAUTION", 3: "CRITICAL", 4: "CRITICAL_BRICK_R
 
 
 def load_rules():
+    """Return (every rule, {oemId: setup steps} for the files that have steps)."""
     rules = []
+    setup = {}
     for path in sorted(glob(os.path.join(RULES_DIR, "*.json"))):
         source_file = os.path.basename(path)
         try:
@@ -54,6 +57,8 @@ def load_rules():
         brand_default, oemid_default = OEM_MAP.get(
             manufacturer, (manufacturer, manufacturer.lower())
         )
+        if data.get("setup"):
+            setup[oemid_default] = data["setup"]
 
         for rule in data["rules"]:
             if not isinstance(rule, dict) or not rule.get("package"):
@@ -73,6 +78,7 @@ def load_rules():
                     "tier": tier,
                     "category": rule.get("category", ""),
                     "description": rule.get("description", ""),
+                    "breaks": rule.get("breaks", ""),
                     "safe_to_remove": bool(rule.get("safe_to_remove", False)),
                     "recommended_action": rule.get("recommended_action", ""),
                     "sourceFile": source_file,
@@ -81,7 +87,7 @@ def load_rules():
             )
 
     rules.sort(key=lambda r: r["package"])
-    return rules
+    return rules, setup
 
 
 def build_stats(rules):
@@ -102,8 +108,8 @@ def build_stats(rules):
 
 def main():
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
-    rules = load_rules()
-    dataset = {"totalCount": len(rules), "stats": build_stats(rules), "rules": rules}
+    rules, setup = load_rules()
+    dataset = {"totalCount": len(rules), "stats": build_stats(rules), "setup": setup, "rules": rules}
     with open(DATASET_PATH, "w", encoding="utf-8") as fh:
         json.dump(dataset, fh, indent=2, ensure_ascii=False)
         fh.write("\n")

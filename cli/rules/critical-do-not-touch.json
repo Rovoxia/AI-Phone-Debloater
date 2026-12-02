@@ -804,6 +804,312 @@
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
+    },
+    {
+      "package": "com.android.inputmethod.latin",
+      "name": "Android Keyboard (AOSP)",
+      "category": "framework_core",
+      "description": "Stock keyboard of AOSP-based Android builds.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.mms",
+      "name": "Messaging (SMS/MMS)",
+      "category": "telephony_radio_emergency",
+      "description": "Stock SMS/MMS app. Huawei, Xiaomi, Vivo and Oppo also ship their own SMS app under this package name.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.apps.nexuslauncher",
+      "name": "Pixel Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on Google Pixel phones. Without it, neither gesture navigation nor the three navigation buttons work.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.dialer",
+      "name": "Google Phone (Dialer)",
+      "category": "telephony_radio_emergency",
+      "description": "Google's phone (dialer) app, the default phone app on some phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.apps.messaging",
+      "name": "Google Messages",
+      "category": "telephony_radio_emergency",
+      "description": "Google's SMS and RCS app. Other services may depend on it for SMS, MMS and verification codes.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.contacts",
+      "name": "Google Contacts",
+      "category": "framework_core",
+      "description": "Google's contacts app.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.sec.android.app.launcher",
+      "name": "Samsung One UI Home",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on Samsung phones. Turning it off also breaks the recent-apps button on newer One UI versions.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.honeyboard",
+      "name": "Samsung Keyboard",
+      "category": "framework_core",
+      "description": "Stock keyboard on Samsung phones. Without a keyboard that works before the first unlock, the phone cannot be unlocked after a restart.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.sec.android.inputmethod",
+      "name": "Samsung Keyboard (older phones)",
+      "category": "framework_core",
+      "description": "Stock keyboard on older Samsung phones, later replaced by com.samsung.android.honeyboard.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.dialer",
+      "name": "Samsung Phone",
+      "category": "telephony_radio_emergency",
+      "description": "Stock phone (dialer) app on Samsung phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.incallui",
+      "name": "Samsung In-Call UI",
+      "category": "telephony_radio_emergency",
+      "description": "The screen for incoming and ongoing calls on Samsung phones, with the answer, hang-up and speaker controls.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.app.telephonyui",
+      "name": "Samsung Telephony UI",
+      "category": "telephony_radio_emergency",
+      "description": "Call settings and SIM screens of the Samsung Phone app. Without it the Phone app's settings and the SIM manager stop working.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.messaging",
+      "name": "Samsung Messages",
+      "category": "telephony_radio_emergency",
+      "description": "Stock SMS/MMS app on Samsung phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.app.contacts",
+      "name": "Samsung Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on Samsung phones. The Phone app opens contacts through it, and the medical info and emergency contacts in Settings need it.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.miui.home",
+      "name": "MIUI System Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen of Xiaomi's MIUI. On MIUI 12 and later with Android 11 or later, gesture navigation and the recent-apps view stop working without it, even when another launcher is installed.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.mi.android.globallauncher",
+      "name": "POCO Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on POCO phones. Gesture navigation and the recent-apps view stop working without it.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "net.oneplus.launcher",
+      "name": "OnePlus Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on OnePlus phones. It also provides the recent-apps screen and the home and recents gestures.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oneplus.dialer",
+      "name": "OnePlus Dialer",
+      "category": "telephony_radio_emergency",
+      "description": "Stock phone (dialer) app on OnePlus phones running OxygenOS 11 or older.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oneplus.mms",
+      "name": "OnePlus Messages",
+      "category": "telephony_radio_emergency",
+      "description": "OnePlus's SMS app, the stock SMS app on some OnePlus phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oneplus.contacts",
+      "name": "OnePlus Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on OnePlus phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oppo.launcher",
+      "name": "OPPO Home",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Oppo phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.bbk.launcher2",
+      "name": "Vivo Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Vivo phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.motorola.launcher3",
+      "name": "Motorola Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on Motorola phones. The recent-apps button stops working without it, even when another launcher is in use.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.huawei.android.launcher",
+      "name": "Huawei Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Huawei phones. The recent-apps screen may need it even with another launcher installed.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.hihonor.android.launcher",
+      "name": "Honor Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Honor phones. The recent-apps screen and gesture navigation need it.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.huawei.ohos.inputmethod",
+      "name": "Huawei Celia Keyboard",
+      "category": "framework_core",
+      "description": "Default keyboard on Huawei phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.huawei.contacts",
+      "name": "Huawei Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on Huawei phones. The phone (dialer) screen is part of this package.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.hihonor.contacts",
+      "name": "Honor Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on Honor phones. The phone (dialer) screen is part of this package.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.transsion.hilauncher",
+      "name": "HiOS Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen of HiOS on Tecno phones. Removing it also breaks the recent-apps button.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.transsion.XOSLauncher",
+      "name": "XOS Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen of XOS on Infinix phones. Removing it also breaks the recent-apps screen.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.facemoji.lite.transsion",
+      "name": "Emoji Keyboard (Facemoji for Transsion)",
+      "category": "framework_core",
+      "description": "Preinstalled keyboard on Transsion phones. Infinix phones need it to show any keyboard after a restart, even with another keyboard installed.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.sh.smart.caller",
+      "name": "SmartCaller Phone",
+      "category": "telephony_radio_emergency",
+      "description": "Stock phone (dialer) app on Transsion phones (Tecno, Infinix, itel).",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.transsion.smartmessage",
+      "name": "Transsion Messages",
+      "category": "telephony_radio_emergency",
+      "description": "Stock messaging (SMS) app on Transsion phones (Tecno, Infinix, itel).",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.vzw.apnlib",
+      "name": "Verizon APN Library",
+      "category": "telephony_radio_emergency",
+      "description": "Verizon network settings (APN) library. Removing it is reported to stop calls and texts and to break Wi-Fi calling.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
     }
   ]
 }

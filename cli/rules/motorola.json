@@ -10,6 +10,7 @@
       "tier": 1,
       "category": "telemetry",
       "description": "Sends customer satisfaction surveys, feedback questionnaires, and promotional product marketing notifications.",
+      "breaks": "Motorola's own notices stop, including its notifications about software updates.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -99,7 +100,8 @@
       "name": "Motorola Audio Monitor",
       "tier": 1,
       "category": "telemetry",
-      "description": "Audio environment analysis daemon used for automated profile switching.",
+      "description": "Moto Voice service: listens for Motorola's hands-free voice commands.",
+      "breaks": "Moto Voice stops, so its hands-free voice commands no longer work.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -109,15 +111,17 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Interactive ambient lockscreen showing notifications on motion detection. Safe to disable if using standard AOD or standard lockscreen.",
+      "breaks": "Moto Display stops: notifications no longer show while the screen is off.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
     {
       "package": "com.motorola.gesture",
-      "name": "Moto Actions (Gestures)",
+      "name": "Gesture Navigation Tutorial",
       "tier": 2,
       "category": "optional_feature",
-      "description": "Hardware sensor gesture service (chop twice for flashlight, twist for quick capture camera). Keep if using Moto gestures.",
+      "description": "Motorola's tutorial for Android gesture navigation. It can also switch the system navigation mode.",
+      "breaks": "You lose Motorola's gesture navigation tutorial.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -127,6 +131,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Sandboxed space for kids or guest users restricting access to selected apps.",
+      "breaks": "You lose Family Space, the restricted space for children.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -136,6 +141,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Built-in analog FM radio player. Safe to remove if using streaming music apps or if headphone jack is unused.",
+      "breaks": "FM radio stops working.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     }
