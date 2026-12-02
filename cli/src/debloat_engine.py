@@ -62,10 +62,22 @@ except ImportError:
 
 try:
     from picker import Group, Picker, Row
-    from safety import in_use_packages, protected_reason, stop_reason
+    from safety import (
+        failure_text,
+        in_use_packages,
+        pm_succeeded,
+        protected_reason,
+        run_each,
+    )
 except ImportError:
     from .picker import Group, Picker, Row
-    from .safety import in_use_packages, protected_reason, stop_reason
+    from .safety import (
+        failure_text,
+        in_use_packages,
+        pm_succeeded,
+        protected_reason,
+        run_each,
+    )
 
 def load_version() -> str:
     # Installed flat layout (VERSION beside src/) first, then the repo root.
@@ -239,13 +251,6 @@ def validate_package(pkg) -> str:
     if not is_valid_package(pkg):
         raise DebloatError(f"Invalid package name: {pkg!r}")
     return pkg
-
-def pm_succeeded(rc, out, err, pkg="") -> bool:
-    """pm/cmd often exit 0 (or adb shell v1 always returns 0) while printing a failure."""
-    if rc != 0: return False
-    text = f"{out}\n{err}"
-    if pkg: text = text.replace(pkg, "")
-    return not re.search(r"(?i)failure|error:|exception|unknown package|not installed for", text)
 
 def safe_filename(text) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "unknown")
@@ -1009,7 +1014,7 @@ class DebloatEngine:
             rc, out, err = change(pkg, self.timeout)
         except AdbError as exc:
             return False, str(exc)
-        return pm_succeeded(rc, out, err, pkg), err.strip() or out.strip() or f"exit {rc}"
+        return pm_succeeded(rc, out, err, pkg), failure_text(rc, out, err)
 
     def _run_each(self, packages, step, verb):
         """Run step(pkg) -> (ok, message) for each package. Returns (done, failed, not attempted, why it stopped).
@@ -1017,22 +1022,20 @@ class DebloatEngine:
         The batch ends early when going on cannot work: the phone refuses to uninstall system apps, the
         phone is gone, or the user pressed Ctrl+C. Nothing after that point is tried.
         """
-        done, failed, stopped = [], [], None
-        for pkg in packages:
+        def reported(pkg):
+            """One step, said to the user as soon as it is done. Ctrl+C ends the batch, with its report."""
+            stop = None
             try:
                 ok, msg = step(pkg)
             except KeyboardInterrupt:
-                ok, msg, stopped = False, "interrupted; check this package on the phone", "Interrupted with Ctrl+C."
+                ok, msg, stop = False, "interrupted; check this package on the phone", "Interrupted with Ctrl+C."
                 self.interrupted = True
-            if ok:
-                done.append(pkg)
-                if not self.dry_run: self.logger.ok(f"{verb}: {pkg}")  # a dry run says "would" itself
-                continue
-            failed.append({"package": pkg, "error": msg})
-            self.logger.error(f"{verb} FAILED: {pkg}: {msg}")
-            stopped = stopped or stop_reason(msg, self.connection_mgr.validate_active_device)
-            if stopped: break
-        rest = packages[len(done) + len(failed):]
+            if not ok: self.logger.error(f"{verb} FAILED: {pkg}: {msg}")
+            elif not self.dry_run: self.logger.ok(f"{verb}: {pkg}")  # a dry run says "would" itself
+            return ok, msg, stop
+        outcomes, rest, stopped = run_each(packages, reported, self.connection_mgr.validate_active_device)
+        done = [pkg for pkg, ok, _msg in outcomes if ok]
+        failed = [{"package": pkg, "error": msg} for pkg, ok, msg in outcomes if not ok]
         if stopped: self.logger.error(f"Stopped: {stopped} {len(rest)} package(s) were not attempted.")
         return done, failed, rest, stopped
 
@@ -1042,6 +1045,8 @@ class DebloatEngine:
         report = self._change_report(action, len(packages))
         # Asked once per plan, also in a dry run, so the plan shown is the plan that would run.
         in_use = in_use_packages(self.adb.shell, self.adb.user)
+        if in_use is None:  # no answer is not "nothing in use": a launcher or keyboard could be in the plan
+            raise DebloatError("Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed.")
         system = {p["name"] for p in packages_meta or [] if isinstance(p, dict) and p.get("system")}
         actionable, seen = [], set()
         for pkg in packages:
@@ -1351,11 +1356,11 @@ class DebloatEngine:
             if not self.adb.is_installed_user(pkg, user):
                 rc, out, err = self.adb.install_existing(pkg, self.timeout, user)
                 if not pm_succeeded(rc, out, err, pkg):
-                    return False, f"install-existing failed: {(err or out).strip() or f'exit {rc}'}"
+                    return False, f"install-existing failed: {failure_text(rc, out, err)}"
             if enable:
                 rc, out, err = self.adb.enable(pkg, self.timeout, user)
                 if not pm_succeeded(rc, out, err, pkg):
-                    return False, f"enable failed: {(err or out).strip() or f'exit {rc}'}"
+                    return False, f"enable failed: {failure_text(rc, out, err)}"
         except AdbError as exc:
             return False, str(exc)
         return True, ""

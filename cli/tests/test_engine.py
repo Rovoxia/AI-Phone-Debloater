@@ -77,6 +77,8 @@ class EngineTestCase(unittest.TestCase):
                 if isinstance(answer, list): answer = answer.pop(0) if len(answer) > 1 else answer[0]
                 if isinstance(answer, BaseException): raise answer
                 return answer
+        if "resolve-activity" in line:  # the in-use question; this phone has no app in any of the four roles
+            return 0, "@0\n@1\n@2\n@3\n", ""
         return 0, "Success", ""
 
     def make_engine(self, **kwargs):
@@ -276,6 +278,19 @@ class TestGuards(EngineTestCase):
             self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": "In use as the phone's home screen."}])
         self.assertEqual(self.mutating(), [f"shell pm disable-user --user 0 {NORULE}"])
 
+    def test_phone_that_does_not_say_which_apps_are_in_use_is_not_changed(self):
+        for answer in ((1, "", "error: closed"), eng.AdbError("command timed out after 30s")):
+            self.answers["resolve-activity"] = answer
+            for dry_run in (False, True):
+                engine = self.make_engine(dry_run=dry_run, quiet=False)
+                with patch("sys.stdout", io.StringIO()) as out, self.assertRaises(eng.DebloatError) as ctx:
+                    engine.debloat_packages([BLOAT])
+                self.assertEqual(str(ctx.exception), "Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). "
+                                                     "Nothing was changed.")
+                self.assertNotIn("Target Packages", out.getvalue())  # the run ends before the plan is shown
+        self.assertEqual(self.mutating(), [])
+        self.assertEqual(list(self.backups.iterdir()), [])  # and before a snapshot is written
+
     def test_refused_uninstall_stops_the_batch(self):
         self.answers["pm uninstall"] = (1, "Failure [only root can delete system app for a particular user]", "")
         engine = self.make_engine()
@@ -283,6 +298,13 @@ class TestGuards(EngineTestCase):
         self.assertEqual((report["stopped"], report["not_attempted"], report["executed"]), (safety.UNINSTALL_REFUSED, [NORULE], []))
         self.assertEqual(len(self.mutating()), 1)
         self.assertEqual(eng.exit_code(engine, report), 1)
+
+    def test_refusal_on_stdout_stops_the_batch_also_when_stderr_holds_a_warning(self):
+        refusal, warning = "Failure [only root can delete system app for a particular user]", "WARNING: linker: libfoo.so has text relocations"
+        self.answers["pm uninstall"] = (1, refusal + "\n", warning + "\n")
+        report = self.make_engine().debloat_packages([BLOAT, NORULE], action="uninstall")
+        self.assertEqual((report["stopped"], report["not_attempted"]), (safety.UNINSTALL_REFUSED, [NORULE]))
+        self.assertEqual(report["failed"], [{"package": BLOAT, "error": f"{warning}\n{refusal}"}])
 
     def test_lost_phone_stops_the_batch(self):
         self.answers["pm disable-user"] = (1, "", "adb: device 'SERIAL1' not found")
@@ -303,8 +325,26 @@ class TestGuards(EngineTestCase):
         engine = self.make_engine()
         report = engine.debloat_packages([BLOAT, NORULE])
         self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [NORULE]))
+        self.assertEqual(report["failed"], [{"package": BLOAT, "error": "interrupted; check this package on the phone"}])
+        engine.connection_mgr.validate_active_device.assert_called_once()  # before the run; Ctrl+C is no reason to ask the phone again
         self.assertIn("snapshot", report)
         self.assertEqual(eng.exit_code(engine, report), 130)
+
+    def test_each_package_is_reported_before_the_next_one_is_sent(self):
+        self.answers[f"pm disable-user --user 0 {NORULE}"] = (1, "", "adb: device 'SERIAL1' not found")
+        engine = self.make_engine(quiet=False)
+        engine.connection_mgr.validate_active_device.side_effect = [(True, ""), (False, "offline")]  # before the run, after the failure
+        seen = io.StringIO()  # what goes to the phone and what the user is told, in the order it happens
+        answer = eng.run_cmd
+
+        def run_cmd(cmd, **kwargs):
+            if "pm disable-user" in cmd[-1]: seen.write(f"sent: {cmd[-1]}\n")
+            return answer(cmd, **kwargs)
+        with patch.object(eng, "run_cmd", run_cmd), patch("sys.stdout", seen), patch("sys.stderr", seen):
+            engine.debloat_packages([BLOAT, NORULE])
+        self.assertIn(f"sent: pm disable-user --user 0 {BLOAT}\n  [OK] disable: {BLOAT}\n"
+                      f"sent: pm disable-user --user 0 {NORULE}\n  [ERR] disable FAILED: {NORULE}: adb: device 'SERIAL1' not found\n"
+                      "  [ERR] Stopped: The phone is no longer reachable (offline). 0 package(s) were not attempted.\n", seen.getvalue())
 
     def test_exclude_leaves_a_package_alone_in_every_flow(self):
         engine = self.make_engine(dry_run=True, exclude=[BLOAT])
@@ -382,6 +422,12 @@ class TestRestoreFlags(EngineTestCase):
         self.assertEqual(self.mutating(), [f"shell pm enable --user 0 {BLOAT}"])
         with self.assertRaises(eng.DebloatError):
             self.make_engine().restore_packages(["bad name"])
+
+    def test_failed_restore_says_what_the_phone_printed_on_both_streams(self):
+        self.answers["pm enable"] = (1, "Failure [x]\n", "WARNING: linker: libfoo.so has text relocations\n")
+        with patch("sys.stderr", io.StringIO()):
+            report = self.make_engine().restore_packages([BLOAT])
+        self.assertEqual(report["failed"], [{"package": BLOAT, "error": "enable failed: WARNING: linker: libfoo.so has text relocations\nFailure [x]"}])
 
     def test_named_package_missing_from_the_snapshot_is_reported(self):
         path = self.snapshot([{"name": BLOAT, "enabled": True}, {"name": NORULE, "enabled": True}, {"name": ["not", "a", "name"]}])

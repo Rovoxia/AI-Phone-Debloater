@@ -1,5 +1,5 @@
 """
-AI-Phone-Debloater — Tests for the checks the engine and the bridge share
+AI-Phone-Debloater — Tests for what the engine and the bridge share
 """
 
 import sys
@@ -31,26 +31,49 @@ class TestInUsePackages(unittest.TestCase):
         found = safety.in_use_packages(lambda cmd: (calls.append(cmd), (0, PHONE, ""))[1], user=10)
         self.assertEqual(found, {"com.sec.android.app.launcher": "home screen", "com.samsung.android.honeyboard": "keyboard",
                                  "com.samsung.android.dialer": "phone app", "com.google.android.apps.messaging": "SMS app"})
-        self.assertEqual(len(calls), 1)
-        self.assertIn("--user 10 ", calls[0])
-        self.assertNotIn("{user}", calls[0])
+        # One call. The four commands, their order and the "@N" lines are a contract: the web app sends the same script.
+        self.assertEqual(calls, [(
+            "echo @0; cmd package resolve-activity --brief --user 10 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1; "
+            "echo @1; settings --user 10 get secure default_input_method 2>&1; "
+            "echo @2; telecom get-default-dialer 2>&1; "
+            "echo @3; settings --user 10 get secure sms_default_application 2>&1")])
 
     def test_first_role_wins_when_one_app_holds_two(self):
         out = "@2\ncom.google.android.dialer\n@3\ncom.google.android.dialer\n"
         self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.google.android.dialer": "phone app"})
 
-    def test_failed_queries_protect_nothing_and_never_raise(self):
-        errors = "@0\n/system/bin/sh: cmd: not found\n@1\nnull\n@2\n@3\nnull\n@9\ncom.ignored.marker\n"
+    def test_one_failed_query_protects_nothing_for_its_role(self):
+        # "@4" is the first number past the last role: what follows it belongs to no role.
+        errors = "@0\n/system/bin/sh: cmd: not found\n@1\nnull\n@2\n@3\nnull\n@4\ncom.ignored.marker\n"
         self.assertEqual(safety.in_use_packages(lambda _cmd: (1, errors, "")), {})
-        self.assertEqual(safety.in_use_packages(lambda _cmd: (0, "", "")), {})
+
+    def test_marker_number_too_long_for_int_is_past_the_last_role_too(self):
+        # int() refuses a string of more than 4300 digits, and nothing a phone prints may make the parser raise.
+        out = "@0\ncom.example.launcher/.Home\n@" + "9" * 5000 + "\ncom.ignored.marker\n"
+        self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.example.launcher": "home screen"})
+
+    def test_no_answer_at_all_is_none_and_never_raises(self):
+        # Without one "@N" line the script did not run: that is no answer, not "nothing is in use".
+        # Such a line holds nothing else, so text that only starts like one is no sign of the script either.
+        for rc, out, err in ((0, "", ""), (1, "", "error: closed"), (0, "com.sec.android.app.launcher/.Home\n@0: not found\n", "")):
+            self.assertIsNone(safety.in_use_packages(lambda _cmd, answer=(rc, out, err): answer), (rc, out, err))
 
         def broken(_cmd):
             raise RuntimeError("device offline")
-        self.assertEqual(safety.in_use_packages(broken), {})
+        self.assertIsNone(safety.in_use_packages(broken))
 
     def test_only_whole_words_that_look_like_a_package_count(self):
         out = "@1\njava.lang.SecurityException: Permission denial for com.example.ime/.Service\n@3\nUnknown command: x.y, z\n"
         self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.example.ime": "keyboard"})
+
+
+class TestUserTexts(unittest.TestCase):
+    def test_the_two_sentences_are_the_ones_the_web_app_shows(self):
+        # The web app has its own copy of both, so each is compared with the sentence itself, here and nowhere else.
+        self.assertEqual(safety.NOT_SYSTEM_APP,
+                         "Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone.")
+        self.assertEqual(safety.UNINSTALL_REFUSED,
+                         "This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead.")
 
 
 class TestProtectedReason(unittest.TestCase):
@@ -60,6 +83,8 @@ class TestProtectedReason(unittest.TestCase):
         for action in ("disable", "uninstall"):
             self.assertEqual(safety.protected_reason("com.launcher", action, self.IN_USE, {"com.launcher"}),
                              "In use as the phone's home screen.")
+        # Also when it is no system app: the other reason would advise a freeze, which is refused as well.
+        self.assertEqual(safety.protected_reason("com.launcher", "uninstall", self.IN_USE, set()), "In use as the phone's home screen.")
 
     def test_only_system_apps_may_be_uninstalled(self):
         self.assertEqual(safety.protected_reason("com.user.app", "uninstall", {}, {"com.system.app"}), safety.NOT_SYSTEM_APP)
@@ -71,13 +96,68 @@ class TestStopReason(unittest.TestCase):
     def test_refused_uninstall_stops_without_asking_the_phone(self):
         def unreachable():
             raise AssertionError("must not be asked")
-        message = "Failure [only root can delete system app for a particular user]"
-        self.assertEqual(safety.stop_reason(message, unreachable), safety.UNINSTALL_REFUSED)
+        for message in ("Failure [only root can delete system app for a particular user]", "FAILURE [ONLY ROOT CAN DELETE SYSTEM APP]"):
+            self.assertEqual(safety.stop_reason(message, unreachable), safety.UNINSTALL_REFUSED)
 
     def test_other_failures_stop_only_when_the_phone_is_gone(self):
         self.assertIsNone(safety.stop_reason("Failure [not installed for 0]", lambda: (True, "")))
         self.assertEqual(safety.stop_reason("error: closed", lambda: (False, "offline")), "The phone is no longer reachable (offline).")
         self.assertEqual(safety.stop_reason("error: closed", lambda: (False, "")), "The phone is no longer reachable.")
+
+
+class TestCommandResult(unittest.TestCase):
+    def test_success_needs_exit_code_0_and_no_failure_word(self):
+        self.assertTrue(safety.pm_succeeded(0, "Success\n", ""))
+        self.assertFalse(safety.pm_succeeded(1, "Success\n", ""))
+        self.assertFalse(safety.pm_succeeded(0, "Failure [DELETE_FAILED_INTERNAL_ERROR]\n", ""))  # pm can exit 0 and still fail
+        self.assertFalse(safety.pm_succeeded(0, "", "Error: java.lang.SecurityException: Shell cannot change component state"))
+        # A failure word inside the package's own name is not a failure.
+        said = "Package com.example.exception new state: disabled-user\n"
+        self.assertTrue(safety.pm_succeeded(0, said, "", "com.example.exception"))
+        self.assertFalse(safety.pm_succeeded(0, said, ""))
+
+    def test_failure_text_holds_both_streams_stderr_first(self):
+        self.assertEqual(safety.failure_text(1, "Failure [x]\n", "WARNING: linker: libfoo.so has text relocations\n"),
+                         "WARNING: linker: libfoo.so has text relocations\nFailure [x]")
+        self.assertEqual(safety.failure_text(1, "Failure [x]\n", " \n"), "Failure [x]")
+        self.assertEqual(safety.failure_text(1, "", "error: closed\n"), "error: closed")
+        self.assertEqual(safety.failure_text(255, "\n", ""), "exit 255")
+
+
+class TestRunEach(unittest.TestCase):
+    """The batch loop of the engine and the bridge. A step answers (ok, message, its own reason to stop or None)."""
+
+    @staticmethod
+    def never_asked():
+        raise AssertionError("the phone must not be asked")
+
+    def test_every_package_is_tried_in_order_and_one_failure_does_not_end_the_batch(self):
+        answers = {"com.a": (True, "done", None), "com.b": (False, "Failure [x]", None), "com.c": (True, "done", None)}
+        asked = []
+        result = safety.run_each(list(answers), answers.get, lambda: (asked.append("phone"), (True, ""))[1])
+        self.assertEqual(result, ([("com.a", True, "done"), ("com.b", False, "Failure [x]"), ("com.c", True, "done")], [], None))
+        self.assertEqual(asked, ["phone"])  # only after the failure
+        self.assertEqual(safety.run_each([], answers.get, self.never_asked), ([], [], None))
+
+    def test_refused_uninstall_ends_the_batch_and_the_rest_is_not_tried(self):
+        refusal = "Failure [only root can delete system app for a particular user]"
+        tried = []
+        result = safety.run_each(["com.a", "com.b", "com.c"], lambda pkg: (tried.append(pkg), (False, refusal, None))[1], self.never_asked)
+        self.assertEqual(result, ([("com.a", False, refusal)], ["com.b", "com.c"], safety.UNINSTALL_REFUSED))
+        self.assertEqual(tried, ["com.a"])
+
+    def test_lost_phone_ends_the_batch(self):
+        answers = {"com.a": (True, "done", None), "com.b": (False, "error: closed", None)}
+        result = safety.run_each(["com.a", "com.b", "com.c"], answers.get, lambda: (False, "offline"))
+        self.assertEqual(result, ([("com.a", True, "done"), ("com.b", False, "error: closed")], ["com.c"],
+                                  "The phone is no longer reachable (offline)."))
+
+    def test_a_step_can_end_the_batch_with_its_own_reason(self):
+        # The engine's Ctrl+C: the step knows why, so the phone is not asked.
+        interrupted = safety.run_each(["com.a", "com.b"], lambda _pkg: (False, "interrupted", "Interrupted with Ctrl+C."), self.never_asked)
+        self.assertEqual(interrupted, ([("com.a", False, "interrupted")], ["com.b"], "Interrupted with Ctrl+C."))
+        after_success = safety.run_each(["com.a", "com.b"], lambda _pkg: (True, "done", "Stopped by the user."), self.never_asked)
+        self.assertEqual(after_success, ([("com.a", True, "done")], ["com.b"], "Stopped by the user."))
 
 
 if __name__ == "__main__":

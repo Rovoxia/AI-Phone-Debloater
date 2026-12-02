@@ -1,18 +1,21 @@
 """
-Checks the engine and the bridge share, so both refuse the same things for the same reasons.
+What the engine and the bridge share, so both refuse the same things, read the result of a command the
+same way and end a batch for the same reasons.
 
-Pure functions. The caller supplies the phone: `shell` runs one command there and returns
-(exit code, stdout, stderr); it may raise RuntimeError (adb failure, timeout).
+No adb in here. The caller supplies the phone as functions: `shell` runs one command there and returns
+(exit code, stdout, stderr); it may raise RuntimeError (adb failure, timeout). Given arguments of the
+types named, nothing in here raises an error of its own: only what the caller's functions raise.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 
 NOT_SYSTEM_APP = "Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone."
 UNINSTALL_REFUSED = "This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead."
 _UNINSTALL_REFUSED_RE = re.compile(r"only root can delete system app", re.IGNORECASE)
+_PM_FAILED_RE = re.compile(r"failure|error:|exception|unknown package|not installed for", re.IGNORECASE)
 
 # The apps a phone cannot be used without. Asked from the phone, so a launcher or keyboard the user
 # installed is covered as well as the stock one. No root needed for any of these.
@@ -26,35 +29,51 @@ _PACKAGE_RE = re.compile(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+")
 _MARKER_RE = re.compile(r"@(\d+)")
 
 
-def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0) -> dict[str, str]:
+def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0) -> dict[str, str] | None:
     """{package: role} for the home screen, keyboard, phone app and SMS app the phone uses now. One shell call.
 
-    A query that fails protects nothing; the protected list still applies. Every word a query prints that
-    looks like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone can
-    never match a plan, so reading too much is harmless.
+    `user` is the Android user the queries name; int() must accept it, or ValueError or TypeError is
+    raised before the phone is asked.
+
+    None means the phone gave no answer: `shell` raised RuntimeError, or its stdout holds none of the "@N"
+    lines that the script prints before each query, whatever the queries do. The caller must then change
+    nothing. Any other exception from `shell` passes through.
+
+    Every other answer is a dict, which may be empty. One query that fails or prints nothing useful
+    protects nothing for its role; the protected list still applies. Every word a query prints that looks
+    like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone can never
+    match a plan, so reading too much is harmless.
     """
     script = "; ".join(f"echo @{i}; {command.format(user=int(user))} 2>&1" for i, (_role, command) in enumerate(_IN_USE_QUERIES))
     try:
         _rc, out, _err = shell(script)
     except RuntimeError:
-        return {}
+        return None
     found: dict[str, str] = {}
+    answered = False
     role = None
     for line in out.splitlines():
         marker = _MARKER_RE.fullmatch(line.strip())
         if marker:
-            index = int(marker.group(1))
-            role = _IN_USE_QUERIES[index][0] if index < len(_IN_USE_QUERIES) else None
+            answered = True
+            try:
+                role = _IN_USE_QUERIES[int(marker.group(1))][0]
+            except (IndexError, ValueError):  # a number past the last role, or of more digits than int() converts
+                role = None
         elif role:
             for word in line.split():
                 name = word.split("/", 1)[0]
                 if _PACKAGE_RE.fullmatch(name):
                     found.setdefault(name, role)
-    return found
+    return found if answered else None
 
 
 def protected_reason(pkg: str, action: str, in_use: dict[str, str], system: Collection[str]) -> str | None:
-    """Why a disable or uninstall must leave this package alone, or None. `system` holds the system apps (`pm list packages -s`)."""
+    """Why a disable or uninstall must leave this package alone, or None.
+
+    `in_use` is the dict in_use_packages answered (its None answer never gets here: nothing is changed
+    then). `system` holds the system apps (`pm list packages -s`).
+    """
     if pkg in in_use:
         return f"In use as the phone's {in_use[pkg]}."
     if action == "uninstall" and pkg not in system:
@@ -62,12 +81,67 @@ def protected_reason(pkg: str, action: str, in_use: dict[str, str], system: Coll
     return None
 
 
+def pm_succeeded(rc: int, out: str, err: str, pkg: str = "") -> bool:
+    """Whether a `pm` or `cmd package` command worked: exit code 0 and no failure word in what it printed.
+
+    The exit code alone does not say it: pm prints some failures with exit code 0, and an old `adb shell`
+    always exits 0. `pkg` is the package the command named. It is left out of the text that is searched,
+    because a package name can hold such a word itself.
+    """
+    if rc != 0:
+        return False
+    text = f"{out}\n{err}"
+    if pkg:
+        text = text.replace(pkg, "")
+    return not _PM_FAILED_RE.search(text)
+
+
+def failure_text(rc: int, out: str, err: str) -> str:
+    """What a failed command said: stderr, then stdout, each stripped and on its own line; "exit N" when both are empty.
+
+    Both streams, because the reason can be on stdout while stderr holds only a warning.
+    """
+    return "\n".join(part for part in (err.strip(), out.strip()) if part) or f"exit {rc}"
+
+
 def stop_reason(message: str, reachable: Callable[[], tuple[bool, str]]) -> str | None:
     """Why the rest of a batch cannot succeed after a failure with this message, or None to go on.
 
-    `reachable()` says whether the phone still answers: (True, "") or (False, detail).
+    `reachable()` says whether the phone still answers: (True, anything) or (False, detail), where the
+    detail may be empty. It is not asked when the message itself holds the reason. Raises only what
+    `reachable` raises.
     """
     if _UNINSTALL_REFUSED_RE.search(message):
         return UNINSTALL_REFUSED
     ok, detail = reachable()
     return None if ok else f"The phone is no longer reachable{f' ({detail})' if detail else ''}."
+
+
+def run_each(packages: Sequence[str], step: Callable[[str], tuple[bool, str, str | None]],
+             reachable: Callable[[], tuple[bool, str]]) -> tuple[list[tuple[str, bool, str]], list[str], str | None]:
+    """Run `step` for each package, in order, until one of them shows that the rest cannot be done.
+
+    `step(pkg)` changes one package and returns (ok, message, stop). `message` is what there is to say
+    about the package; for a failure it is what the phone said (failure_text). `stop` is None, or the
+    reason the batch must end after this package when the step itself knows one (the user pressed
+    Ctrl+C). After a failed step that names no reason, stop_reason(message, reachable) decides, so
+    `reachable` is as described there; it is asked at no other time.
+
+    Returns (outcomes, rest, stopped). `outcomes` is [(package, ok, message)] for the packages that were
+    tried, in order. `rest` holds the packages that were not tried. `stopped` is the reason the batch
+    ended, or None when it ran to its end without one; a reason found at the last package is returned as
+    well, with an empty `rest`.
+
+    Catches nothing: what `step` or `reachable` raises ends the batch and reaches the caller, without the
+    outcomes so far. A step that can fail with an exception, or that must not lose an outcome, sees to
+    that itself.
+    """
+    outcomes: list[tuple[str, bool, str]] = []
+    stopped = None
+    for pkg in packages:
+        ok, message, stop = step(pkg)
+        outcomes.append((pkg, ok, message))
+        stopped = stop or (None if ok else stop_reason(message, reachable))
+        if stopped:
+            break
+    return outcomes, list(packages[len(outcomes):]), stopped
