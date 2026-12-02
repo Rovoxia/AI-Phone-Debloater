@@ -56,7 +56,7 @@ Packages whose loss also reaches people who never open them. Used only on explic
 - `com.vivo.imanager`, Vivo iManager (Vivo): iManager's tools stop: space cleanup, security scan, data usage management, app encryption, battery management and App Clone.
 
 ### Tier 4: Critical (blocked)
-The packages listed in `cli/rules/critical-do-not-touch.json` (section 4): the Android core and, for the brands the rules cover, the stock home screen, phone, SMS and contacts apps and the brand's own keyboard. The engine and the bridge both check this list before any change and refuse these packages, whatever tier, flag or prompt is used.
+The packages listed in `cli/rules/critical-do-not-touch.json` (section 4): the Android core and, for the brands the rules cover, the stock home screen, phone, SMS and contacts apps and the brand's own keyboard. The list also holds time zone packages, Samsung Payment Services (`com.samsung.android.kgclient`) and Xiaomi's Security apps and Find Device. The engine and the bridge both check this list before any change and refuse these packages, whatever tier, flag or prompt is used.
 
 | Tier | Name | Rules | Who it is for | Can be changed |
 |------|------|-------|---------------|----------------|
@@ -94,7 +94,7 @@ Android versions: the code has no Android version check. Wireless debugging (QR 
 
 Source: `cli/rules/critical-do-not-touch.json`. At import time the engine loads `HARDCRITICAL_PACKAGES` from that file; an 8-package built-in fallback is used only if the file cannot be read. `RuleSet.load` reloads the critical set from the same file, so there is one source, not a union of two lists. `validate_rules.py` rejects any rule in another file whose package is on the critical list. The web app builds its blocked set from the Tier 4 entries in `rules-dataset.json`.
 
-The list holds the Android core (framework, System UI, settings, telephony, connectivity, Google Play services) and stock home screen, phone, SMS and contacts apps of the brands the rules cover; the groups below show which ones. Keyboards on the list are each brand's own: Samsung Keyboard, Huawei's Celia keyboard, the emoji keyboard Transsion preloads, the AOSP keyboard and Gboard. A third-party keyboard that a brand preloads, such as SwiftKey or a Baidu keyboard, is not on the list. Whatever keyboard, home screen, phone app or SMS app the phone uses at the moment is skipped by the in-use check (section 3), on every brand.
+The list holds the Android core (framework, System UI, settings, telephony, connectivity, Google Play services) and stock home screen, phone, SMS and contacts apps of the brands the rules cover; the groups below show which ones. It also holds time zone packages of Android, Samsung and Motorola, Samsung Payment Services (`com.samsung.android.kgclient`, which is not Samsung Wallet) and Xiaomi's MIUI Security, MIUI Security Core, MIUI Permission Manager and Xiaomi Find Device. Keyboards on the list are each brand's own: Samsung Keyboard, Huawei's Celia keyboard, the emoji keyboard Transsion preloads, the AOSP keyboard and Gboard. A third-party keyboard that a brand preloads, such as SwiftKey or a Baidu keyboard, is not on the list. Whatever keyboard, home screen, phone app or SMS app the phone uses at the moment is skipped by the in-use check (section 3), on every brand.
 
 Every package on the list (name and reason for each: https://debloater.rovoxia.com/oems/critical):
 - Framework: `android`, `com.android.server`, `com.android.server.account`, `com.android.server.activitymanager`, `com.android.server.appops`, `com.android.server.audio`, `com.android.server.backup`, `com.android.server.bluetooth`, `com.android.server.display`, `com.android.server.input`, `com.android.server.location`, `com.android.server.nfc`, `com.android.server.pm`, `com.android.server.power`, `com.android.server.telecom`, `com.android.server.telephony`, `com.android.server.wifi`
@@ -139,8 +139,8 @@ Examples by brand (rule names as they appear in the rule files):
 - Google Pixel: Pixel Tips, Pixel Ambient Services (Now Playing), Google Wallet (Quick Access Wallet), Digital Wellbeing, Android Auto, Live Transcribe, and in Tier 3 Device Health Services.
 - OnePlus: HeyTap Cloud, OPBugreport Lite, Red Cable Club (Membership), OnePlus LogKit, OnePlus Diagnostics, OnePlus Store, Zen Mode, COSA Game Acceleration.
 - Oppo, Vivo, Realme: Smart Assistant (Breeno Feed), ColorOS Game Space, HeyTap Browser, Oppo / Realme App Market, Vivo V-Appstore, Jovi Voice Assistant, Vivo Lockscreen Poster, iTheme (Vivo Themes), and in Tier 3 ColorOS Lockscreen Magazine and Vivo iManager.
-- Huawei: Huawei System App Controller, Huawei AllShare, Huawei Push Service, Huawei AI Voice Assistant.
-- Motorola: Moto Display (Peek Display), Gesture Navigation Tutorial, Moto Care Telemetry, Moto Gametime, Hello You (Moto Discover), Moto Device Help.
+- Huawei: Huawei AllShare, Huawei Push Service, Huawei AI Voice Assistant.
+- Motorola: Moto Display (Peek Display), Gesture Navigation Tutorial, Moto Care Telemetry, Moto Gametime, Device Help (previously Moto Help), Moto Feedback.
 - Transsion: Palm Store (Transsion Phone Store), Carlcare, AHA Games, Phone Master / Security, Transsion Ads Framework, Transsion Telemetry, and in Tier 3 Transsion OTA Update.
 
 The full searchable list is at https://debloater.rovoxia.com/oems.

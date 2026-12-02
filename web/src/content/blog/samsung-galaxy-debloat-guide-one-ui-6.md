@@ -35,9 +35,9 @@ The table at the top of this page counts the Samsung rules in each tier, and the
 - **AR extras:** AR Zone, AR Emoji Studio and Editor, AR Emoji Stickers and Live Stickers.
 - **Samsung apps and feeds:** Samsung Free (Samsung News), Samsung Tips, Samsung Members, Samsung Kids and Samsung Checkout.
 - **Game services:** Gaming Hub (Game Launcher) and Game Optimizing Service.
-- **Background services:** Customization Service, Samsung Visit In, the Knox analytics uploader, the Knox BBC agent and Hiya Smart Call caller ID.
+- **Background services:** Customization Service, Samsung Visit In, the Knox analytics uploader and the Knox BBC agent.
 
-**Tier 2 (Advanced)** covers features that some people use every day: Samsung Wallet (Samsung Pay), Samsung Pass, DeX, Link to Windows, Call and Text on Other Devices, Galaxy Themes, SmartThings Find, Game Booster, Smart Switch, Samsung Core Services, the Quick Share media server, and the Knox attestation and cloud MDM services used on managed phones.
+**Tier 2 (Advanced)** covers features that some people use every day: Samsung Wallet (Samsung Pay), Samsung Pass, DeX, Link to Windows, Call and Text on Other Devices, Hiya Smart Call Caller ID, Galaxy Themes, SmartThings Find, Game Booster, Smart Switch, Samsung Core Services, the Quick Share media server, and the Knox attestation and cloud MDM services used on managed phones.
 
 **Tier 3 (Extreme)** covers packages whose loss reaches you even if you never open them:
 
@@ -55,7 +55,6 @@ On top of the Samsung file, the tool loads the [universal rules](/oems/universal
 - **The leftmost home screen panel loses its feed.** That panel is Samsung Free.
 - **AR camera modes are gone.** AR Zone holds AR Doodle, Deco Pic, Quick Measure and AR Emoji.
 - **Game Launcher no longer opens.** Game Optimizing Service, which the rule file describes as a service that throttles CPU and GPU frequency per app, stops running as well.
-- **Unknown callers are no longer looked up by Hiya.** If you rely on that caller ID, leave `com.samsung.android.smartcallprovider` on.
 - **Samsung Members, Samsung Tips and Samsung Kids disappear** from the app list.
 - **Buying themes and fonts may stop working.** The rule file describes Samsung Checkout as the billing part of Galaxy Store themes and fonts.
 
@@ -70,11 +69,12 @@ Each Tier 2 rule is a feature. Turn it off only if you do not use it:
 - **SmartThings Find:** Samsung's offline finding network. Keep it if you rely on Find My Mobile.
 - **DeX and Link to Windows:** the desktop mode, and the link to a Windows PC.
 - **Galaxy Themes:** you can no longer get themes, wallpapers or icon packs. The rule file says that on some phones built-in wallpapers cannot be applied either.
+- **Hiya Smart Call Caller ID:** unknown callers are no longer looked up by Hiya, so the Phone app no longer identifies them or helps block spam calls. If you rely on that caller ID, leave `com.samsung.android.smartcallprovider` on.
 - **Knox Attestation and the Knox cloud MDM client:** leave both alone on a phone managed by an employer.
 
 ## What does the tool leave alone on a Galaxy?
 
-Tier 4 (Critical) is a fixed list that the tool refuses to disable or uninstall, whatever tier or flag you use. Besides core Android and Google Play services, it holds some Samsung packages, among them Samsung Cloud and Samsung One Connect. Samsung Keyboard, Samsung Messages, Samsung Contacts, the Phone app and the One UI home screen are on it too. See the [protected package list](/oems/critical).
+Tier 4 (Critical) is a fixed list that the tool refuses to disable or uninstall, whatever tier or flag you use. Besides core Android and Google Play services, it holds some Samsung packages, among them Samsung Cloud and Samsung One Connect. Samsung Keyboard, Samsung Messages, Samsung Contacts, the Phone app and the One UI home screen are on it too. So are Samsung's time zone packages and Samsung Payment Services (`com.samsung.android.kgclient`). That package is not Samsung Wallet (Samsung Pay). The rule file says that removing Samsung Payment Services locks you out of the phone until a factory data reset. See the [protected package list](/oems/critical).
 
 ## How do you debloat a Samsung Galaxy step by step?
 

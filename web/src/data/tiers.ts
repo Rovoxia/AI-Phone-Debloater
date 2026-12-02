@@ -143,7 +143,7 @@ export const TIERS: Tier[] = [
     'lock',
     stats.tier4CriticalCount,
     'Nobody. Hard-blocked.',
-    `Core Android packages such as the Android framework, System UI, telephony, Settings, the package installer and Google Play services. Also stock home screen, keyboard, phone, SMS and contacts apps of several brands, for example ${PIXEL_LAUNCHER.name}, ${SAMSUNG_KEYBOARD.name}, ${SAMSUNG_PHONE.name}, ${GOOGLE_MESSAGES.name} and ${GOOGLE_CONTACTS.name}. AI Phone Debloater never disables or uninstalls them, whatever tier, flag or prompt is used.`,
+    `Core Android packages such as the Android framework, System UI, telephony, Settings, the package installer and Google Play services, plus time zone packages and security packages of Samsung and Xiaomi. Also stock home screen, keyboard, phone, SMS and contacts apps of several brands, for example ${PIXEL_LAUNCHER.name}, ${SAMSUNG_KEYBOARD.name}, ${SAMSUNG_PHONE.name}, ${GOOGLE_MESSAGES.name} and ${GOOGLE_CONTACTS.name}. AI Phone Debloater never disables or uninstalls them, whatever tier, flag or prompt is used.`,
   ),
 ];
 

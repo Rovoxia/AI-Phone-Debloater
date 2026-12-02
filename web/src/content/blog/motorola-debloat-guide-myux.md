@@ -1,10 +1,10 @@
 ---
 title: How to debloat a Motorola phone without root
 seoTitle: Motorola Debloat Guide (No Root)
-description: Turn off Moto telemetry, survey notifications, the Hello You feed and carrier setup apps over ADB, without root. Keep Moto gestures. Rules by tier, plus undo.
+description: Turn off Moto telemetry, survey notifications, Moto Gametime and carrier setup apps over ADB, without root. Keep Moto gestures. Rules by tier, plus undo.
 answer: >-
   Run AI Phone Debloater over ADB with USB debugging on. On a Motorola phone, Tier 1 disables the Moto
-  Care telemetry services, Motorola's survey and marketing notifications, the Hello You feed, Moto
+  Care telemetry services, Motorola's survey and marketing notifications, the Device Help app, Moto
   Gametime and carrier setup apps. Peek Display is Tier 2, so it stays on unless you choose it. A
   snapshot saved first lets you undo the changes.
 pubDate: 2026-11-01
@@ -24,7 +24,7 @@ The table at the top of this page has the counts per tier. The [full list](#rule
 
 - **Telemetry and diagnostics.** Moto Care Telemetry and Moto Care Internal Diagnostics, which the rule file describes as collecting battery statistics, app crashes and hardware usage data and sending crash dumps to Lenovo and Motorola servers. Also Motorola Mobile Kit.
 - **Notifications.** Motorola Notifications, which sends satisfaction surveys, feedback questionnaires and product marketing.
-- **Feeds and extras.** Hello You (Moto Discover), Moto Gametime, Moto Device Help, Moto Signature and Motorola Audio Monitor, the Moto Voice service.
+- **Apps and extras.** Device Help (previously Moto Help), Moto Gametime, Moto Feedback and Motorola Audio Monitor, the Moto Voice service.
 - **Carrier and partner installers.** Motorola Carrier Setup and Apps Brasil, the partner app installer on Latin America carrier models.
 
 Carrier and partner apps themselves, such as a carrier's account app or a preloaded Facebook, are in the [universal rules](/oems/universal), which the tool loads on every phone.
@@ -32,10 +32,9 @@ Carrier and partner apps themselves, such as a carrier's account app or a preloa
 ## What will you notice after Tier 1?
 
 - **Motorola stops sending surveys and promotions** as notifications. Its notifications about software updates stop too.
-- **The Hello You feed is off.**
+- **Moto Feedback is off.** It lets you rate your device and share feedback with Motorola.
 - **The Moto Gametime overlay no longer appears in games.** That is the panel with game shortcuts, screen capture and notification blocking.
-- **Moto Device Help is off.** It holds the troubleshooting guides and the hardware tests. Keep it if you use those tests.
-- **Moto Signature is off.**
+- **Device Help is off.** It checks the hardware status and gives you contacts for support. Keep it if you use it.
 
 Motorola Audio Monitor is the one to watch. The rule file describes it as the Moto Voice service, which listens for Motorola's hands-free voice commands. With it off, those commands no longer work. If you use them, switch this package back on after Tier 1:
 
@@ -52,13 +51,15 @@ Moto's own features. Leave Tier 2 alone unless you are sure you do not use them:
 - **Motorola FM Radio.**
 - **Moto Family Space.** The restricted space for children or guests.
 
+Tier 2 also holds Moto Signature, which is not a feature. The rule file says it appears to provide permissions to Motorola system apps. With it off, those apps may lose permissions, such as the ones for game mode launch and the audio monitor.
+
 `--tier 1` never selects these. Tier 2 is a separate run, and you can take it one package at a time.
 
 Moto Actions, the gestures such as chop twice for the flashlight, has no rule. No tier selects it.
 
 ## What stays protected?
 
-Tier 4 (Critical) is core Android, Google Play services and stock apps such as the Motorola Launcher, the home screen. The tool refuses to disable or uninstall those packages, whatever tier or flag you use. The [protected package list](/oems/critical) has every one.
+Tier 4 (Critical) is core Android, Google Play services and stock apps such as the Motorola Launcher, the home screen. It also holds Motorola Time Zone Data. Removing that package is reported to cause a boot loop on the Moto G7 Power. The tool refuses to disable or uninstall those packages, whatever tier or flag you use. The [protected package list](/oems/critical) has every one.
 
 Tier 3 selects nothing on a Motorola phone: neither the Motorola file nor the universal file has a Tier 3 rule.
 

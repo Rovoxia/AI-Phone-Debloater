@@ -32,32 +32,32 @@ If a scan reports that no rule file matches the manufacturer, run it again with 
 
 Mostly services you never see. In Tier 1 (Safe):
 
-- **Logging and diagnostics:** OnePlus LogKit, OEM LogKit, OPBugreport Lite, OnePlus Diagnostics and the OnePlus ODM diagnostic services.
-- **Push and tracking:** OnePlus Push Service, HeyTap Mobile Cloud Push, OPlus Postman Service, HeyTap User Habit Analysis and HeyTap OpenID.
+- **Logging and diagnostics:** OnePlus LogKit, OEM LogKit, OPBugreport Lite, OnePlus Diagnostics, OPlus Diagnostics (Postman Service) and the OnePlus ODM diagnostic services.
+- **Push and tracking:** OnePlus Push Service, HeyTap User Habit Analysis and HeyTap OpenID.
 - **Games:** OnePlus Games (Game Space).
 - **Promotions:** OnePlus Store, Red Cable Club and the HeyTap lock screen pictorial.
 
-In Tier 2 (Advanced): HeyTap Cloud, HeyTap Account (User Center), Zen Mode and COSA Game Acceleration. With COSA Game Acceleration off, the Games app no longer detects games and games can drop to a lower refresh rate.
+In Tier 2 (Advanced): HeyTap Cloud, HeyTap Account (User Center), HeyTap Mobile Cloud Push Service, Zen Mode and COSA Game Acceleration. With COSA Game Acceleration off, the Games app no longer detects games and games can drop to a lower refresh rate.
 
-**What you may notice:** the Game Space overlay no longer appears in games, the OnePlus Store and Red Cable Club apps are off, and the rotating lock screen stories stop. The rule file says OnePlus Push Service is used mainly for marketing and system update announcements, so those announcements can stop too. The system updater itself has no removal rule.
+**What you may notice after Tier 1:** the Game Space overlay no longer appears in games, the OnePlus Store and Red Cable Club apps are off, and the rotating lock screen stories stop. The rule file says OnePlus Push Service is used mainly for marketing and system update announcements, so those announcements can stop too. The system updater itself has no removal rule.
 
-Think before Tier 2. HeyTap Account is the sign-in behind HeyTap services, and HeyTap Cloud is a backup service. Leave both on if you back up to it.
+Think before Tier 2. HeyTap Account is the sign-in behind HeyTap services, and HeyTap Cloud is a backup service. Leave both on if you back up to it. The rule file says HeyTap Cloud, the App Market, screencasting, PC Connect and Quick device connect can stop working without HeyTap Mobile Cloud Push Service. Leave it on if you use any of them.
 
-That backup also depends on two Tier 1 rules. The rule file says it can stop working without HeyTap Mobile Cloud Push, and that cloud drive features are reported to misbehave without HeyTap OpenID. If you use it, switch `com.heytap.mcs` and `com.heytap.openid` back on after Tier 1.
+Cloud drive features also depend on a Tier 1 rule. The rule file says they are reported to misbehave without HeyTap OpenID. If you use them, switch `com.heytap.openid` back on after Tier 1.
 
 ## What do the Oppo and Realme rules turn off?
 
 More of it is visible. In Tier 1 (Safe):
 
-- **Ad feeds:** Smart Assistant, the screen to the left of the home screen, and HeyTap Global Search, the swipe-down search widget.
+- **Ad feed:** HeyTap Global Search, the swipe-down search widget.
 - **Stores and bundled apps:** the Oppo and Realme App Market, HeyTap Browser, HeyTap Music and HeyTap Video.
 - **Other:** ColorOS Game Space and Oppo Roaming.
 
-In Tier 2 (Advanced): ColorOS Phone Manager, the system cleaner and storage scanner, and HeyTap Theme Store.
+In Tier 2 (Advanced): ColorOS Phone Manager, the system cleaner and storage scanner; HeyTap Theme Store; and Smart Assistant (Breeno Feed), the screen to the left of the home screen. With Smart Assistant off, swiping right from the home screen no longer opens that screen. The rule file says the Now Playing notification on the lock screen can stop working without it.
 
 In Tier 3 (Extreme): the ColorOS Lockscreen Magazine, a wallpaper carousel that shows promotional images. The rule file says the Lock screen settings are reported to become unreachable once it is off, so leave it alone unless you accept that.
 
-**What you may notice:** swiping right from the home screen and swiping down for search no longer open those panels, and the App Market stops prompting. The rule file says the Now Playing notification on the lock screen can stop working without Smart Assistant. Apps you installed from the App Market no longer update there, so keep it if you depend on it. Have another browser installed before you turn off HeyTap Browser.
+**What you may notice after Tier 1:** swiping down no longer opens the search widget, and the App Market stops prompting. Apps you installed from the App Market no longer update there, so keep it if you depend on it. Have another browser installed before you turn off HeyTap Browser.
 
 ## What is never touched?
 

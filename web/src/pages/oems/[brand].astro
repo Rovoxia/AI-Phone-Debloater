@@ -68,7 +68,7 @@ const title = brand.critical
     );
 
 const description = brand.critical
-  ? `The ${brand.count} packages ${SITE_NAME} never changes, each with its reason: core Android packages and stock home screen, keyboard, phone, SMS and contacts apps.`
+  ? `The ${brand.count} packages ${SITE_NAME} never changes and the reason for each: core Android packages, stock home screen, keyboard, phone and SMS apps, and others.`
   : firstThatFits(
       [
         `${brand.listName} bloatware list: ${plural(brand.count, 'package rule')} (${tierSplitShort(brand)}) with the package name, what each app does and the recommended ADB action.`,
@@ -138,7 +138,8 @@ const brandDataset: JsonLdNode = {
             <p class="lead mt-stack">
               {SITE_NAME} never disables or uninstalls these {plural(brand.count, 'package')}, whatever tier or flag is
               used. They are the critical list, {tierSplitText(brand)}: core Android packages, plus stock home screen,
-              keyboard, phone, SMS and contacts apps of several brands.
+              keyboard, phone, SMS and contacts apps of several brands, time zone packages, and Samsung and Xiaomi
+              security packages.
             </p>
             <p class="measure mt-stack text-muted">
               The list holds {categorySplitText(brand)}. It is here so you can check a package name before you touch

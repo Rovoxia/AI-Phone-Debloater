@@ -195,7 +195,7 @@ const COPY: Record<string, BrandCopy> = {
     listName: 'Critical Android packages',
     titleName: 'Critical Android Packages',
     summary:
-      'Core Android packages, plus stock home screen, keyboard, phone, SMS and contacts apps of several brands. Never disabled or uninstalled.',
+      'Core Android packages, plus stock home screen, keyboard, phone, SMS and contacts apps of several brands, time zone packages, and Samsung and Xiaomi security packages. Never disabled or uninstalled.',
     scope: 'The CLI, the local bridge and the web app check it on every phone, whatever the brand.',
     shortName: 'Critical list',
     metaNames: [],

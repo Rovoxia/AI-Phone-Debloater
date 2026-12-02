@@ -22,9 +22,9 @@ Phones that report Xiaomi, Redmi or POCO as their manufacturer. AI Phone Debloat
 
 Most Xiaomi rules are Tier 1 (Safe). The table at the top of this page has the counts, and the [full list](#rules) at the end has every package. They fall into four groups:
 
-- **Ads.** MIUI System Ads (`com.miui.msa.global`), which the rule file describes as the service that shows popups and banners inside system apps such as Themes, Security and File Manager. Also Wallpaper Carousel on the lock screen, Mi Credit, the Yellow Pages directory and Mi Weather.
+- **Ads.** MIUI System Ads (`com.miui.msa.global`), which the rule file describes as the service that shows popups and banners inside system apps such as Themes, Security and File Manager. Also Wallpaper Carousel on the lock screen, Mi Credit and the Yellow Pages directory.
 - **Analytics and logging.** MIUI Analytics, the MIUI background daemon, Mi Bug Report, and Services and Feedback.
-- **Bundled apps.** GetApps, Mi Browser, Mi Video, Mi Music, Mi Pay, Mi Scanner, ShareMe, Mi Compass, Quick Apps and the Clean Master engine.
+- **Bundled apps.** GetApps, Mi Browser, Mi Video, Mi Music, Mi Pay, Mi Weather, Mi Scanner, ShareMe, Mi Compass, Quick Apps and the Clean Master engine.
 - **Xiaomi Cloud.** Cloud backup, the cloud service and its system package, and Mi Cloud Sync.
 
 Mi Notes is in Tier 2 (Advanced), because some people keep their notes in it. So is Joyose, Xiaomi's performance service: with it off, its game tuning and app throttling stop, so games can run differently. Tier 3 selects nothing here: neither the Xiaomi file nor the universal file has a Tier 3 rule.
@@ -57,7 +57,7 @@ The menu's "Pick packages to restore" option does the same for the packages you 
 - **Mi Weather, Mi Compass, Mi Scanner and ShareMe are off.**
 - **Quick Apps no longer open.**
 
-Anything without a rule, which includes the Security app, is counted as Unknown in the scan. No tier selects it. Core Android, Google Play services and the stock home screens, the MIUI System Launcher and the POCO Launcher, are on the [protected list](/oems/critical), which the tool refuses to touch.
+Anything without a rule is counted as Unknown in the scan. No tier selects it. Core Android, Google Play services and the stock home screens, the MIUI System Launcher and the POCO Launcher, are on the [protected list](/oems/critical), which the tool refuses to touch. The Security app (MIUI Security), MIUI Security Core, MIUI Permission Manager and Xiaomi Find Device are on it too.
 
 ## How do you set up a Xiaomi phone for ADB?
 
