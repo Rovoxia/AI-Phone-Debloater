@@ -22,6 +22,7 @@ com.samsung.android.honeyboard/.service.HoneyBoardService
 com.samsung.android.dialer
 @3
 com.google.android.apps.messaging
+@4
 """
 
 
@@ -32,38 +33,48 @@ class TestInUsePackages(unittest.TestCase):
         self.assertEqual(found, {"com.sec.android.app.launcher": "home screen", "com.samsung.android.honeyboard": "keyboard",
                                  "com.samsung.android.dialer": "phone app", "com.google.android.apps.messaging": "SMS app"})
         # One call. The four commands, their order and the "@N" lines are a contract: the web app sends the same script.
+        # The last line it prints is "@4": an answer without that line was cut off.
         self.assertEqual(calls, [(
             "echo @0; cmd package resolve-activity --brief --user 10 -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1; "
             "echo @1; settings --user 10 get secure default_input_method 2>&1; "
             "echo @2; telecom get-default-dialer 2>&1; "
-            "echo @3; settings --user 10 get secure sms_default_application 2>&1")])
+            "echo @3; settings --user 10 get secure sms_default_application 2>&1; "
+            "echo @4")])
 
     def test_first_role_wins_when_one_app_holds_two(self):
-        out = "@2\ncom.google.android.dialer\n@3\ncom.google.android.dialer\n"
+        out = "@2\ncom.google.android.dialer\n@3\ncom.google.android.dialer\n@4\n"
         self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.google.android.dialer": "phone app"})
 
     def test_one_failed_query_protects_nothing_for_its_role(self):
-        # "@4" is the first number past the last role: what follows it belongs to no role.
+        # "@4" ends the answer: it is the first number past the last role, so what follows it belongs to no role.
         errors = "@0\n/system/bin/sh: cmd: not found\n@1\nnull\n@2\n@3\nnull\n@4\ncom.ignored.marker\n"
         self.assertEqual(safety.in_use_packages(lambda _cmd: (1, errors, "")), {})
 
     def test_marker_number_too_long_for_int_is_past_the_last_role_too(self):
         # int() refuses a string of more than 4300 digits, and nothing a phone prints may make the parser raise.
-        out = "@0\ncom.example.launcher/.Home\n@" + "9" * 5000 + "\ncom.ignored.marker\n"
+        out = "@0\ncom.example.launcher/.Home\n@" + "9" * 5000 + "\ncom.ignored.marker\n@4\n"
         self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.example.launcher": "home screen"})
 
     def test_no_answer_at_all_is_none_and_never_raises(self):
-        # Without one "@N" line the script did not run: that is no answer, not "nothing is in use".
+        # Without the "@4" line the script did not run to its end: that is no answer, not "nothing is in use".
         # Such a line holds nothing else, so text that only starts like one is no sign of the script either.
-        for rc, out, err in ((0, "", ""), (1, "", "error: closed"), (0, "com.sec.android.app.launcher/.Home\n@0: not found\n", "")):
+        for rc, out, err in ((0, "", ""), (1, "", "error: closed"), (0, "com.sec.android.app.launcher/.Home\n@4: not found\n", "")):
             self.assertIsNone(safety.in_use_packages(lambda _cmd, answer=(rc, out, err): answer), (rc, out, err))
 
         def broken(_cmd):
             raise RuntimeError("device offline")
         self.assertIsNone(safety.in_use_packages(broken))
 
+    def test_answer_that_was_cut_off_is_none(self):
+        # The keyboard, phone app and SMS app of an answer that ends after the home screen are not known.
+        lines = PHONE.splitlines(keepends=True)
+        for cut in range(len(lines)):
+            out = "".join(lines[:cut])
+            self.assertIsNone(safety.in_use_packages(lambda _cmd, out=out: (0, out, "")), cut)
+        self.assertEqual(len(safety.in_use_packages(lambda _cmd: (0, PHONE, ""))), 4)
+
     def test_only_whole_words_that_look_like_a_package_count(self):
-        out = "@1\njava.lang.SecurityException: Permission denial for com.example.ime/.Service\n@3\nUnknown command: x.y, z\n"
+        out = "@1\njava.lang.SecurityException: Permission denial for com.example.ime/.Service\n@3\nUnknown command: x.y, z\n@4\n"
         self.assertEqual(safety.in_use_packages(lambda _cmd: (0, out, "")), {"com.example.ime": "keyboard"})
 
 
@@ -110,7 +121,10 @@ class TestCommandResult(unittest.TestCase):
         self.assertTrue(safety.pm_succeeded(0, "Success\n", ""))
         self.assertFalse(safety.pm_succeeded(1, "Success\n", ""))
         self.assertFalse(safety.pm_succeeded(0, "Failure [DELETE_FAILED_INTERNAL_ERROR]\n", ""))  # pm can exit 0 and still fail
-        self.assertFalse(safety.pm_succeeded(0, "", "Error: java.lang.SecurityException: Shell cannot change component state"))
+        # Each word that marks a failure on its own, in any case, on either stream.
+        for said in ("Failure", "error: closed", "java.lang.IllegalStateException", "Unknown package: com.example.gone", "not installed for 0"):
+            self.assertFalse(safety.pm_succeeded(0, said.upper(), ""), said)
+            self.assertFalse(safety.pm_succeeded(0, "", said), said)
         # A failure word inside the package's own name is not a failure.
         said = "Package com.example.exception new state: disabled-user\n"
         self.assertTrue(safety.pm_succeeded(0, said, "", "com.example.exception"))

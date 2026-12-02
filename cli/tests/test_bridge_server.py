@@ -47,7 +47,7 @@ MDNS_HEADER = "List of discovered mdns services\n"
 PAIRED = (0, "Successfully paired to 192.168.1.20:37123 [guid=adb-R58M12ABCDE-a1b2c3]\n", "")
 PAIR_BODY = {"host": "192.168.1.20", "port": 37123, "code": "123456"}
 CONNECT_BODY = {"host": "192.168.1.20", "port": 41234}
-NOTHING_IN_USE = "@0\n@1\n@2\n@3\n"  # a phone's answer to the in-use question when no app holds one of the four roles
+NOTHING_IN_USE = "@0\n@1\n@2\n@3\n@4\n"  # a phone's answer to the in-use question when no app holds one of the four roles
 
 # Every wait in the bridge, shrunk so that no test sleeps for long.
 FAST = {
@@ -1042,7 +1042,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 self.assertEqual(self.adb.calls[-1], ["shell", f"{command} --user 0 com.sys.one"])
 
     def test_dry_run_asks_the_phone_nothing_and_says_that_apply_may_still_skip(self):
-        self._phone(in_use="@0\ncom.sys.one/.Home\n")
+        self._phone(in_use="@0\ncom.sys.one/.Home\n@4\n")
         packages = ["com.sys.one", "com.user.app"]  # the home screen, and an app that is not a system app
         status, data = self._post("/execute", {"serial": "S1", "mode": "dry-run", "action": "uninstall", "packages": packages})
         said = "dry-run (planned; apply asks the phone and may still skip it)"
@@ -1071,7 +1071,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             self.assertEqual(self._apply("disable", ["com.user.app"], tmp)["results"][0]["status"], "success")
 
     def test_app_in_use_is_left_alone_and_nothing_is_written_when_nothing_remains(self):
-        self._phone(in_use="@0\ncom.sys.one/.Home\n@1\ncom.sys.two/.Keyboard\n")
+        self._phone(in_use="@0\ncom.sys.one/.Home\n@1\ncom.sys.two/.Keyboard\n@4\n")
         with tempfile.TemporaryDirectory() as tmp:
             for action in ("disable", "uninstall"):
                 data = self._apply(action, ["com.sys.one", "com.sys.two"], tmp)
@@ -1136,13 +1136,23 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             data = self._apply("uninstall", packages, tmp)
             self.assertEqual(([r["status"] for r in data["results"]], data["stopped"]), (["success", "failed"], safety.UNINSTALL_REFUSED))
             self.assertEqual(len(list(Path(tmp).iterdir())), 2)
+
+            # The package before the refusal got no answer, so it may have been changed: this snapshot stays as well.
+            def no_answer_then_refused(cmd):
+                if "com.sys.one" in cmd:
+                    raise bridge_server.AdbTimeoutError("command timed out after 30s")
+                return refused
+            self._phone(change=no_answer_then_refused)
+            data = self._apply("uninstall", packages, tmp)
+            self.assertEqual(([r["status"] for r in data["results"]], data["stopped"]), (["failed", "failed"], safety.UNINSTALL_REFUSED))
+            self.assertEqual(len(list(Path(tmp).iterdir())), 3)
             # The phone vanished at the first package, which may have been changed all the same: this snapshot stays too.
             self._phone(change=lambda cmd: (1, "", "adb: device 'S1' not found"))
             self.adb.devices = ""
             self.assertEqual([r["status"] for r in self._apply("uninstall", packages, tmp)["results"]], ["failed", "not_attempted"])
             kept = sorted(Path(tmp).iterdir())
-            self.assertEqual(len(kept), 3)
-            # A refused run removes its own snapshot and no other: the three of the runs before it stay.
+            self.assertEqual(len(kept), 4)
+            # A refused run removes its own snapshot and no other: the four of the runs before it stay.
             self._phone(change=lambda cmd: refused)
             self._apply("uninstall", packages, tmp)
             self.assertEqual(sorted(Path(tmp).iterdir()), kept)

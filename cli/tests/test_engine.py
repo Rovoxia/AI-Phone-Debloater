@@ -60,8 +60,10 @@ class EngineTestCase(unittest.TestCase):
         # The same output wherever the tests run, also in a terminal of any width: typed picker commands, no colour codes
         # and a window of 100 columns, which is what the picker takes when there is no terminal.
         # Nor the developer's own phone ($ANDROID_SERIAL) or the snapshots lying beside the checkout (cli/backups).
+        # Errors and, for a quiet engine, warnings go to stderr: kept off the test output. A test that reads them patches it again.
         environment = {"AI_PHONE_DEBLOATER_PICKER": "line", "ANDROID_SERIAL": "", "COLUMNS": "100"}
-        for p in (patch.dict(os.environ, environment), patch.object(eng, "USE_COLOR", False), patch.object(eng, "LOCAL_BACKUPS_DIR", self.tmp / "none")):
+        for p in (patch.dict(os.environ, environment), patch.object(eng, "USE_COLOR", False), patch.object(eng, "LOCAL_BACKUPS_DIR", self.tmp / "none"),
+                  patch("sys.stderr", io.StringIO())):
             p.start()
             self.addCleanup(p.stop)
         for target in ("ConnectionManager", "ConnectionUI"):
@@ -84,7 +86,7 @@ class EngineTestCase(unittest.TestCase):
                 if isinstance(answer, BaseException): raise answer
                 return answer
         if "resolve-activity" in line:  # the in-use question; this phone has no app in any of the four roles
-            return 0, "@0\n@1\n@2\n@3\n", ""
+            return 0, "@0\n@1\n@2\n@3\n@4\n", ""
         return 0, "Success", ""
 
     def make_engine(self, **kwargs):
@@ -302,6 +304,18 @@ class TestSnapshots(EngineTestCase):
         self.assertEqual(printed.call_args.args[0], "/b/snapshot_?[2J.json\n    ? | ? ? (?) | user 0 | ? package(s)")
 
 
+class TestScanExportIsNoSnapshot(EngineTestCase):
+    def test_restore_refuses_a_scan_export(self):
+        # It lists every package of the phone in the form a snapshot has: restored, it would put back and enable them all.
+        engine = self.make_engine()
+        export = engine.export_scan(engine.scan(report="none"), self.tmp / "scan.json")
+        with self.assertRaises(eng.DebloatError) as ctx:
+            engine.restore(str(export))
+        self.assertEqual(str(ctx.exception), f"Not a snapshot file (a scan export records no change to undo): {export}")
+        self.assertEqual(self.mutating(), [])
+        self.assertEqual(sorted(eng.read_package_names(export)), sorted(INSTALLED))  # --packages-from still reads its names
+
+
 class TestAdbDiscovery(EngineTestCase):
     def test_cwd_adb_is_not_picked_up(self):
         planted = self.tmp / "cwd"
@@ -346,12 +360,6 @@ class TestBridgeFlag(unittest.TestCase):
 class TestGuards(EngineTestCase):
     """What a plan refuses to change, and when a batch stops."""
 
-    def setUp(self):
-        super().setUp()
-        p = patch("sys.stderr", io.StringIO())  # the failures below are reported there
-        p.start()
-        self.addCleanup(p.stop)
-
     def test_plan_never_changes_a_critical_package(self):
         # The last check, in the one function every flow ends in: the earlier layers (names, tier lists, picker) refuse too.
         engine = self.make_engine()
@@ -390,7 +398,7 @@ class TestGuards(EngineTestCase):
         self.assertEqual(self.make_engine().debloat_packages([BLOAT])["executed"], [{"package": BLOAT, "status": "success"}])  # a disable needs no such list
 
     def test_app_in_use_as_home_screen_is_skipped_also_in_a_dry_run(self):
-        self.answers["resolve-activity"] = (0, f"@0\n{BLOAT}/.Home\n@1\nnull\n", "")
+        self.answers["resolve-activity"] = (0, f"@0\n{BLOAT}/.Home\n@1\nnull\n@4\n", "")
         for dry_run in (True, False):
             report = self.make_engine(dry_run=dry_run).debloat_packages([BLOAT, NORULE])
             self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": "In use as the phone's home screen."}])
@@ -630,6 +638,18 @@ class TestCategory(EngineTestCase):
 
 
 class TestRuleFiles(EngineTestCase):
+    def test_protected_entry_whose_package_is_no_text_is_passed_over_at_import(self):
+        # The validator names such an entry. The engine must still start, or the validator, which imports it, could not run.
+        write_json(self.rules_dir / "critical-do-not-touch.json",
+                   {"rules": [{"package": ["a.b"]}, {"package": {"a": 1}}, {"package": None}, {"package": CRITICAL, "description": "core"}]})
+        with patch.object(eng, "RULES_DIR_CANDIDATES", [self.rules_dir]):
+            self.assertEqual(eng._load_hardcritical_packages(), {CRITICAL: "core"})
+
+    def test_connected_line_holds_no_control_character_from_the_phone(self):
+        device = eng.DeviceInfo(None, None)
+        device.manufacturer, device.model, device.release, device.sdk_int = "sam\x1b[2Jsung", "SM\n1", "14", "34"
+        self.assertEqual(device.summary(), "sam?[2Jsung SM?1 (Android 14, SDK 34)")
+
     def loaded(self, manufacturer):
         """The OEM rule files that load for a manufacturer, by file name."""
         rules = eng.RuleSet(eng.Logger(quiet=True))
@@ -923,7 +943,7 @@ class TestRunFiles(EngineTestCase):
         # An empty address (an unset variable) used to be read as "no --wireless": the run went on with the phone on the cable.
         for address, error in (("", "Invalid wireless address: '' (expected IP:Port)"), ("10.0.0.9:5555", "Wireless connection failed: no route")):
             engine = self.make_engine()
-            engine.connection_mgr.connect_wifi.side_effect = eng.ConnectionError("no route")
+            engine.connection_mgr.connect_wifi.side_effect = eng.ConnectionError("Wireless connection failed: no route")  # the manager's own words
             self.assertEqual(self.main("--wireless", address, "--tier", "1", "--yes", "--report-json", str(report), engine=engine), 1)
             self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["error"], error)
         self.assertEqual(self.commands, [])
@@ -946,6 +966,22 @@ class TestRunFiles(EngineTestCase):
         (self.tmp / "file").write_text("", encoding="utf-8")
         self.assertEqual(self.main("--tier", "1", "--report-json", str(self.tmp / "file" / "run.json")), 1)
         self.assertEqual(self.commands, [])  # found out before the phone is asked or changed
+        # A folder in the place of the file, and a file that cannot be written, are found out as early.
+        self.assertEqual(self.main("--tier", "1", "--report-json", str(self.tmp / "new")), 1)
+        engine = self.make_engine()
+        with patch.object(eng.os, "access", return_value=False) as access:
+            self.assertEqual(self.main("--tier", "1", "--report-json", str(path), engine=engine), 1)
+        access.assert_called_once_with(path, os.W_OK)
+        self.assertEqual(self.commands, [])
+
+    def test_flag_with_an_empty_value_is_wrong_usage(self):
+        # An unset shell variable. Read as "flag not given", the run would take another phone or write no file.
+        for flag in ("--serial", "--adb-path", "--manufacturer", "--report-json", "--export-ai", "--export-json", "--export-csv"):
+            with patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as ctx:
+                eng.main(["--tier", "1", "--yes", flag, ""])
+            self.assertEqual(ctx.exception.code, 2, flag)
+            self.assertIn(f"error: {flag} needs a value", err.getvalue())
+        self.assertEqual(self.commands, [])
 
     def test_report_survives_a_run_that_is_cut_short_after_a_change(self):
         extra = "com.example.extra"
@@ -1017,7 +1053,7 @@ class TestRunFiles(EngineTestCase):
 
     def test_report_names_the_user_a_snapshot_restore_acted_on(self):
         snapshot, path = self.tmp / "snap.json", self.tmp / "run.json"
-        write_json(snapshot, {"user": 10, "packages": [{"name": BLOAT}]})
+        write_json(snapshot, {"created_at": "2026-01-01T00:00:00", "user": 10, "packages": [{"name": BLOAT}]})
         self.assertEqual(self.main("--restore", str(snapshot), "--report-json", str(path)), 0)  # the engine's --user is 0
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["user"], 10)
         self.assertEqual(self.mutating(), [f"shell pm enable --user 10 {BLOAT}"])
@@ -1211,7 +1247,7 @@ class TestRebootCheck(EngineTestCase):
         self.assertTrue(err.endswith(f"To undo the change, run the tool with: --restore {Path(report['snapshot']).name}\n"), err)
         self.assertNotIn("debloat_engine.py", err)
         # A phone that is up but asks to allow this computer again looks the same from here.
-        self.assertIn('If the phone shows "Allow USB debugging?", accept it and run the check again.', err)
+        self.assertIn('If the phone shows "Allow USB debugging?", it has started: accept the prompt.', err)
         self.assertEqual(eng.exit_code(engine, report), 1)
 
     def test_way_back_without_a_snapshot_names_the_packages_just_changed(self):
@@ -1433,6 +1469,17 @@ class TestPickFlows(EngineTestCase):
 
 
 class TestScanOutput(EngineTestCase):
+    def test_quiet_keeps_warnings_and_sends_them_to_stderr(self):
+        # A warning says that the run does less than was asked: --quiet must not hide that.
+        for quiet in (True, False):
+            with patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
+                logger = eng.Logger(quiet=quiet)
+                logger.info("progress")
+                logger.warning("less than asked")
+            warned, other = (err, out) if quiet else (out, err)
+            self.assertEqual(warned.getvalue(), ("" if quiet else "progress\n") + "  [WARN] less than asked\n")
+            self.assertEqual(other.getvalue(), "")
+
     def scan(self, **kwargs):
         engine = self.make_engine(quiet=False, **{k: v for k, v in kwargs.items() if k == "verbose"})
         with patch("sys.stdout", io.StringIO()) as out:
@@ -1591,7 +1638,7 @@ class TestMenu(EngineTestCase):
 
     def test_failed_wireless_connection_is_said_once_and_the_menu_comes_back(self):
         engine = self.make_engine(quiet=False)
-        engine.connection_mgr.connect_wifi.side_effect = eng.ConnectionError("no route")
+        engine.connection_mgr.connect_wifi.side_effect = eng.ConnectionError("Wireless connection failed: no route")  # the manager's own words
         out, err = self.interact(engine, "w", "2", "no address!", "w", "2", "10.0.0.9", "0")
         self.assertEqual(err, "  [ERR] Invalid wireless address: 'no address!' (expected IP:Port)\n  [ERR] Wireless connection failed: no route\n")
         engine.connection_mgr.connect_wifi.assert_called_once_with("10.0.0.9:5555", timeout=engine.timeout)

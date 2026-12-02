@@ -54,8 +54,8 @@ changed: " (502 adb_failed). A dry run stays offline: it asks neither question, 
 skip a package that a dry run planned.
 Apply then writes a snapshot of the packages' state (see BACKUPS_DIR). When that fails, nothing is
 changed and the answer is 500 with one of the adb codes ("snapshot failed, aborting: ..."). An enable
-writes none, and the snapshot of an uninstall that the phone refused before it changed a package is
-removed again.
+writes none, and the snapshot of an uninstall that the phone refused at its first package is removed
+again.
 
 Every error answer is {"success": false, "error": <text>, "code": <code>} with one of:
     forbidden_host 403, origin_not_allowed 403, unsupported_media_type 415, token_required 401,
@@ -1503,9 +1503,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
             return ok, (out or err or "").strip() if ok else failure_text(rc, out, err)
 
         done, stopped = run_batch(actionable, change, adb_path, serial, action)
-        if snap and stopped == UNINSTALL_REFUSED and not any(result["status"] == "success" for result in done):
-            # The phone said no before any package was changed. Left in place, this snapshot would be the
-            # newest one and undo nothing. Not after a lost phone: the package in flight may have changed.
+        if snap and stopped == UNINSTALL_REFUSED and all(result["status"] == "not_attempted" for result in done[1:]):
+            # The phone said no to the first package, so nothing was changed. Left in place, this snapshot
+            # would be the newest one and undo nothing. Not after a lost phone, and not when a package
+            # before the refusal failed: without an answer it may have changed. The CLI has the same rule.
             try:
                 snap.unlink()
                 _log(f"snapshot removed, nothing was changed: {snap}")

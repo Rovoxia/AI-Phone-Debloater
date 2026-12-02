@@ -35,27 +35,29 @@ def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0)
     `user` is the Android user the queries name; int() must accept it, or ValueError or TypeError is
     raised before the phone is asked.
 
-    None means the phone gave no answer: `shell` raised RuntimeError, or its stdout holds none of the "@N"
-    lines that the script prints before each query, whatever the queries do. The caller must then change
-    nothing. Any other exception from `shell` passes through.
+    None means the phone gave no full answer: `shell` raised RuntimeError, or its stdout lacks the last
+    "@N" line, which the script prints after its last query, whatever the queries do. An answer that was
+    cut off says nothing about the roles it did not reach. The caller must then change nothing. Any other
+    exception from `shell` passes through.
 
     Every other answer is a dict, which may be empty. One query that fails or prints nothing useful
     protects nothing for its role; the protected list still applies. Every word a query prints that looks
     like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone can never
     match a plan, so reading too much is harmless.
     """
+    end = str(len(_IN_USE_QUERIES))  # the number of the line that ends the answer
     script = "; ".join(f"echo @{i}; {command.format(user=int(user))} 2>&1" for i, (_role, command) in enumerate(_IN_USE_QUERIES))
     try:
-        _rc, out, _err = shell(script)
+        _rc, out, _err = shell(f"{script}; echo @{end}")
     except RuntimeError:
         return None
     found: dict[str, str] = {}
-    answered = False
+    complete = False
     role = None
     for line in out.splitlines():
         marker = _MARKER_RE.fullmatch(line.strip())
         if marker:
-            answered = True
+            complete = complete or marker.group(1) == end
             try:
                 role = _IN_USE_QUERIES[int(marker.group(1))][0]
             except (IndexError, ValueError):  # a number past the last role, or of more digits than int() converts
@@ -65,7 +67,7 @@ def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0)
                 name = word.split("/", 1)[0]
                 if _PACKAGE_RE.fullmatch(name):
                     found.setdefault(name, role)
-    return found if answered else None
+    return found if complete else None
 
 
 def protected_reason(pkg: str, action: str, in_use: dict[str, str], system: Collection[str]) -> str | None:

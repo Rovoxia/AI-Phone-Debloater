@@ -131,7 +131,7 @@ def _load_hardcritical_packages() -> dict[str, str]:
                 rules = data.get("rules") or data.get("packages") or []
                 res = {}
                 for r in rules:
-                    if isinstance(r, dict) and "package" in r:
+                    if isinstance(r, dict) and isinstance(r.get("package"), str):  # anything else is for the validator to name
                         res[r["package"]] = r.get("description") or r.get("name") or "critical system package"
                 if res:
                     return res
@@ -201,10 +201,9 @@ class Logger:
         if not self.quiet: print(msg)
     def ok(self, msg):
         if not self.quiet: print(f"  {green('[OK]')} {msg}")
-    def warn(self, msg):
-        if not self.quiet: print(f"  {yellow('[WARN]')} {msg}")
     def warning(self, msg):
-        if not self.quiet: print(f"  {yellow('[WARN]')} {msg}")
+        # Under --quiet it goes to stderr, like an error: a warning says that the run does less than was asked, or something else.
+        print(f"  {yellow('[WARN]')} {msg}", file=sys.stderr if self.quiet else sys.stdout)
     def error(self, msg):
         print(f"  {red('[ERR]')} {msg}", file=sys.stderr)
     def verbose_log(self, msg):
@@ -604,7 +603,7 @@ class RuleSet:
         if manufacturer is not None:  # None: every file. "": no brand is known, so no brand's file (the caller says so)
             matched = [(rf, d) for rf, d in oem_files if self._matches_manufacturer(rf, d, manufacturer)]
             if manufacturer and not matched:
-                self.logger.warning(f"No OEM rule file matches manufacturer '{manufacturer}'; using universal rules only.")
+                self.logger.warning(_safe(f"No OEM rule file matches manufacturer '{manufacturer}'; using universal rules only."))
             files = [f for f in files if f[0] == univ_path or f in matched]
         for rf, data in files:
             self.loaded_files.append(str(rf))
@@ -666,7 +665,8 @@ class DeviceInfo:
             setattr(self, k, self.adb.getprop(p) or "unknown")
 
     def summary(self):
-        return f"{bold(self.manufacturer)} {self.model} (Android {self.release}, SDK {self.sdk_int})"
+        """One line for the terminal. The values are the phone's own words: their control characters are replaced."""
+        return f"{bold(_safe(self.manufacturer))} {_safe(f'{self.model} (Android {self.release}, SDK {self.sdk_int})')}"
 
     def to_dict(self):
         return {
@@ -744,6 +744,10 @@ class SnapshotManager:
             data = {"created_at": created, "user": 0, "action": data.get("action"), "package_count": len(names),
                     "device": {key: data.get(key) for key in ("serial", "model", "manufacturer")},
                     "packages": [{"name": name, "enabled": name not in was_off, "installed_user0": True} for name in names]}
+        elif not isinstance(data.get("created_at"), str):
+            # A scan export lists its packages in the same way, every package of the phone, and has no "created_at":
+            # restored as a snapshot it would put back and enable all of them.
+            raise DebloatError(f"Not a snapshot file (a scan export records no change to undo): {path}")
         if not isinstance(data.get("device"), dict): data["device"] = {}  # every reader takes the device as an object
         return data
 
@@ -872,8 +876,8 @@ class DebloatEngine:
         if ":" not in address: address += ":5555"
         try:
             dev = self.connection_mgr.connect_wifi(address, timeout=self.timeout)
-        except ConnectionError as exc:
-            raise DebloatError(f"Wireless connection failed: {exc}") from exc
+        except ConnectionError as exc:  # its text says what failed
+            raise DebloatError(str(exc)) from exc
         self.logger.ok(f"Connected to wireless ADB: {address}")
         self.adb.serial = dev.serial
         self._connected = False
@@ -1234,7 +1238,7 @@ class DebloatEngine:
             self.logger.ok("The phone has restarted.")
         else:
             self.logger.error("The phone did not restart and finish starting in time. Wait for it, then check that it works. "
-                              'If the phone shows "Allow USB debugging?", accept it and run the check again. '
+                              'If the phone shows "Allow USB debugging?", it has started: accept the prompt. '
                               f"To undo the change, run the tool with: {undo_flags(report)}")
 
     def debloat_tier(self, tier, action="disable", **kwargs):
@@ -1725,7 +1729,7 @@ def build_parser():
     p.add_argument("--switch-transport", choices=["usb", "wireless"], help="Switch active connection between USB and Wi-Fi")
     p.add_argument("--manufacturer", "-m", help="Force OEM rules (e.g., samsung, xiaomi, oneplus)")
     p.add_argument("--dry-run", action="store_true", help="Simulate without making changes")
-    p.add_argument("--quiet", "-q", action="store_true", help="Suppress output")
+    p.add_argument("--quiet", "-q", action="store_true", help="Print only warnings and errors, and the plan when it needs a confirmation")
     p.add_argument("--verbose", "-v", action="store_true", help="Show debug info")
     p.add_argument("--no-backup", action="store_true", help="Skip automatic backup snapshot")
     p.add_argument("--reboot-check", action="store_true",
@@ -1813,6 +1817,9 @@ def run(args, logger, exports, state):
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    for flag in ("serial", "adb_path", "manufacturer", "report_json", "export_ai", "export_json", "export_csv"):
+        if getattr(args, flag) == "":  # an unset shell variable: read as "flag not given", the run would take another phone or write no file
+            parser.error(f"--{flag.replace('_', '-')} needs a value")
     # (format, path or None for the default file) for each export flag given
     exports = [(fmt, value if isinstance(value, str) else None)
                for fmt, value in (("json", args.export_json), ("csv", args.export_csv)) if value]
@@ -1852,8 +1859,11 @@ def main(argv=None):
 
     logger = Logger(args.quiet, args.verbose)
     if args.report_json:
+        report_path = Path(args.report_json)
         try:  # now: a path that cannot be used must stop the run before the phone is changed, not after
-            Path(args.report_json).parent.mkdir(parents=True, exist_ok=True)
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            if report_path.is_dir() or not os.access(report_path if report_path.exists() else report_path.parent, os.W_OK):
+                raise OSError("it is a folder, or it cannot be written")
         except OSError as exc:
             logger.error(f"Cannot write {args.report_json}: {exc}")
             return 1
