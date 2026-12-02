@@ -76,7 +76,7 @@ Not ready to open a pull request? Use an issue form instead: [request a rule](ht
 | `tier` | integer | **Yes** | Safety tier: `1` (Safe Bloat), `2` (Advanced), `3` (Extreme). |
 | `category` | string | **Yes** | Functional category, one of `bloatware`, `optional_feature`, `telemetry`, `carrier`, `adware` and `voice_assistant`; the `--category` flag filters by it. Choose it by what the user loses: a `telemetry` rule turns off nothing a person uses. |
 | `description` | string | **Yes** | Clear explanation of what the app does and why it is classified at this tier. Printable text on one line. |
-| `breaks` | string | Tier 2 and Tier 3: **Yes**<br>Tier 1: Optional | One sentence about what the user loses while the package is off. The plan shows it under the package. Printable text of at most `140` characters that ends with a period, with no space at either end; a JSON `null` is rejected. |
+| `breaks` | string | Tier 2 and Tier 3: **Yes**<br>Tier 1: Optional | One sentence about what the user loses while the package is off. The plan shows it under the package. The web app's confirmation dialog shows it too, for a Freeze or an Uninstall. Printable text of at most `140` characters that ends with a period, with no space at either end; a JSON `null` is rejected. |
 | `safe_to_remove` | boolean | Optional | `true` if safe to disable or uninstall for user 0. |
 | `recommended_action` | string | Optional | `disable` (preferred) or `uninstall`. |
 
@@ -85,7 +85,7 @@ Two optional fields belong to the file header, beside `manufacturer`:
 | Field | Type | Description |
 |---|---|---|
 | `applies_to` | list of strings | The brands whose phones load this file. Each entry is one lowercase word, listed once. The engine compares it with the first word of the phone's `ro.product.manufacturer`, after mapping `redmi` and `poco` to `xiaomi` and `iqoo` to `vivo`, so write `xiaomi` or `vivo`, not the three words it maps. Without the field, the file loads when that word appears in the file name or in the header's `manufacturer` or `name`. |
-| `setup` | list of strings | Steps a user must take on the phone before adb can change packages on this brand, one short sentence each. `cli/generate_rules_dataset.py` copies them to the web dataset. |
+| `setup` | list of strings | Steps a user must take on the phone before adb can change packages on this brand, one short sentence each. `cli/generate_rules_dataset.py` copies them to the web dataset, and the web app shows them under "How to turn on USB debugging" for that brand. |
 
 The validator (`python cli/tests/validate_rules.py`) fails on a Tier 2 or Tier 3 entry without `breaks`, on a `breaks` value that is not one printable sentence as described above, on an `applies_to` or `setup` that is not a non-empty list of non-empty strings without repeats, and on an `applies_to` entry that is not one lowercase word or is a word the engine maps to another brand. It also fails on a file whose header has neither `name` nor `description`, on an entry without `package` or `description`, on a `name` or `description` that is not printable text on one line, on a package id that is not a valid package name, on a `tier` other than `1`, `2` or `3`, on a `category` other than the six above, on a `tier` in the protected file, and on a package that another rule file or the protected list already holds.
 

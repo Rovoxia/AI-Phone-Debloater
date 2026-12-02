@@ -102,7 +102,7 @@ python cli/src/debloat_engine.py --tier 1
 
 If the scan says that no rule file matches the manufacturer, or that the phone did not report its manufacturer, add `--manufacturer transsion`.
 
-The [web app](/app) works too, over WebUSB in a Chromium browser. It asks before every change and has no dry run.
+The [web app](/app) works too, over WebUSB in a Chromium browser. It asks before every Freeze (its name for disable) and every Uninstall. It has no dry run.
 
 ## How do you undo it?
 

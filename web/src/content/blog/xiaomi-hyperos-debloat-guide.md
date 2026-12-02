@@ -44,7 +44,7 @@ adb shell pm enable --user 0 com.miui.cloudservice.syspack
 adb shell pm enable --user 0 com.miui.micloudsync
 ```
 
-The menu's "Pick packages to restore" option does the same for the packages you tick in a list. In the [web app](/app) you choose packages one by one, so you can leave these four out from the start.
+The menu's "Pick packages to restore" option does the same for the packages you tick in a list. In the [web app](/app) you choose the packages yourself, so you can leave these four out from the start.
 
 ## What else will you notice?
 

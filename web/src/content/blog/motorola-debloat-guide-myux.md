@@ -104,7 +104,7 @@ irm https://debloater.rovoxia.com/run.ps1 | iex
 curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 ```
 
-You can also use the [web app](/app) in a Chromium browser. It asks before every change and saves its own snapshot, and it has no dry run.
+You can also use the [web app](/app) in a Chromium browser. It asks before every Freeze (its name for disable) and every Uninstall, and it saves its own snapshot first. It has no dry run.
 
 ## How do you undo it?
 

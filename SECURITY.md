@@ -27,7 +27,7 @@ We will acknowledge receipt within 3 business days and provide an initial assess
 
 - **Rootless execution only** — operates on Android User 0 via `pm disable-user` / `pm uninstall -k`. Never modifies `/system`, never requires root or an unlocked bootloader.
 - **Critical blacklist** — the core system packages (SystemUI, Telephony, Keystore, package installer, etc.) and the stock home screen, phone and SMS apps and each brand's own keyboard, all listed in `cli/rules/critical-do-not-touch.json`, are permanently blocked in code and cannot be disabled or uninstalled by any flag, argument, or AI prompt.
-- **In-use check** — before a disable or an uninstall the engine and the bridge ask the phone which app is its home screen, keyboard, phone app and SMS app, and skip those. If the phone gives no full answer, they change nothing.
+- **In-use check** — before a disable or an uninstall the engine and the bridge ask the phone which app is its home screen, keyboard, phone app and SMS app, and skip those. Over WebUSB the web app asks the phone itself. If the phone gives no full answer, none of them changes anything.
 - **Uninstall limited to system apps** — a package that `pm list packages -s` does not list is not uninstalled, because restore could not bring it back.
 - **Early stop** — a run stops when the phone is no longer reachable or refuses to uninstall system apps; the remaining packages are reported as not attempted.
 - **Restart check** — with `--reboot-check` the engine restarts the phone after a change and waits until it has started; if it does not, it prints how to restore.

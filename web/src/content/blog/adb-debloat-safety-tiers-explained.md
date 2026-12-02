@@ -56,7 +56,7 @@ python cli/src/debloat_engine.py --tier 1
 
 The scan prints a count for each tier and then the Tier 1 to Tier 3 packages, so you can see how your own phone divides up. Add `--verbose` to list the protected packages and the packages without a rule as well. `--export-json` writes every package to a file.
 
-The [web app](/app) shows the same tiers next to each package. It has no dry run. It asks you to confirm before every change.
+The [web app](/app) shows the same tiers next to each package. It has no dry run. It asks you to confirm before every Freeze (its name for disable) and every Uninstall.
 
 ## How is Tier 4 enforced?
 
@@ -75,7 +75,7 @@ No flag turns Tier 4 off. `--package` with a critical package name is refused, a
 
 Two more checks apply to every package, with or without a rule:
 
-- **Apps in use.** Before a disable or an uninstall, the tool asks the phone which apps are its home screen, keyboard, phone app and SMS app, and skips them. If the phone gives no full answer, the command-line tool and the local bridge change nothing and report an error. If the answer names no app for one of the four roles, only the critical list protects that role. An answer that names no app at all counts as no answer.
+- **Apps in use.** Before a disable or an uninstall, the tool asks the phone which apps are its home screen, keyboard, phone app and SMS app, and skips them. If the phone gives no full answer, the tool changes nothing and reports an error. If the answer names no app for one of the four roles, only the critical list protects that role. An answer that names no app at all counts as no answer.
 - **Uninstall.** Only system apps are uninstalled, the packages that `pm list packages -s` lists. A restore could not bring any other app back, so the tool skips it and says so. Disabling it still works.
 
 Both checks are not yet confirmed on a real phone.

@@ -93,7 +93,7 @@ Anything without a rule is counted as Unknown in a scan, and no tier selects it.
    python cli/src/debloat_engine.py --package com.heytap.themestore --dry-run
    ```
 
-Prefer a browser? The [web app](/app) does the same over WebUSB in Chromium browsers. It asks before every change and has no dry run.
+Prefer a browser? The [web app](/app) does the same over WebUSB in Chromium browsers. It asks before every Freeze (its name for disable) and every Uninstall. It has no dry run.
 
 ## How do you undo it?
 

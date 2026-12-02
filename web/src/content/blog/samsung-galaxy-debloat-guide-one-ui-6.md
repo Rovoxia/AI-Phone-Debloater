@@ -120,7 +120,7 @@ Tier 4 (Critical) is a fixed list that the tool refuses to disable or uninstall,
 
 ## Can you do it from the browser instead?
 
-Yes. The [web app](/app) connects to the phone over WebUSB in a Chromium browser such as Chrome or Edge. Other browsers reach the phone through a small local bridge that the app tells you how to start. The app lists your packages with their tiers, asks you to confirm before every change and saves a snapshot in the browser first. It has no dry run: the confirmation dialog is the preview.
+Yes. The [web app](/app) connects to the phone over WebUSB in a Chromium browser such as Chrome or Edge. Other browsers reach the phone through a small local bridge that the app tells you how to start. The app lists your packages with their tiers. It asks you to confirm before every Freeze (its name for disable) and every Uninstall, and it saves a snapshot in the browser first. It has no dry run: the confirmation dialog is the preview.
 
 No cable? See [wireless ADB setup](/blog/wireless-adb-debloat-setup-android-11).
 

@@ -99,7 +99,7 @@ irm https://debloater.rovoxia.com/run.ps1 | iex
 curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 ```
 
-Or open the [web app](/app) in Chrome or Edge with the phone on a USB cable. It asks you to confirm before every change. It has no dry run.
+Or open the [web app](/app) in Chrome or Edge with the phone on a USB cable. It asks you to confirm before every Freeze (its name for disable) and every Uninstall. It has no dry run.
 
 ## How do you undo a debloat?
 

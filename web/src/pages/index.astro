@@ -154,7 +154,7 @@ const facts: { icon: IconName; title: string; html: string }[] = [
   {
     icon: 'smartphone',
     title: 'Apps in use are skipped',
-    html: 'Before a run it asks the phone which app is its home screen, keyboard, phone app and SMS app. It leaves those alone, whatever was selected. If the phone does not answer, the CLI and the local bridge change nothing.',
+    html: 'Before a run it asks the phone which app is its home screen, keyboard, phone app and SMS app. It leaves those alone, whatever was selected. If the phone does not answer, it changes nothing.',
   },
   {
     icon: 'trash-2',
@@ -518,11 +518,11 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
             </li>
             <li class="flex gap-3">
               <Icon name="check" class="mt-[0.3em] size-4 text-accent" />
-              <span>Every change opens a confirmation dialog that lists the packages. There is no dry run.</span>
+              <span>Every Freeze and Uninstall opens a confirmation dialog that lists the packages. There is no dry run.</span>
             </li>
             <li class="flex gap-3">
               <Icon name="check" class="mt-[0.3em] size-4 text-accent" />
-              <span>A snapshot is saved in the browser before each change and can be restored from there.</span>
+              <span>A snapshot is saved in the browser before each Freeze or Uninstall and can be restored from there.</span>
             </li>
           </ul>
           <p class="mt-stack-lg">
@@ -771,9 +771,11 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
           <h3 class="h4">Restore in the web app</h3>
           <p class="mt-2 max-w-measure text-sm text-muted">
             The web app keeps its snapshots in the browser you used. Open Snapshots and choose Restore, or use Restore on
-            a single package's row. Clearing that browser's site data removes its snapshots; the ADB commands above
-            still work without them. A snapshot saved from there with Download JSON can also be restored by the CLI:
-            pass the file to <code class="code">--restore</code>.
+            a single package's row. Restore in the Snapshots dialog starts at once, without a confirmation dialog.
+            Clearing that browser's site data removes its snapshots; the ADB commands above still work without them. A
+            snapshot saved from there with Download JSON can also be restored by the CLI: pass the file to
+            <code class="code">--restore</code>. Import JSON in that dialog reads a snapshot file of the web app, the
+            CLI or the bridge.
           </p>
           <p class="mt-2">
             <a href="/app" class="link inline-flex min-h-11 items-center">Open the web app</a>

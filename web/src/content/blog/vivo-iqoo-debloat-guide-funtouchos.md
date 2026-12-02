@@ -87,7 +87,7 @@ To keep one of the Tier 1 apps, apply the tier and then restore that one package
 python cli/src/debloat_engine.py --package com.vivo.magazine --dry-run
 ```
 
-The [web app](/app) is the other route: it runs in a Chromium browser over WebUSB, shows the same tiers and asks before every change. It has no dry run.
+The [web app](/app) is the other route: it runs in a Chromium browser over WebUSB and shows the same tiers. It asks before every Freeze (its name for disable) and every Uninstall. It has no dry run.
 
 ## How do you bring an app back?
 

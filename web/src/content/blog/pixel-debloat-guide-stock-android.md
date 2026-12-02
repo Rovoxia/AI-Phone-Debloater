@@ -90,7 +90,7 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 
 ## Is the web app easier for picking single packages?
 
-For a Pixel, often yes. The [web app](/app) opens on the "Bloat found" view: the packages with a Tier 1 to Tier 3 rule that are still enabled, each with its tier. You act on the ones you choose. It works over WebUSB in Chrome, Edge and other Chromium browsers, asks you to confirm before every change and saves a snapshot in the browser first. It has no dry run.
+For a Pixel, often yes. The [web app](/app) opens on the filter "Bloat found": the packages with a Tier 1 to Tier 3 rule that are still enabled, each with its tier. If the phone cannot say which packages are installed, it opens on "All". You act on the ones you choose. It works over WebUSB in Chrome, Edge and other Chromium browsers. It asks you to confirm before every Freeze (its name for disable) and every Uninstall, and it saves a snapshot in the browser first. It has no dry run.
 
 ## How do you get a feature back?
 
