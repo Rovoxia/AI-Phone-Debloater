@@ -1485,9 +1485,10 @@ class DebloatEngine:
     def restore(self, ident=None, selected_pkgs=None):
         if ident is None:
             self.ensure_connected()
-            # Newest first. Only this phone's snapshots (same serial, or same model for USB vs wireless serials).
-            backups = [b for b in self.list_backups()
-                       if b["device"].get("serial") == self.device.serial or b["device"].get("model") == self.device.model]
+            # Newest first. Only this phone's snapshots (same serial, or same model for USB vs wireless serials), and none
+            # without a package: an older bridge wrote one when a run had nothing left to change.
+            backups = [b for b in self.list_backups() if b["package_count"] != 0
+                       and (b["device"].get("serial") == self.device.serial or b["device"].get("model") == self.device.model)]
             if not backups:
                 raise DebloatError(f"No backup snapshot found for this device ({self.device.serial}). Run --list-snapshots and pass one to --restore.")
             ident = backups[0]["path"]

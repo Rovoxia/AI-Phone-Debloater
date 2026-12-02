@@ -232,6 +232,12 @@ class TestSnapshots(EngineTestCase):
         self.assertEqual(report["restored"], [BLOAT])
         self.assertEqual(self.mutating(), [f"shell pm enable --user 10 {BLOAT}"])
 
+    def test_restore_without_value_passes_over_a_snapshot_without_packages(self):
+        # An older bridge wrote such a file when a run had nothing left to change. As the newest one it would stop every bare --restore.
+        mine = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00")
+        self.write_snapshot("snapshot_TestPhone_20260102_000000.json", "2026-01-02T00:00:00", package_count=0, packages=[])
+        self.assertEqual(self.make_engine().restore()["snapshot"], mine)
+
     def test_restore_without_value_skips_other_phones_snapshots(self):
         mine = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00")
         self.write_snapshot("snapshot_Other_20260102_000000.json", "2026-01-02T00:00:00",
