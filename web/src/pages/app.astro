@@ -20,7 +20,7 @@ const crumbs: Crumb[] = [
 ];
 
 const DESCRIPTION =
-  'Remove Android bloatware from your browser over WebUSB or a local ADB bridge. No root. Every change is confirmed first and can be restored from a snapshot.';
+  'Remove Android bloatware from your browser over WebUSB or a local ADB bridge. No root. Freeze and Uninstall ask first and can be undone from a snapshot.';
 
 // The one-line launchers. The Copy buttons read the command from the element with this id.
 const BRIDGE_COMMANDS = [
@@ -84,8 +84,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         <p class="app-intro lead mt-stack">
           Remove preinstalled apps from an Android phone in your browser, without root. Connect over USB with WebUSB,
           which needs a Chromium browser such as Chrome or Edge, or through the local ADB bridge, which other browsers
-          use. The page lists every package on the phone with its safety tier. Each change asks for confirmation, a
-          snapshot is saved first, and you can restore from it later. The {RULE_STATS.critical} critical system
+          use. The page lists every package on the phone with its safety tier. A Freeze or an Uninstall asks for
+          confirmation, a snapshot is saved first, and you can restore from it later. The {RULE_STATS.critical} critical system
           packages on the protected list stay locked.
         </p>
 
@@ -431,8 +431,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         <section id="connect-panel" class="mt-stack-lg" aria-labelledby="connect-title">
           <h2 id="connect-title" class="h2" tabindex="-1">Connect your phone</h2>
           <p class="measure mt-3 text-muted">
-            Turn on USB debugging on the phone, then choose one of the two connections. No package is changed until
-            you confirm an action.
+            Turn on USB debugging on the phone, then choose one of the two connections. Connecting changes no
+            package.
           </p>
 
           <!-- Shown by the script when the browser says it runs on a phone or tablet. A note only:
@@ -830,8 +830,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     </div>
     <div class="dialog-body">
       <p>
-        A snapshot is saved in this browser before every change. Restore puts the listed packages back for user 0 and
-        enables them again. Packages that were already disabled before the snapshot are left alone. Import JSON also
+        A snapshot is saved in this browser before every change that starts from the package table. Restore puts the
+        listed packages back for user 0 and enables them again. Packages that were already disabled before the snapshot are left alone. Import JSON also
         reads the snapshot files that the command-line tool and the local bridge save in
         <code class="code">~/AiPhoneDebloater/backups/</code>.
       </p>
@@ -915,7 +915,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
   </template>
 
   <template id="tpl-snapshot-empty">
-    <li class="py-6 text-center">No snapshots yet. A snapshot is saved automatically before every change.</li>
+    <li class="py-6 text-center">No snapshots yet. One is saved before every change that starts from the package table.</li>
   </template>
 
   <!-- One device of the bridge's list. The model and serial come from the phone through adb: the
@@ -2873,11 +2873,6 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         return;
       }
       log('INFO', `Snapshot ${snapshot.id} saved locally before ${action} of ${actionable.length} package(s).`);
-      // Not for a restore: the bridge writes no snapshot before one.
-      if (transport === 'bridge' && action !== 'enable') {
-        log('INFO', 'The local bridge also writes its own pre-mutation snapshot before apply.', true);
-      }
-
       busy = true;
       updateCounts();
       const origin = runOrigin();
