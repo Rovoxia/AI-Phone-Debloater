@@ -1,6 +1,6 @@
 # 🚀 Quickstart Guide — AI-Phone-Debloater
 
-Remove preloaded OEM bloatware from your phone with **no root required**. By default the tool writes a snapshot before every change and can restore it, and it refuses the protected system packages.
+Remove preloaded OEM bloatware from your phone with **no root required**. By default the tool writes a snapshot before every disable or uninstall and can restore it, and it refuses the protected system packages.
 
 🌐 **Official Website & Docs:** [https://debloater.rovoxia.com](https://debloater.rovoxia.com)  
 🤖 **Master AI Prompt Raw Endpoint:** [https://debloater.rovoxia.com/prompt.md](https://debloater.rovoxia.com/prompt.md)
@@ -73,7 +73,7 @@ From the interactive menu:
 - Press **`5`** to **Extreme Debloat Tier 3** (packages whose loss also reaches people who never open them, such as the Transsion OTA updater, Galaxy Store or Pixel Device Health Services).
 - Options `3`, `4` and `5` ask whether to **disable** (the default, reversible) or **uninstall**, then show the plan and ask for confirmation. Under a package the plan says what stops working when its rule has such a sentence.
 - An uninstall is done only for system apps, and the apps in use as home screen, keyboard, phone app or SMS app are skipped. After a change the menu asks whether to restart the phone to check that it starts (USB only). These three checks are not yet confirmed on a real phone.
-- Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those; the line under the list says what the highlighted app is or what stops working without it).
+- Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those; the text under the list says what stops working without the highlighted app, when its rule says so, and then what the app is).
 - Press **`6`** to **Export for AI** (writes a Markdown device profile for Claude, ChatGPT, or Cursor, without the phone's serial number).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
 - Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores every app in the snapshot to the state it recorded, or untick the apps to leave as they are).

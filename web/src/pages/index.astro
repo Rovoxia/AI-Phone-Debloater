@@ -20,11 +20,11 @@ const { rules } = rulesData;
 /* ---- Head ---------------------------------------------------------------- */
 
 const TITLE = 'Android Debloater Without Root (ADB) | AI Phone Debloater';
-const DESCRIPTION = `Open-source Android debloater that removes bloatware over ADB without root. ${RULE_STATS.total} curated rules, ${RULE_STATS.critical} protected system packages and a snapshot before every change.`;
+const DESCRIPTION = `Open-source Android debloater that removes bloatware over ADB without root. ${RULE_STATS.total} curated rules, ${RULE_STATS.critical} protected system packages and a snapshot before each removal.`;
 
 // The definition under the <h1>. It names the product, so it stands alone when quoted, and it is
 // also the SoftwareApplication description.
-const DEFINITION = `AI Phone Debloater is a free, open-source Android debloater. It disables or uninstalls preinstalled apps over ADB for one user profile, without root, an unlocked bootloader or any write to the system partition. It matches installed packages against a set of ${RULE_STATS.removable} removal rules in three safety tiers, refuses to touch ${RULE_STATS.critical} critical system packages, and saves a restore snapshot before every change.`;
+const DEFINITION = `AI Phone Debloater is a free, open-source Android debloater. It disables or uninstalls preinstalled apps over ADB for one user profile, without root, an unlocked bootloader or any write to the system partition. It matches installed packages against a set of ${RULE_STATS.removable} removal rules in three safety tiers, refuses to touch ${RULE_STATS.critical} critical system packages, and saves a restore snapshot before every disable or uninstall.`;
 
 /* ---- Master prompt (read at build time, embedded once) ------------------- */
 
@@ -143,8 +143,8 @@ const facts: { icon: IconName; title: string; html: string }[] = [
   },
   {
     icon: 'rotate-ccw',
-    title: 'A snapshot before every change',
-    html: 'Before it changes anything, it records which packages are installed and enabled. If the snapshot cannot be saved, it stops without touching the phone.',
+    title: 'A snapshot before every disable or uninstall',
+    html: 'Before it disables or uninstalls anything, it records which packages are installed and enabled. If the snapshot cannot be saved, it stops without touching the phone.',
   },
   {
     icon: 'lock',
@@ -154,12 +154,12 @@ const facts: { icon: IconName; title: string; html: string }[] = [
   {
     icon: 'smartphone',
     title: 'Apps in use are skipped',
-    html: 'Before a run it asks the phone which app is its home screen, keyboard, phone app and SMS app. It leaves those alone, whatever was selected.',
+    html: 'Before a run it asks the phone which app is its home screen, keyboard, phone app and SMS app. It leaves those alone, whatever was selected. If the phone does not answer, the CLI and the local bridge change nothing.',
   },
   {
     icon: 'trash-2',
     title: 'Only system apps are uninstalled',
-    html: 'A system app stays on the system image, so restore can bring it back. The uninstall of any other package is refused; such a package can still be disabled. This check and the one for apps in use are new and not yet confirmed on a real phone.',
+    html: 'A system app stays on the system image, so restore can bring it back. The uninstall of any other package is refused; such a package can still be disabled. This check and the one for apps in use are not yet confirmed on a real phone.',
   },
 ];
 
@@ -177,7 +177,7 @@ const comparison: { label: string; cells: [string, string, string] }[] = [
   },
   {
     label: 'Undo',
-    cells: ['A snapshot is saved before every change', 'You keep your own record of what you changed', 'Depends on what was changed'],
+    cells: ['A snapshot is saved before every disable or uninstall', 'You keep your own record of what you changed', 'Depends on what was changed'],
   },
 ];
 
@@ -333,8 +333,8 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
           <p>
             It does not back up your photos, chats or files: a snapshot holds package states only. It does not measure
             memory or battery use, so this site publishes no performance figures. And turning off an app can take a
-            feature you use with it, which is why the tool saves a snapshot before every change and can restore from
-            it.
+            feature you use with it, which is why the tool saves a snapshot before every disable or uninstall and can
+            restore from it.
           </p>
         </div>
       </div>

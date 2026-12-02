@@ -21,7 +21,7 @@ Yes. AI Phone Debloater reads the manufacturer name from the phone. Vivo matches
 
 The tool loads the whole file. A rule for an app that is not installed does nothing. This guide leaves out the rules for Oppo and Realme packages and lists the rest. The [BBK package list](/oems/bbk) has all of them.
 
-If a scan reports that no rule file matches your phone, run it again with `--manufacturer vivo`.
+If a scan reports that no rule file matches your phone, or that the phone did not report its manufacturer, run it again with `--manufacturer vivo`.
 
 ## What do the Vivo rules turn off, and what will you notice?
 
@@ -71,7 +71,7 @@ On top of these, the [universal rules](/oems/universal) cover partner and carrie
    Either one downloads the command-line tool and opens a menu.
 4. **Choose 1 to scan.** You get a count for each tier, and the Tier 1 to Tier 3 packages with their tier and whether they are enabled.
 5. **Choose 2 for a Tier 1 dry run.** It prints what would be disabled and changes nothing.
-6. **Choose 3 to apply Tier 1.** Press Enter at the action question to keep the default, disable. The tool shows the list, asks you to confirm, writes a snapshot and then disables the packages.
+6. **Choose 3 to apply Tier 1.** Press Enter at the action question to keep the default, disable. The tool shows the list, asks you to confirm, writes a snapshot and then disables the packages. Over USB, it then asks whether to restart the phone to check that it starts. Press Enter to skip the restart.
 
 From a copy of the repository the same three steps are:
 

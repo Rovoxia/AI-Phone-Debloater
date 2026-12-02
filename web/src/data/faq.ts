@@ -59,12 +59,12 @@ export const FAQ: FaqItem[] = [
   item(
     'backup',
     'What should I back up before debloating, and how do I stay safe?',
-    `AI Phone Debloater saves a snapshot of package states before it changes anything, and it refuses to touch ${RULE_STATS.critical} critical system packages. It also skips the app in use as the phone's home screen, keyboard, phone app or SMS app; that check is new and not yet confirmed on a real phone. A snapshot records which packages were installed and enabled, not your files, so back up photos and other important data first. Start with Tier 1, and in the CLI run <code>--dry-run</code> to preview a plan before you apply it.`,
+    `AI Phone Debloater saves a snapshot of package states before it disables or uninstalls anything, and it refuses to touch ${RULE_STATS.critical} critical system packages. It also skips the app in use as the phone's home screen, keyboard, phone app or SMS app; that check is not yet confirmed on a real phone. A snapshot records which packages were installed and enabled, not your files, so back up photos and other important data first. Start with Tier 1, and in the CLI run <code>--dry-run</code> to preview a plan before you apply it.`,
   ),
   item(
     'restore-apps',
     'Can I restore an app after removing it?',
-    'Yes. AI Phone Debloater writes a snapshot before every change, and the CLI restores it with <code>--restore</code>, or brings one package back with <code>--restore --package &lt;package&gt;</code>. A single app can also be brought back over ADB: <code>adb shell cmd package install-existing --user 0 &lt;package&gt;</code> for an uninstalled app, or <code>adb shell pm enable --user 0 &lt;package&gt;</code> for a disabled one. System apps stay on the read-only system image; they are only removed for the user profile. The tool refuses to uninstall any other package, because it could not be brought back; such a package can still be disabled.',
+    'Yes. AI Phone Debloater writes a snapshot before every disable or uninstall, and the CLI restores it with <code>--restore</code>, or brings one package back with <code>--restore --package &lt;package&gt;</code>. A single app can also be brought back over ADB: <code>adb shell cmd package install-existing --user 0 &lt;package&gt;</code> for an uninstalled app, or <code>adb shell pm enable --user 0 &lt;package&gt;</code> for a disabled one. System apps stay on the read-only system image; they are only removed for the user profile. The tool refuses to uninstall any other package, because it could not be brought back; such a package can still be disabled.',
   ),
   item(
     'benefits',
@@ -74,7 +74,7 @@ export const FAQ: FaqItem[] = [
   item(
     'comparison',
     'What does AI Phone Debloater do that a manual ADB debloat does not?',
-    `AI Phone Debloater looks up every installed package in a curated set of ${RULE_STATS.total} rules: ${RULE_STATS.removable} removal rules in three safety tiers and ${RULE_STATS.critical} critical system packages that it refuses to touch. It saves a restore snapshot before each change, and it runs three ways: a Python CLI, a web app in the browser, and a prompt for AI coding agents. It is free, MIT-licensed and needs no root.`,
+    `AI Phone Debloater looks up every installed package in a curated set of ${RULE_STATS.total} rules: ${RULE_STATS.removable} removal rules in three safety tiers and ${RULE_STATS.critical} critical system packages that it refuses to touch. It saves a restore snapshot before each disable or uninstall, and it runs three ways: a Python CLI, a web app in the browser, and a prompt for AI coding agents. It is free, MIT-licensed and needs no root.`,
   ),
   item(
     'ota',
@@ -94,6 +94,6 @@ export const FAQ: FaqItem[] = [
   item(
     'oem-rules',
     'How do the OEM debloat rules work across phone brands?',
-    `The AI Phone Debloater CLI reads the phone's manufacturer over ADB (<code>ro.product.manufacturer</code>) and loads the universal rules plus the rule files that name that brand. A brand without a rule file gets the universal rules only; if the phone reports no manufacturer, every brand file is loaded. The web app checks each package against the whole rule set instead. The rules cover Samsung, Xiaomi, Google Pixel, OnePlus, Oppo, Realme, Vivo, Motorola, Huawei and Transsion (Tecno, Infinix, itel). Every rule is listed in the <a href="/oems">package list by OEM</a>.`,
+    `The AI Phone Debloater CLI reads the phone's manufacturer over ADB (<code>ro.product.manufacturer</code>) and loads the universal rules plus the rule files that name that brand. A brand without a rule file gets the universal rules only, and so does a phone that reports no manufacturer. The CLI prints a warning in both cases. Its flag <code>--manufacturer</code> sets the brand by hand, for example <code>--manufacturer samsung</code>. The web app checks each package against the whole rule set instead. The rules cover Samsung, Xiaomi, Google Pixel, OnePlus, Oppo, Realme, Vivo, Motorola, Huawei and Transsion (Tecno, Infinix, itel). Every rule is listed in the <a href="/oems">package list by OEM</a>.`,
   ),
 ];

@@ -26,7 +26,7 @@ Every phone also gets the [universal rules](/oems/universal) for carrier and par
 
 No package appears in both files. A rule for an app that is not installed does nothing, so only part of each file applies to any one phone. The next two sections take the files one at a time.
 
-If a scan reports that no rule file matches the manufacturer, run it again with `--manufacturer oneplus`. The flag replaces the detected name for that one run.
+If a scan reports that no rule file matches the manufacturer, or that the phone did not report its manufacturer, run it again with `--manufacturer oneplus`. The flag sets the manufacturer name for that one run.
 
 ## What do the OnePlus rules turn off?
 

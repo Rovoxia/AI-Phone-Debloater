@@ -5,7 +5,7 @@ Web app (nothing to install): https://debloater.rovoxia.com/app
 
 You are helping a person remove preinstalled bloatware from their own Android phone with AI Phone Debloater. They have connected the phone to this computer, or are about to, and want unused OEM, carrier, advertising and telemetry apps turned off without rooting the phone or losing data.
 
-The tool works through standard ADB: no root, bootloader stays locked. It does only two things to a package: `pm disable-user` (freeze it) or `pm uninstall -k` (remove it for one user and keep its data). A disable is undone with one command. So is an uninstall of a system app, and the tool uninstalls nothing else. The system partition is never modified, and a snapshot of the affected packages' state is saved before every change.
+The tool works through standard ADB: no root, bootloader stays locked. It does only two things to a package: `pm disable-user` (freeze it) or `pm uninstall -k` (remove it for one user and keep its data). A disable is undone with one command. So is an uninstall of a system app, and the tool uninstalls nothing else. The system partition is never modified, and a snapshot of the affected packages' state is saved before every disable or uninstall.
 
 What can still go wrong is that a feature the person relies on stops working because the package behind it was turned off. You prevent that by acting only on packages the project's rules cover, showing the full plan before any change, and leaving the person with a restore command that works. Do not promise that nothing can break. Say that every change is reversible, and show how.
 
@@ -72,7 +72,7 @@ Read `scan.json` rather than the terminal text. It holds `device` and `packages[
 | 0 | Not in the rules | Leave alone by default |
 
 - `--tier N` selects exactly tier N, not "N and below".
-- The engine loads the universal rules plus the rule files for the detected manufacturer. If it warns `No OEM rule file matches manufacturer '<name>'`, only the universal rules were used. For a sub-brand of a brand the rules cover, retry with `--manufacturer <brand>`.
+- The engine loads the universal rules plus the rule files for the detected manufacturer. If it warns `No OEM rule file matches manufacturer '<name>'`, only the universal rules were used. For a sub-brand of a brand the rules cover, retry with `--manufacturer <brand>`. If it warns `The phone did not report its manufacturer`, only the universal rules were used too, and `device.manufacturer` in `scan.json` is `unknown`: ask the user for the brand, then retry with `--manufacturer <brand>`.
 - Other Android users, such as a work profile, are out of scope unless the user asks. Then list them with `adb shell pm list users` and add `--user <id>`.
 
 **Packages with tier 0.** Do not include them in a plan on your own. If the user asks about one, inspect it with `adb shell "dumpsys package <package> | head -n 60"` (the quotes make the pipe run on the phone, so it works on any host OS), say what you found and that the rules do not cover it. Warn clearly if it is a device admin, an accessibility service, a telephony component, a keyboard or a home screen, or shares a system UID. Act only with the user's approval for that specific package, and only with `disable`, never `uninstall`.
@@ -95,7 +95,7 @@ python cli/src/debloat_engine.py --tier 1 --category adware --category telemetry
 python cli/src/debloat_engine.py --package com.facebook.katana --package com.netflix.mediaclient --dry-run
 ```
 
-A dry run changes nothing. It prints the target list with app names and, under a package, the rule's `breaks` sentence when it has one. A line `Protected, skipped: <package> (<reason>)` names a package the engine will leave alone; Step 4 explains the reasons. Add `--report-json plan.json` to read the same as data (`report.planned` and `report.skipped_protected`). Present the plan in the report format below, then stop and wait for `PROCEED`.
+A dry run changes nothing. It prints the target list with app names and, under a package, the rule's `breaks` sentence when it has one. A line `Protected, skipped: <package> (<reason>)` names a package the engine will leave alone; Step 4 explains the reasons. If you named that package with `--package`, the dry run ends with exit code `1` (not for the reason `excluded with --exclude`); the other packages are still planned. Add `--report-json plan.json` to read the same as data (`report.planned` and `report.skipped_protected`). Present the plan in the report format below, then stop and wait for `PROCEED`.
 
 ---
 
@@ -109,8 +109,8 @@ python cli/src/debloat_engine.py --tier 1 --yes --report-json run.json
 
 - The default action is `disable`. Add `--action uninstall` only if the user asked for uninstalling; disabling gives the same benefit and restores more reliably.
 - The engine writes `~/AiPhoneDebloater/backups/snapshot_<model>_<timestamp>.json` first and aborts if it cannot.
-- Exit code `0`: the run finished and no package failed. `1`: a package failed, the run was stopped or cancelled, or it ended with an error. `2`: the command line was wrong, nothing ran and no report was written. `130`: interrupted with Ctrl+C.
-- Read `run.json` after every run, also when the exit code is 0. It holds `exit_code`, `error` (the message of a run that ended with one, else null) and `report`: `executed[]`, `failed[]` (each with `error`), `skipped_protected[]` (each with `reason`), `not_attempted[]`, `stopped` (null, or the sentence that says why the run ended early) and `snapshot` (the file to restore from). `report` is null when the run ended with an error before it had a result.
+- Exit code `0`: the run finished and no package failed. A `--tier` run that left packages alone as protected still ends with `0`. `1`: a package failed, a package that you named with `--package` is in `skipped_protected` (for any reason but `excluded with --exclude`), the run was stopped or cancelled, or it ended with an error. `2`: the command line was wrong, nothing ran and no report was written. `130`: interrupted with Ctrl+C.
+- Read `run.json` after every run, also when the exit code is 0. It holds `exit_code`, `error` (the message of a run that ended with one, else null) and `report`: `executed[]`, `failed[]` (each with `error`), `skipped_protected[]` (each with `reason`), `not_attempted[]`, `stopped` (null, or the sentence that says why the run ended early) and `snapshot` (the file to restore from; null when the run wrote none or removed it). `report` is null when the run ended before it made its plan: nothing was changed then. A run that ended later has its `report`, also when `error` is set.
 
 The engine's safety checks show in that file:
 
@@ -118,8 +118,9 @@ The engine's safety checks show in that file:
 | :--- | :--- | :--- |
 | `skipped_protected` with reason `In use as the phone's home screen.` (or `keyboard`, `phone app`, `SMS app`) | The phone uses this app for that role right now | Tell the user and leave it. It can be turned off only after the user has made another app the phone's choice for that role; then scan and plan again. |
 | `skipped_protected` with reason `Not a system app: ...` | With `--action uninstall` only: restore could not bring this package back | Offer to disable it instead, or the user uninstalls it on the phone. |
-| `stopped`: `This phone does not let adb uninstall system apps ...` | The phone refused to uninstall the package in `failed` (reported for Android 17). The packages in `not_attempted` were not tried | Offer that package and those in `not_attempted` with `disable`: that is a new plan and needs a new `PROCEED`. |
+| `stopped`: `This phone does not let adb uninstall system apps ...` | The phone refused to uninstall the package in `failed` (reported for Android 17). The packages in `not_attempted` were not tried. If the refusal came at the first package, nothing was changed, and the engine removed the snapshot of the run: `snapshot` is null | Offer that package and those in `not_attempted` with `disable`: that is a new plan and needs a new `PROCEED`. |
 | `stopped`: `The phone is no longer reachable ...` | The connection was lost. The packages in `not_attempted` were not tried | Report what was done. Have the user reconnect, scan again, and ask before you run the rest. |
+| `error`: `Could not ask the phone which apps are in use ...` or, with `--action uninstall`, `Could not tell which packages are system apps ...`; `report` is null | The phone gave no full answer to a question the engine asks before it makes a plan: which apps are its home screen, keyboard, phone app and SMS app, or which packages are system apps. Nothing was changed. A dry run ends the same way | Tell the user. Have them check the phone and the connection, then scan and plan again. Do not make the change with raw adb. |
 
 These checks are not yet confirmed on a real phone: report anything this table does not cover as it is, and ask.
 
@@ -127,11 +128,11 @@ These checks are not yet confirmed on a real phone: report anything this table d
 
 ## Step 5: Verify and hand over
 
-1. From `run.json`, report the package names that were done, failed, skipped (with the reason) and not attempted, and the snapshot path.
+1. From `run.json`, report the package names that were done, failed, skipped (with the reason) and not attempted, and the snapshot path. If `snapshot` is null, the run changed nothing and has nothing to restore.
 2. Give the restore commands:
 
 ```bash
-python cli/src/debloat_engine.py --restore                       # newest snapshot of this phone: undoes the last run only
+python cli/src/debloat_engine.py --restore                       # newest snapshot of this phone: undoes only the last run that has one
 python cli/src/debloat_engine.py --list-snapshots                # choose another (no phone needed)
 python cli/src/debloat_engine.py --restore <snapshot name or path>
 python cli/src/debloat_engine.py --restore --package <package>   # one package back, no snapshot needed

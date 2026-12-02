@@ -8,7 +8,7 @@ answer: >-
   Debloater then scans, previews and applies changes over Wi-Fi with the same commands, snapshot and
   restore as over a USB cable.
 pubDate: 2026-11-01
-updatedDate: 2026-11-27
+updatedDate: 2026-12-02
 category: Setup
 tags: [Wireless ADB, Wireless debugging, QR pairing, Android 11]
 ---
@@ -18,7 +18,7 @@ tags: [Wireless ADB, Wireless debugging, QR pairing, Android 11]
 - A phone with Android 11 or newer. Wireless debugging with a pairing code or a QR code starts with that version.
 - The phone and the computer on the same Wi-Fi network.
 - Developer options switched on: Settings > About phone, tap Build number seven times.
-- AI Phone Debloater on the computer. The command-line tool needs Python 3.11 or newer and ADB. The one-line installers look for both and install them if they are missing.
+- AI Phone Debloater on the computer. The command-line tool needs Python 3.11 or newer and ADB. The one-line installers look for both and try to install them if they are missing.
 
 You do not need a USB cable, root or an unlocked bootloader.
 

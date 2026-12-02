@@ -89,7 +89,7 @@ The tool does not root the phone, unlock the bootloader or write to the system p
 
 4. **In the menu, choose 1** to scan. Nothing changes.
 5. **Choose 2** for a dry run of Tier 1. It prints the plan and changes nothing.
-6. **Choose 3** to apply Tier 1. Press Enter at the action question to keep the default, disable. You confirm the list, a snapshot is saved, and the packages are disabled.
+6. **Choose 3** to apply Tier 1. Press Enter at the action question to keep the default, disable. You confirm the list, a snapshot is saved, and the packages are disabled. Over USB, the menu then asks whether to restart the phone to check that it starts. Press Enter to skip the restart.
 7. **Stop there for a day.** Then decide about Tier 2. Option 5 is Tier 3: skip it.
 
 The same steps from a copy of the repository:
@@ -100,7 +100,7 @@ python cli/src/debloat_engine.py --tier 1 --dry-run
 python cli/src/debloat_engine.py --tier 1
 ```
 
-If the scan says that no rule file matches the manufacturer, add `--manufacturer transsion`.
+If the scan says that no rule file matches the manufacturer, or that the phone did not report its manufacturer, add `--manufacturer transsion`.
 
 The [web app](/app) works too, over WebUSB in a Chromium browser. It asks before every change and has no dry run.
 

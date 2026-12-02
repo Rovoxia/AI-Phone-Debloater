@@ -62,7 +62,7 @@ The [web app](/app) shows the same tiers next to each package. It has no dry run
 
 In more than one place, so that one missed check is not enough to disable a core package:
 
-1. **The command-line tool** checks named packages against the critical list before it contacts the phone, and again after the rule files are loaded. If a critical package was named, it refuses the whole command and changes nothing.
+1. **The command-line tool** checks named packages against the critical list before it scans the phone, and again after the rule files are loaded. If a critical package was named, it refuses the whole command and changes nothing.
 2. **The plan step** drops any critical package that reaches it and reports it as protected.
 3. **The rule loader** ignores a removal rule for a package that is on the critical list.
 4. **The local bridge** that serves the web app checks the same list before it runs a change.
@@ -75,7 +75,7 @@ No flag turns Tier 4 off. `--package` with a critical package name is refused, a
 
 Two more checks apply to every package, with or without a rule:
 
-- **Apps in use.** Before a disable or an uninstall, the tool asks the phone which apps are its home screen, keyboard, phone app and SMS app, and skips them.
+- **Apps in use.** Before a disable or an uninstall, the tool asks the phone which apps are its home screen, keyboard, phone app and SMS app, and skips them. If the phone gives no full answer, the command-line tool and the local bridge change nothing and report an error. If the answer names no app for one of the four roles, only the critical list protects that role.
 - **Uninstall.** Only system apps are uninstalled, the packages that `pm list packages -s` lists. A restore could not bring any other app back, so the tool skips it and says so. Disabling it still works.
 
 Both checks are not yet confirmed on a real phone.
