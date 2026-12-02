@@ -9,30 +9,17 @@ Clean your phone and remove preloaded OEM bloatware at the maximum safe level in
 
 ## ⚡ Track 1: 1-Click AI Agent Execution (Recommended)
 
-Copy & paste this official master prompt directly into **Claude Code CLI**, **ChatGPT**, **Cursor**, **Windsurf**, or **Gemini**:
+Copy & paste this into your AI assistant or coding agent. It sends the assistant to the one official master prompt:
 
 ```text
-Clone https://github.com/Rovoxia/AI-Phone-Debloater.git and guide me through safely debloating my connected Android phone. Execute strictly in this order:
-
-1. Environment & Connection Check:
-   - Verify ADB connectivity (python cli/src/debloat_engine.py --scan or adb devices -l).
-   - Resolve ADB from PATH, local repo tools, or auto-download Google SDK Platform-Tools if missing.
-
-2. Device Profiling & Classification:
-   - Identify device manufacturer, model, and Android OS version.
-   - Cross-reference installed packages against cli/rules/*.json and classify into 4 Safety Tiers.
-
-3. Dry-Run Simulation:
-   - Default strictly to Tier 1 (Safe Bloat). Run: python cli/src/debloat_engine.py --tier 1 --dry-run
-   - Display the proposed changes table and pause for my confirmation before modifying anything.
-
-4. Snapshot & Safe Execution:
-   - Create an automated backup snapshot (`~/AiPhoneDebloater/backups/snapshot_<model>_<timestamp>.json`).
-   - Execute safe debloat using `disable` (or `uninstall -k`), ensuring all personal files remain intact.
-   - Display the restore command for instant rollback.
+Read https://debloater.rovoxia.com/prompt.md and follow it to debloat my connected Android phone.
+If you cannot open that address, clone https://github.com/Rovoxia/AI-Phone-Debloater.git and follow prompt/master-prompt.md from it.
+Change nothing on the phone until I reply PROCEED to the plan it tells you to show me.
 ```
 
-The AI agent will detect your phone, verify safety guardrails (0 collisions with critical system packages), simulate the run, and safely debloat your device with an automated backup snapshot.
+If your assistant can neither open web pages nor run commands, open the prompt yourself and paste its full text instead. The same prompt is served as an installable skill file at [https://debloater.rovoxia.com/skill.md](https://debloater.rovoxia.com/skill.md): save it as `ai-phone-debloater/SKILL.md` in your agent's skills folder.
+
+The AI agent will detect your phone, verify safety guardrails (0 collisions with critical system packages), simulate the run, wait for your `PROCEED`, and safely debloat your device with an automated backup snapshot.
 
 ---
 

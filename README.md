@@ -15,13 +15,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Android 8.0 - 15+](https://img.shields.io/badge/Android-8.0%20--%2015%2B-green.svg?style=flat-square&logo=android&logoColor=white)](https://developer.android.com)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib%20Only)-teal.svg?style=flat-square)](cli/src/debloat_engine.py)
 [![Root: No Root Required](https://img.shields.io/badge/Root-100%25%20No%20Root-purple.svg?style=flat-square)](#technical-safety-architecture)
-[![Knox: 0x0 Warranty Safe](https://img.shields.io/badge/Samsung%20Knox-0x0%20(Warranty%20Safe)-success.svg?style=flat-square)](#frequently-asked-questions)
 [![CI Status](https://github.com/Rovoxia/AI-Phone-Debloater/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Rovoxia/AI-Phone-Debloater/actions/workflows/ci.yml)
 [![Curated Rules](https://img.shields.io/badge/Curated%20Rules-352%20Packages-orange.svg?style=flat-square)](cli/rules/)
-[![Safety Verified](https://img.shields.io/badge/Safety-Verified-blueviolet.svg?style=flat-square)](#quick-facts--technical-summary)
 
 <p align="center">
   <a href="https://debloater.rovoxia.com">🌐 Official Website</a> •
@@ -46,25 +43,24 @@ Key technical facts and specifications:
 | :--- | :--- |
 | **What is AI-Phone-Debloater?** | An open-source, rootless Android bloatware removal engine powered by Python stdlib and standard ADB commands. |
 | **Is root required?** | **No root required.** Operates strictly via Android user-space (`User 0`) permissions (`pm disable-user`, `pm uninstall -k`). |
-| **Does it trip Samsung Knox or void warranty?** | **No.** Knox Warranty Void remains `0x0`. Device bootloader stays locked; system partitions (`/system`) remain untouched. |
-| **Do banking apps and Google Pay continue working?** | **Yes.** Google Play Integrity API passes natively; device CTS profile and safety checks remain green. |
+| **Does it trip Samsung Knox or void warranty?** | It does not root the phone, unlock the bootloader, flash anything or write to the system partition. Whether that matters for Knox or for a warranty is for the manufacturer and the seller to say, so this project cannot promise how they treat a debloated phone. |
+| **Do banking apps and Google Pay continue working?** | This project does not test Play Integrity results or individual banking apps, so it makes no promise about them. An app that depends on a package you disabled can stop working; if that happens, restore the package from the snapshot. |
 | **Are package removals reversible?** | **100% reversible.** Automatic timestamped JSON snapshots are created in `~/AiPhoneDebloater/backups/` before any mutation (unless `--no-backup` is passed). |
 | **Can critical system packages be removed accidentally?** | **No.** Sentinel blacklist permanently protects **89 unique Tier 4 packages** (all 89 in `critical-do-not-touch.json`, loaded into `HARDCRITICAL_PACKAGES`; union 89) — SystemUI, Telephony, Keystore, framework, and modem HALs are never touched. |
-| **What platforms are supported?** | Windows (PowerShell/CMD), macOS (Zsh/Bash), Linux (Bash), and Wireless ADB over Wi-Fi (Android 8.0 to 15+). |
+| **What platforms are supported?** | Windows (PowerShell/CMD), macOS (Zsh/Bash), Linux (Bash), and Wireless ADB over Wi-Fi (wireless debugging needs Android 11 or newer). |
 
 ---
 
 ## 📌 Executive Summary
 
-**AI-Phone-Debloater** is an open-source, rootless Android optimization engine designed to safely freeze, disable, and uninstall preloaded carrier bloatware, aggressive OEM surveillance daemons, and background telemetry services without voiding your warranty or tripping tamper fuses.
+**AI-Phone-Debloater** is an open-source, rootless Android optimization engine designed to safely freeze, disable, and uninstall preloaded carrier bloatware, aggressive OEM surveillance daemons, and background telemetry services without root, an unlocked bootloader or any write to the system partition.
 
 Unlike legacy debloating scripts that execute unvetted package removal commands blindly, AI-Phone-Debloater introduces a **4-Tier Safety Model**, a **sentinel blacklist of 89 unique Tier 4 critical OS packages**, and an **automatic JSON rollback snapshot manager**. It operates strictly in Android user-space (`User 0`) with zero external pip dependencies — running entirely on Python's standard library and the official Android Debug Bridge (`adb`).
 
-### 🚀 Key Performance & Privacy Benchmarks
-- **⚡ 1.5GB to 3GB+ RAM Reclaimed:** Terminates background autostart services and resident bloatware daemons.
-- **🔋 20% to 30% Extended Battery Endurance:** Eliminates aggressive background wakelocks, telemetry polling, and ad-rendering services.
+### 🚀 Key Benefits & Safeguards
+- **⚡ Less Background Activity:** Disabling preinstalled apps stops their background services, which frees memory and reduces background battery and data use. The gain depends on the phone and on what was running; this project does not publish measurements.
 - **🛡️ 100% Reversible & Safe:** Modifies only User 0 package registration state while keeping application private caches intact via the `-k` preservation flag.
-- **🔒 Knox 0x0 & Play Integrity Verified:** Rootless architecture ensures banking applications, Google Wallet, Netflix HD, and Samsung Knox remain 100% functional.
+- **🔒 No Root, No Bootloader Unlock:** The tool does not root the phone, unlock the bootloader, flash anything or write to the system partition. This project does not test Knox, warranty, Play Integrity or banking-app outcomes, so it makes no promise about them.
 
 > [!WARNING]
 > ### ⚠️ Safety & Best Practices Notice • `No Root Required`
@@ -105,6 +101,8 @@ Feed our canonical debloating prompt directly into **Claude Code CLI**, **ChatGP
     <img src="https://img.shields.io/badge/📋_Click_Here_to_Get_Prompt-Open_Raw_AI_Prompt-10b981?style=for-the-badge&logo=markdown&logoColor=white" alt="Click Here to Get Prompt" height="38" />
   </a>
 </p>
+
+The same prompt is served as an installable skill file at [debloater.rovoxia.com/skill.md](https://debloater.rovoxia.com/skill.md): save it as `ai-phone-debloater/SKILL.md` in your agent's skills folder.
 
 ---
 
@@ -193,7 +191,7 @@ Every Android package evaluated by AI-Phone-Debloater is classified strictly int
 
 | Tier | Category | Description | Typical Packages | Risk Level |
 | :---: | :--- | :--- | :--- | :---: |
-| **Tier 1** | **Safe Bloat** *(Default)* | 196 rules: carrier apps, preloaded partner apps, OEM ad daemons, telemetry, plus OEM extras like Bixby, AR Emoji/AR Zone, game hubs and duplicate OEM cloud apps. | `com.miui.msa.global`<br>`com.facebook.katana`<br>`com.amazon.appmanager`<br>`com.netflix.partner.activation` | 🟢 **Zero Risk**<br>(Safe for all users) |
+| **Tier 1** | **Safe Bloat** *(Default)* | 196 rules: carrier apps, preloaded partner apps, OEM ad daemons, telemetry, plus OEM extras like Bixby, AR Emoji/AR Zone, game hubs and duplicate OEM cloud apps. | `com.miui.msa.global`<br>`com.facebook.katana`<br>`com.amazon.appmanager`<br>`com.netflix.partner.activation` | 🟢 **Lowest Risk**<br>(Suitable for most users) |
 | **Tier 2** | **Advanced Debloat** | 66 rules: optional features some people use: wallets/Samsung Pass, DeX, Link to Windows, theme stores, Android Auto, Digital Wellbeing, routines, accessibility, OEM accounts/cloud, stock notes/recorder/file apps. | `com.samsung.android.app.routines`<br>`com.heytap.cloud`<br>`com.miui.notes`<br>`com.google.android.apps.wellbeing` | 🟡 **Low Risk**<br>(Review feature usage) |
 | **Tier 3** | **Extreme Debloat** | 1 rule: the Transsion OTA updater. Disabling it stops system updates. | `com.transsion.otaupdate` | 🟠 **Moderate Risk**<br>(Loses OS updates) |
 | **Tier 4** | **Critical Core** *(Sentinel)* | 89 packages: Android framework, telephony, keystore, package installer, plus stock dialer, contacts, SMS, keyboards and launchers. | `android`<br>`com.android.systemui`<br>`com.android.phone`<br>`com.android.packageinstaller` | 🔴 **HARD-BLOCKED**<br>(Never touched) |
@@ -236,7 +234,6 @@ How AI-Phone-Debloater compares against traditional Android debloating solutions
 | **Protected Core Blacklist** (89 unique Tier 4) | ✅ **Inviolable** | ⚠️ Community list | ⚠️ Basic | ⚠️ None | ❌ None |
 | **Automated JSON Rollback Snapshots** | ✅ **Automatic** | ⚠️ Partial | ⚠️ Paid edition | ❌ No | ❌ Manual |
 | **Root Required?** | ❌ **No Root** | ❌ No Root | ❌ No Root | ❌ No Root | ❌ No Root |
-| **Warranty & Samsung Knox Preservation** | ✅ **0x0 Safe** | ✅ 0x0 Safe | ✅ 0x0 Safe | ✅ 0x0 Safe | ✅ 0x0 Safe |
 | **Cross-Platform Support** (Windows, macOS, Linux) | ✅ **Native** | ✅ Native | ❌ Windows only | 📱 On-device | ✅ Native |
 | **Open Source License** | ✅ **MIT** | ✅ GPL-3.0 | ❌ Closed Source | ✅ Apache-2.0 | 🌐 N/A |
 
@@ -384,7 +381,7 @@ adb shell cmd package install-existing --user 0 <package_name>
 
 <details>
 <summary><strong>Do I need root access to debloat my phone?</strong></summary>
-<p><strong>No.</strong> AI-Phone-Debloater operates 100% rootless using standard Android Debug Bridge (ADB) User 0 permissions. Your bootloader remains locked, Samsung Knox counter stays 0x0, warranty remains valid, and banking apps keep functioning normally.</p>
+<p><strong>No.</strong> AI-Phone-Debloater operates 100% rootless using standard Android Debug Bridge (ADB) User 0 permissions. It does not root the phone, unlock the bootloader or write to the system partition.</p>
 </details>
 
 <details>
@@ -394,7 +391,7 @@ adb shell cmd package install-existing --user 0 <package_name>
 
 <details>
 <summary><strong>Will debloating trip Samsung Knox or break Google Pay?</strong></summary>
-<p><strong>No.</strong> Samsung Knox Warranty Void fuse (0x0) is only triggered when flashing unauthorized bootloader binaries or custom recovery kernels. Because this tool never writes to the kernel or boot partition, Knox stays 0x0 and Google Play Integrity API passes.</p>
+<p>AI-Phone-Debloater does not root the phone, unlock the bootloader, flash anything or write to the system partition. Whether that matters for Knox or for a warranty is for the manufacturer and the seller to say, and this project does not test Play Integrity results or individual banking apps, so it makes no promise about them. An app that depends on a package you disabled can stop working; if that happens, restore the package from the snapshot. Google Play services (<code>com.google.android.gms</code>) is on the critical list, so the tool refuses to disable it.</p>
 </details>
 
 <details>
@@ -414,7 +411,7 @@ adb shell cmd package install-existing --user 0 <package_name>
 
 <details>
 <summary><strong>Which Android versions are supported?</strong></summary>
-<p>AI-Phone-Debloater supports <strong>Android 8.0 (Oreo) through Android 15+</strong>. On Android 11+, zero-cable Wireless ADB debugging with mDNS endpoint discovery and code/QR pairing is natively supported.</p>
+<p>The code has no Android version check, and this project does not publish a list of tested versions. It needs USB debugging. On Android 11+, zero-cable Wireless ADB debugging with mDNS endpoint discovery and code/QR pairing is natively supported.</p>
 </details>
 
 ---

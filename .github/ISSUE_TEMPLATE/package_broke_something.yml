@@ -1,0 +1,62 @@
+name: A package broke something
+description: A feature stopped working after a package was disabled or uninstalled
+title: "[BROKE]: <package.name> (<brand and model>)"
+labels: ["bug", "rule-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Get the feature back first: `python cli/src/debloat_engine.py --restore` restores the newest snapshot of the connected phone, and the web app has **Restore**. For one package by hand: `adb shell pm enable --user 0 <package>` after a disable, `adb shell cmd package install-existing --user 0 <package>` after an uninstall.
+
+        Then report it here, so the rule for that package can be corrected. Leave out the phone's serial number.
+  - type: input
+    id: package
+    attributes:
+      label: Package id
+      description: The package you think caused it.
+      placeholder: com.example.bloat
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Brand and model
+      placeholder: Samsung Galaxy S24 (SM-S921B)
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version
+      placeholder: Android 14, One UI 6.1
+    validations:
+      required: true
+  - type: dropdown
+    id: action
+    attributes:
+      label: What was done
+      description: Pick a CLI answer if an AI agent ran the engine for you.
+      options:
+        - Disabled with the CLI
+        - Uninstalled with the CLI
+        - Disabled (Freeze) with the web app
+        - Uninstalled with the web app
+    validations:
+      required: true
+  - type: textarea
+    id: broke
+    attributes:
+      label: What broke
+      description: "What stopped working, and when you noticed. If other packages were changed in the same run, list them: one of them may be the cause."
+    validations:
+      required: true
+  - type: dropdown
+    id: restored
+    attributes:
+      label: Did restoring the package fix it?
+      options:
+        - "Yes, restoring it fixed the problem"
+        - "No, the problem is still there after the restore"
+        - I have not restored it yet
+    validations:
+      required: true

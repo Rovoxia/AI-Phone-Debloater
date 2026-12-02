@@ -23,6 +23,8 @@ OEM-specific bloat lists live in `cli/rules/`. Each file is a JSON rule set desc
 6. **Run validation locally** (see section 3) before opening the PR.
 7. **Open a pull request** describing the OEM coverage, tiers assigned, and any packages you deliberately excluded.
 
+Not ready to open a pull request? Use an issue form instead: [request a rule](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_rule_request.yml), or report that [a package broke something](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_broke_something.yml) so its rule can be corrected. Both require the device details from step 5.
+
 ---
 
 ## 2. Rule JSON Schema & Field Reference

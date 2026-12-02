@@ -46,7 +46,7 @@ The themes below are ordered by priority. They are not tied to version numbers o
 - [x] **Rule conflict detector** — `cli/tests/validate_rules.py` (run in CI) rejects a package that appears in more than one rule file and names the tiers when they differ
 
 ### Should-Have
-- [x] **Community rule submission form** — GitHub issue template with required fields (manufacturer, model, Android version, package, tier, justification)
+- [x] **Community rule submission form** — GitHub issue form with required fields (manufacturer, model, Android version, package, tier, what it is, what breaks when it is off, source); a second form, "A package broke something", reports a rule that cost a feature
 - [ ] **Rules versioning** — Tag rule database versions independently of engine version
 
 ---
@@ -73,8 +73,8 @@ The themes below are ordered by priority. They are not tied to version numbers o
 
 ### Must-Have
 - [ ] **MCP (Model Context Protocol) server** — Expose engine as an MCP tool so agents can call `scan`, `dry_run`, `debloat`, `restore` programmatically
-- [x] **Structured pricing.md for agents** — Already free/open-source; document this machine-readably
-- [ ] **Agent skill file** — Installable skill for Cursor, Windsurf, Cline with prefilled CLI commands
+- [x] **Structured pricing.md for agents** — Already free/open-source; documented machine-readably in `web/public/pricing.md`, served at `/pricing.md`
+- [x] **Agent skill file** — The master prompt as an installable skill at `/skill.md`, generated from `prompt/master-prompt.md` when the site is built; a root `AGENTS.md` points coding agents at the prompt
 
 ### Should-Have
 - [ ] **LLM-eval suite** — Automated tests for master prompt quality across Claude, GPT, Gemini

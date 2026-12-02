@@ -1,0 +1,71 @@
+name: Package Debloat Rule Request
+description: Propose adding or updating an OEM bloatware package rule
+title: "[RULE]: Add <package.name> (<OEM>)"
+labels: ["rule-request", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A rule says what a preinstalled package is and how safe it is to turn off. Search the [package list](https://debloater.rovoxia.com/oems) first: the package may already have a rule. Leave out the phone's serial number.
+  - type: input
+    id: manufacturer
+    attributes:
+      label: Manufacturer
+      placeholder: Samsung
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: Galaxy S24 (SM-S921B)
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version
+      description: Add the version of the manufacturer's skin if you know it.
+      placeholder: Android 14, One UI 6.1
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: Package id
+      placeholder: com.example.bloat
+    validations:
+      required: true
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Proposed tier
+      description: The tiers are defined in section 4 of CONTRIBUTING.md.
+      options:
+        - "Tier 1 (Safe): carrier and partner apps, ads, telemetry and OEM extras nobody needs"
+        - "Tier 2 (Advanced): an optional feature some people use"
+        - "Tier 3 (Extreme): turning it off costs something real, such as system updates"
+        - "Tier 4 (Critical): add it to the protected list"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What it is
+      description: The app's name as the phone shows it, and what the package does.
+    validations:
+      required: true
+  - type: textarea
+    id: breaks
+    attributes:
+      label: What breaks when it is off
+      description: What the user loses while the package is disabled or uninstalled. Write "nothing noticed" if you saw no effect.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: "How you know: you turned it off on the phone above (say for how long), or a link to documentation or to another project's list."
+    validations:
+      required: true
