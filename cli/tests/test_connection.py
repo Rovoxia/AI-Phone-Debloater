@@ -17,6 +17,7 @@ isolated temporary environments:
 - Centralized ConnectionManager lifecycle and safety checks
 """
 
+import io
 import os
 import subprocess
 import sys
@@ -72,6 +73,7 @@ from connection.qr_generator import (
     render_qr_for_terminal,
 )
 from connection.qr_pairing import QrPairingManager
+from connection.ui import ConnectionUI
 from connection.usb import UsbConnectionHandler
 from connection.wireless import WirelessConnectionHandler
 
@@ -789,6 +791,15 @@ class TestConnectionDiagnostics(unittest.TestCase):
         report_text = report.to_text()
         self.assertIn("ADB Installation", report_text)
         self.assertIn("1.0.41", report_text)
+
+    def test_report_asks_nothing_without_a_terminal(self):
+        # A script or an agent has no terminal: an open pipe on stdin would hold a question forever.
+        mgr = MagicMock()
+        mgr.run_diagnostics.return_value = DiagnosticReport()
+        with patch("sys.stdin") as stdin, patch("sys.stdout", io.StringIO()), \
+                patch("builtins.input", side_effect=AssertionError("asked without a terminal")):
+            stdin.isatty.return_value = False
+            ConnectionUI(mgr).handle_diagnostics_flow()
 
 
 class TestConnectionManager(unittest.TestCase):

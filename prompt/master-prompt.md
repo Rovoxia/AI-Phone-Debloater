@@ -35,7 +35,7 @@ Begin at Step 1 now. Do not summarise these instructions back to the user.
 4. **If Python or adb is missing**, run the launcher instead of the engine. It finds or installs both, then passes every argument through: `bash cli/bin/debloat.sh <args>` on macOS and Linux, `cli\bin\debloat.bat <args>` on Windows. Always give it arguments; with none it opens an interactive menu that you cannot drive. Tell the user first, because it may download platform-tools or ask for `sudo`.
 5. **Check the connection:** `python cli/src/debloat_engine.py --scan`
 
-If the scan fails, run `python cli/src/debloat_engine.py --diagnostics` (it ends with a question that Enter answers) and act on what it says:
+If the scan fails, run `python cli/src/debloat_engine.py --diagnostics` and act on what it says:
 
 | Symptom | What to tell the user |
 | :--- | :--- |

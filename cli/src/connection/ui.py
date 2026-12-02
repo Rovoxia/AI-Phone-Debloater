@@ -405,6 +405,10 @@ class ConnectionUI:
               f"{blue(f'INFO: {info_cnt}')}")
         print()
 
+        # The export question needs a person at a terminal. A script or an agent has none, and a pipe
+        # that stays open on stdin would hold the question forever: the report above is the result.
+        if not sys.stdin.isatty():
+            return
         try:
             choice = ask("  [c] Copy / Export Diagnostic Report  [Enter] Return to menu: ").strip().lower()
         except OperationCancelledError:
