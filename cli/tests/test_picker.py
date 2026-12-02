@@ -375,10 +375,10 @@ class TestKeyModeChoice(unittest.TestCase):
 
 
 class TestLineMode(unittest.TestCase):
-    def pick(self, *answers, rows=ROWS, **kwargs):
+    def pick(self, *answers, rows=ROWS, title="Pick", **kwargs):
         with patch.dict(os.environ, {pk.PICKER_ENV: "line"}), patch("builtins.input", side_effect=list(answers)), \
                 patch("sys.stdout", io.StringIO()) as out:
-            chosen = pk.Picker(rows, "Pick", GROUPS, **kwargs).run()
+            chosen = pk.Picker(rows, title, GROUPS, **kwargs).run()
         return chosen, out.getvalue()
 
     def test_numbers_ranges_and_groups(self):
@@ -436,8 +436,10 @@ class TestLineMode(unittest.TestCase):
         self.assertEqual(self.pick(rows=())[0], [])
 
     def test_control_characters_never_reach_the_terminal(self):
-        _chosen, out = self.pick("", rows=[pk.Row("com.a", 0, "bad\x1b[2Jnote")])
-        self.assertNotIn("\x1b", out)
+        # A row's note comes from a rule file, and the title names a phone or a snapshot file.
+        _chosen, out = self.pick("", rows=[pk.Row("com.a", 0, "bad\x1b[2Jnote")], title="Pick - SM\x1b]0;owned\x07-1")
+        self.assertIn("Pick - SM?]0;owned?-1", out)
+        self.assertFalse(set("\x1b\x07") & set(out))
 
     def test_falls_back_to_line_mode_when_the_terminal_refuses_key_mode(self):
         with patch.object(pk, "key_mode_available", return_value=True), \

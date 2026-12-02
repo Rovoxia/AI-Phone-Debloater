@@ -107,12 +107,7 @@ class _LoggerAdapter:
 
     def warning(self, msg: str, *args) -> None:
         formatted = self._fmt(msg, *args)
-        if hasattr(self._target, "warn"):
-            try:
-                self._target.warn(formatted)
-            except TypeError:
-                pass
-        elif hasattr(self._target, "warning"):
+        if hasattr(self._target, "warning"):
             try:
                 self._target.warning(formatted)
             except TypeError:
@@ -454,12 +449,16 @@ class AdbClient:
         raise DeviceNotFoundError(f"device not found: {serial}")
 
     def getprop(self, prop: str, serial: str | None = None, timeout: float | None = None) -> str:
-        """Query an Android system property via `getprop <prop>`."""
+        """Query an Android system property via `getprop <prop>`.
+
+        A character that is not printable comes back as "?": the value is the phone's own word, and it is
+        printed in menus and messages, where an escape sequence would drive the terminal.
+        """
         if not re.match(r"^[A-Za-z0-9._-]+$", prop):
             return ""
         try:
             rc, out, _ = self.run_shell(f"getprop {prop}", timeout=timeout or 10.0, serial=serial)
-            return out.strip() if rc == 0 else ""
+            return "".join(ch if ch.isprintable() else "?" for ch in out.strip()) if rc == 0 else ""
         except (OSError, AdbServerError):
             return ""
 

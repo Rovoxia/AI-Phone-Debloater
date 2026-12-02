@@ -422,30 +422,6 @@ class Adb:
             cmd = self._base() + ["shell", str(command)]
         return self._run(cmd, timeout=timeout)
 
-    def devices(self):
-        # No "-s": listing must not depend on (or fail because of) the selected serial.
-        rc, out, err = self._run([self.adb_path, "devices", "-l"])
-        if rc != 0: raise AdbError(f"adb devices failed: {err or out}")
-        devices = []
-        for line in out.splitlines():
-            line = line.strip()
-            if not line or line.startswith("List of devices"): continue
-            parts = line.split()
-            if len(parts) < 2: continue
-            info = {"serial": parts[0], "state": parts[1]}
-            for token in parts[2:]:
-                if ":" in token:
-                    k, _, v = token.partition(":")
-                    info[k] = v
-            devices.append(info)
-        return devices
-
-    def connect_wireless(self, address: str):
-        return self._run([self.adb_path, "connect", address])
-
-    def pair_wireless(self, address: str, code: str):
-        return self._run([self.adb_path, "pair", address, code])
-
     def getprop(self, prop: str, timeout=None):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", prop): raise DebloatError(f"Invalid property name: {prop!r}")
         try:
@@ -476,14 +452,9 @@ class Adb:
         if filter_text: args.append(validate_package(filter_text))
         rc, out, err = self.shell(args)
         pkgs = self._parse_packages(out)
-        if rc != 0 or (not pkgs and re.search(r"(?i)error|exception|failure", f"{out}\n{err}")):
+        if rc != 0 or not (pkgs or pm_succeeded(rc, out, err)):  # pm prints some errors with exit code 0
             raise AdbError(f"pm list packages failed: {(err or out).strip()}")
         return pkgs
-
-    def pm_path(self, package: str):
-        _rc, out, _ = self.shell(f"pm path {validate_package(package)}")
-        m = re.search(r"package:([^\s]+)", out)
-        return m.group(1) if m else ""
 
     def disable_user(self, package: str, timeout=None):
         return self.shell(f"pm disable-user --user {self.user} {validate_package(package)}", timeout=timeout)
@@ -498,22 +469,13 @@ class Adb:
     def install_existing(self, package: str, timeout=None, user=None):
         validate_package(package)
         user = self.user if user is None else user_id(user)
-        rc, out, err = self.shell(f"cmd package install-existing --user {user} {package}", timeout=timeout)
-        if pm_succeeded(rc, out, err, package): return rc, out, err
-        # Older Android releases only expose install-existing through "pm".
-        return self.shell(f"pm install-existing --user {user} {package}", timeout=timeout)
-
-    def _exact_listed(self, package, **kwargs):
-        try:
-            return package in self.pm_list_packages(filter_text=package, **kwargs)
-        except AdbError:
-            return False
+        return self.shell(f"cmd package install-existing --user {user} {package}", timeout=timeout)
 
     def is_installed_user(self, package: str, user=0):
-        return self._exact_listed(package, user=user)
-
-    def is_installed_any_user(self, package: str):
-        return self._exact_listed(package, uninstalled=True)
+        try:
+            return package in self.pm_list_packages(filter_text=package, user=user)
+        except AdbError:
+            return False
 
 class RuleSet:
     def __init__(self, logger=None):
@@ -638,9 +600,7 @@ class RuleSet:
         return 0, "not categorized", "unknown"
 
 class DeviceInfo:
-    def __init__(self, adb, logger):
-        self.adb = adb
-        self.logger = logger
+    def __init__(self):
         self.serial = ""
         self.state = ""
         self.manufacturer = ""
@@ -650,19 +610,6 @@ class DeviceInfo:
         self.build_id = ""
         self.architecture = ""
         self.sdk_int = ""
-
-    def populate(self):
-        props = {
-            "manufacturer": "ro.product.manufacturer",
-            "model": "ro.product.model",
-            "release": "ro.build.version.release",
-            "security_patch": "ro.build.version.security_patch",
-            "build_id": "ro.build.display.id",
-            "architecture": "ro.product.cpu.abi",
-            "sdk_int": "ro.build.version.sdk",
-        }
-        for k, p in props.items():
-            setattr(self, k, self.adb.getprop(p) or "unknown")
 
     def summary(self):
         """One line for the terminal. The values are the phone's own words: their control characters are replaced."""
@@ -817,7 +764,7 @@ class DebloatEngine:
         self.connection_mgr = ConnectionManager(adb_path=adb_path, timeout=timeout, logger_obj=self.logger)
         self.connection_ui = ConnectionUI(self.connection_mgr)
         self.adb = Adb(adb_path, serial or os.environ.get("ANDROID_SERIAL"), timeout, self.logger, user=user)
-        self.device = DeviceInfo(self.adb, self.logger)
+        self.device = DeviceInfo()
         self.rules = RuleSet(self.logger)
         self.snapshot_mgr = SnapshotManager(Path(backups_dir), self.logger)
         self._confirmed = bool(assume_yes)
@@ -1020,7 +967,7 @@ class DebloatEngine:
             tier, reason, source = self.rules.classify(name)
             rule = self.rules.safe.get(name) or self.rules.critical_entries.get(name, {})  # a protected package has a name and a category too
             results.append({"name": name, "app_name": rule.get("name", ""), "enabled": name in enabled_set, "system": name in system_set,
-                            "installed_any_user": True, "tier": tier, "category": rule.get("category", ""), "reason": reason,
+                            "tier": tier, "category": rule.get("category", ""), "reason": reason,
                             "breaks": rule.get("breaks", ""), "source": source, "critical": self.rules.is_critical(name)})
         results.sort(key=lambda p: (-p["tier"], p["name"]))
         self.last_scan = results
@@ -1159,7 +1106,7 @@ class DebloatEngine:
                 self.logger.error(f"Refusing invalid package name: {pkg!r}")
                 continue
             reason = ("critical" if self.rules.is_critical(pkg) else EXCLUDED_REASON if pkg in self.excluded
-                      else protected_reason(pkg, action, in_use, system))
+                      else protected_reason(pkg, action, in_use, system, self.device.sdk_int))
             if reason:
                 report["skipped_protected"].append({"package": pkg, "reason": reason})
                 self.logger.warning(f"Protected, skipped: {pkg} ({reason})")
@@ -1525,7 +1472,8 @@ class DebloatEngine:
                 report["skipped"].append(pkg)
                 self.logger.info(f"Was not installed before the change, skipped: {pkg}")
             else:
-                # Restore the recorded pre-change state: a package that was already disabled stays disabled.
+                # A package that was already disabled is put back but not enabled. Android resets that state at an
+                # uninstall, so such a package can come back enabled.
                 states[pkg] = bool(entry.get("enabled", True))
         return self._restore_each(report, states)
 
@@ -1547,8 +1495,8 @@ class DebloatEngine:
             dev = b["device"]
             print(_safe(f"  [{idx}] {b['name']} — {dev.get('manufacturer', '?')} {dev.get('model', '?')} ({b['package_count']} pkgs, {b['created_at']})"))
         sel = ask("\nSelect backup number or press Enter for most recent: ").strip()
-        if not sel:
-            target = backups[0]["path"]
+        if not sel:  # the newest one that lists a package, as a bare --restore takes it
+            target = next((b["path"] for b in backups if b["package_count"] != 0), backups[0]["path"])
         elif sel.isdigit():
             i = int(sel) - 1
             target = backups[i]["path"] if 0 <= i < len(backups) else None

@@ -558,7 +558,7 @@ class Picker:
     def __init__(self, rows: Iterable[Row], title: str, groups: Sequence[Group] = (Group("Packages"),),
                  selected: Iterable[str] = (), color: bool = False):
         self.list = Checklist(rows, groups, selected)
-        self.title = title
+        self.title = _safe(title)  # it names a phone or a file
         self.style = _Style(color)
 
     def run(self) -> list[str] | None:

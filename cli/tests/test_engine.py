@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -310,6 +311,22 @@ class TestSnapshots(EngineTestCase):
         self.assertEqual(printed.call_args.args[0], "/b/snapshot_?[2J.json\n    ? | ? ? (?) | user 0 | ? package(s)")
 
 
+    def test_menu_restore_passes_over_a_snapshot_without_packages_on_enter(self):
+        mine = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00")
+        self.write_snapshot("snapshot_TestPhone_20260102_000000.json", "2026-01-02T00:00:00", package_count=0, packages=[])
+        engine = self.make_engine()
+        engine.restore = MagicMock()
+        with patch("builtins.input", side_effect=["", ""]), patch("sys.stdout", io.StringIO()):
+            engine._interactive_restore()  # Enter for the snapshot, Enter in its checklist: the whole snapshot
+        engine.restore.assert_called_once_with(mine)
+        Path(mine).unlink()  # nothing else to take: the newest one is taken, and the user is told why nothing happens
+        engine.restore.reset_mock()
+        with patch("builtins.input", side_effect=[""]), patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()) as err:
+            engine._interactive_restore()
+        engine.restore.assert_not_called()
+        self.assertIn("Snapshot lists no valid package; nothing restored.", err.getvalue())
+
+
 class TestScanExportIsNoSnapshot(EngineTestCase):
     def test_restore_refuses_a_scan_export(self):
         # It lists every package of the phone in the form a snapshot has: restored, it would put back and enable them all.
@@ -380,6 +397,20 @@ class TestGuards(EngineTestCase):
         self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": safety.NOT_SYSTEM_APP}])
         self.assertEqual(self.mutating(), [])
         self.assertEqual(self.make_engine().debloat_packages([BLOAT])["executed"], [{"package": BLOAT, "status": "success"}])
+
+    def test_no_uninstall_on_a_release_before_android_8_but_disable_is_allowed(self):
+        """Android 7.1 and older have no install-existing: restore could not bring an uninstalled app back there."""
+        for dry_run in (False, True):
+            engine = self.make_engine(dry_run=dry_run)
+            engine.device.sdk_int = "25"
+            report = engine.debloat_packages([BLOAT], action="uninstall")
+            self.assertEqual(report["skipped_protected"], [{"package": BLOAT, "reason": safety.NO_INSTALL_EXISTING}])
+        self.assertEqual(self.mutating(), [])
+        engine = self.make_engine()
+        engine.device.sdk_int = "25"
+        self.assertEqual(engine.debloat_packages([BLOAT])["executed"], [{"package": BLOAT, "status": "success"}])
+        engine.device.sdk_int = "26"  # Android 8.0: the first release that can undo it
+        self.assertEqual(engine.debloat_packages([NORULE], action="uninstall")["executed"], [{"package": NORULE, "status": "success"}])
 
     def test_package_that_is_already_disabled_stays_out_of_a_disable_plan(self):
         # It needs no change. In the plan it would stop the whole run, because no snapshot is written for a package that is not enabled.
@@ -526,6 +557,17 @@ class TestGuards(EngineTestCase):
         self.assertEqual((report["stopped"], report["not_attempted"]), (None, []))
         self.assertEqual(report["executed"], [{"package": NORULE, "status": "success"}])
 
+    def test_change_that_gets_no_answer_from_adb_is_a_failure_and_the_run_goes_on(self):
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = eng.AdbError("command timed out after 30s")
+        report = self.make_engine().debloat_packages([BLOAT, NORULE])
+        self.assertEqual((report["executed"], report["failed"]),
+                         ([{"package": NORULE, "status": "success"}], [{"package": BLOAT, "error": "command timed out after 30s"}]))
+
+    def test_every_command_names_the_phone_of_the_run(self):
+        self.make_engine(serial="SERIAL1").debloat_packages([BLOAT])
+        self.assertIn(f"-s SERIAL1 shell pm disable-user --user 0 {BLOAT}", self.commands)
+        self.assertEqual([line for line in self.commands if not line.startswith("-s SERIAL1 shell ")], [])
+
     def test_failure_that_the_phone_prints_with_exit_code_0_is_a_failure(self):
         self.answers["pm disable-user"] = (0, "Failure [DELETE_FAILED_INTERNAL_ERROR]", "")  # an old "adb shell" always exits 0
         report = self.make_engine().debloat_packages([BLOAT])
@@ -660,7 +702,7 @@ class TestRuleFiles(EngineTestCase):
             self.assertEqual(eng._load_hardcritical_packages(), {CRITICAL: "core"})
 
     def test_connected_line_holds_no_control_character_from_the_phone(self):
-        device = eng.DeviceInfo(None, None)
+        device = eng.DeviceInfo()
         device.manufacturer, device.model, device.release, device.sdk_int = "sam\x1b[2Jsung", "SM\n1", "14", "34"
         self.assertEqual(device.summary(), "sam?[2Jsung SM?1 (Android 14, SDK 34)")
 
@@ -680,6 +722,17 @@ class TestRuleFiles(EngineTestCase):
         self.rules_dir = CLI_SRC.parent / "rules"
         for manufacturer, files in expected.items():
             self.assertEqual(self.loaded(manufacturer), files, manufacturer)
+
+    def test_site_names_words_that_load_each_brand_file(self):
+        # web/src/data/brands.ts holds these words typed by hand: a brand page prints them as the values --manufacturer takes for its file.
+        data = CLI_SRC.parents[1] / "web" / "src" / "data"
+        files = {rule["oemId"]: rule["sourceFile"] for rule in json.loads((data / "rules-dataset.json").read_text(encoding="utf-8"))["rules"]}
+        typed = re.findall(r"\n  (\w+): \{\n.*?manufacturers: \[([^\]]*)\]", (data / "brands.ts").read_text(encoding="utf-8"), re.DOTALL)
+        words = [(files[brand], word) for brand, listed in typed for word in re.findall(r"'([^']+)'", listed)]
+        self.rules_dir = CLI_SRC.parent / "rules"
+        self.assertEqual({file for file, _word in words}, set(self.loaded(None)))  # the lists were found, and no brand file is without words
+        for file, word in words:
+            self.assertIn(file, self.loaded(word), word)
 
     def test_phone_that_names_no_manufacturer_gets_the_universal_rules_only(self):
         # It got the rules of every brand: the less the tool knew about the phone, the more packages it was ready to change.
@@ -749,9 +802,8 @@ class TestRestoreFlags(EngineTestCase):
         self.assertEqual(report["failed"], [{"package": gone, "error": "install-existing failed: Failure [x]"},
                                             {"package": BLOAT, "error": "command timed out after 30s"}])
         self.assertEqual((report["restored"], report["stopped"]), ([NORULE], None))
-        # install-existing is tried a second time as a "pm" command, for older Android releases. What could not be installed is not enabled.
-        self.assertEqual([command for command in self.mutating() if gone in command],
-                         [f"shell cmd package install-existing --user 0 {gone}", f"shell pm install-existing --user 0 {gone}"])
+        # What could not be installed is not enabled.
+        self.assertEqual([command for command in self.mutating() if gone in command], [f"shell cmd package install-existing --user 0 {gone}"])
 
     def test_named_package_missing_from_the_snapshot_is_reported(self):
         path = self.snapshot([{"name": BLOAT, "enabled": True}, {"name": NORULE, "enabled": True}, {"name": ["not", "a", "name"]}])
@@ -851,7 +903,7 @@ class TestRestoreFlags(EngineTestCase):
         engine = self.make_engine()
         for name in ("restore", "restore_packages", "pick_restore"):
             setattr(engine, name, MagicMock(return_value=engine._restore_report()))
-        with patch.object(eng, "DebloatEngine", return_value=engine), patch.object(eng.DebloatEngine, "_tty", return_value=True, create=True):
+        with patch.object(eng, "DebloatEngine", return_value=engine):
             self.assertEqual(eng.main(["--restore", "--package", BLOAT]), 0)
             engine.restore_packages.assert_called_once_with([BLOAT])
             self.assertEqual(eng.main(["--restore", "snap.json", "--package", BLOAT]), 0)
@@ -976,7 +1028,8 @@ class TestRunFiles(EngineTestCase):
         self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["error"], "QR pairing did not connect a phone.")
 
     def test_report_that_cannot_be_written_fails_the_run(self):
-        self.assertEqual(self.main("--tier", "1", "--dry-run", "--report-json", str(self.tmp)), 1)  # a folder, not a file
+        with patch.object(eng, "write_run_report", side_effect=OSError(28, "No space left on device")):  # after the run: the path was usable before it
+            self.assertEqual(self.main("--tier", "1", "--dry-run", "--report-json", str(self.tmp / "run.json")), 1)
 
     def test_report_folder_is_made_before_the_run_and_a_path_without_one_stops_it(self):
         path = self.tmp / "new" / "folder" / "run.json"

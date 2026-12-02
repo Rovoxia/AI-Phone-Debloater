@@ -12,7 +12,3 @@ export const SITE_VERSION: string =
   typeof __SITE_VERSION__ !== 'undefined' && __SITE_VERSION__
     ? __SITE_VERSION__
     : pkg.version || '1.0.0';
-
-export function getVersion(): string {
-  return SITE_VERSION;
-}

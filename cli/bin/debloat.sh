@@ -6,7 +6,7 @@ CLI_DIR="$(cd "$BIN_DIR/.." && pwd)"
 ROOT_DIR="$(cd "$BIN_DIR/../.." && pwd)"
 
 # Installed flat layout (VERSION beside bin/) first, then the repo root.
-# No "cd" anywhere in this script: the engine starts in the folder the user called from, so a relative
+# No "cd" outside the subshells above: the engine starts in the folder the user called from, so a relative
 # path in an argument (--packages-from, --report-json, --export-ai) means the file there.
 if [ -f "$CLI_DIR/VERSION" ]; then
     APP_VERSION=$(tr -d '\r\n' < "$CLI_DIR/VERSION")
@@ -99,8 +99,6 @@ print('[OK] Download complete.')
         echo "[WARNING] ADB download failed. Install Android platform-tools and put adb on PATH, or pass --adb-path." >&2
     fi
 fi
-
-echo "AI-Phone-Debloater v$APP_VERSION"
 
 echo "Launching AI-Phone-Debloater v$APP_VERSION..."
 if [ "$#" -eq 0 ] && [ ! -t 0 ]; then

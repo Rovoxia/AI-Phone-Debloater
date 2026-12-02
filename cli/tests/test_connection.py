@@ -18,11 +18,13 @@ isolated temporary environments:
 """
 
 import io
+import logging
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -32,7 +34,7 @@ CLI_SRC = TEST_DIR.parent / "src"
 if str(CLI_SRC) not in sys.path:
     sys.path.insert(0, str(CLI_SRC))
 
-from connection.adb_client import AdbClient, _redact_command
+from connection.adb_client import AdbClient, _LoggerAdapter, _redact_command
 from connection.device_identity import DeviceIdentityManager
 from connection.device_registry import DeviceRegistry
 from connection.diagnostics import ConnectionDiagnostics
@@ -288,6 +290,19 @@ class TestAdbClient(unittest.TestCase):
         self.addCleanup(os.remove, temp_adb)
         os.chmod(temp_adb, 0o755)  # POSIX: adb candidates must be executable
         return AdbClient(adb_path=temp_adb)
+
+    def test_getprop_holds_no_control_character_from_the_phone(self):
+        # Its value is printed in menus, messages and titles, where an escape sequence would drive the terminal.
+        client = self._temp_client()
+        with patch.object(client, "run_shell", return_value=(0, "SM\x1b]0;owned\x07-S911B\n", "")):
+            self.assertEqual(client.getprop("ro.product.model"), "SM?]0;owned?-S911B")
+
+    def test_adapter_warning_reaches_a_standard_logger_without_its_deprecated_alias(self):
+        # On a logger of the standard library, warn() is the deprecated alias of warning().
+        with self.assertLogs("test.adapter", "WARNING") as logs, warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            _LoggerAdapter(logging.getLogger("test.adapter")).warning("mdns check failed: %s", "boom")
+        self.assertEqual(logs.output, ["WARNING:test.adapter:mdns check failed: boom"])
 
     @patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["adb"], 1))
     def test_run_cmd_timeout_raises_server_error(self, _mock_run):

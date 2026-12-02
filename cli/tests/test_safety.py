@@ -99,12 +99,18 @@ class TestWebAppCopy(unittest.TestCase):
         not_attempted = "Not attempted: the run stopped."
         self.assertIn(no_answer, engine)
         self.assertIn(not_attempted, bridge)
-        wanted = [safety.NOT_SYSTEM_APP, safety.UNINSTALL_REFUSED, no_answer, not_attempted,
+        wanted = [safety.NOT_SYSTEM_APP, safety.NO_INSTALL_EXISTING, safety.UNINSTALL_REFUSED, no_answer, not_attempted,
+                  f"Number(device?.sdkVersion || NaN) < {safety._INSTALL_EXISTING_SDK};",  # the release that refuses every uninstall
                   # The question: each role with its query for user 0, a marker before each and one after the last.
                   *(f"['{role}', '{query.format(user=0)}']" for role, query in safety._IN_USE_QUERIES),
                   "`echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`",
-                  # The rule for its answer: without the last marker, or without one app, it is no answer.
-                  "return complete && found.size > 0 ? found : null;"]
+                  # The rule for its answer: which words are packages; without the last marker, or without one app, it is no answer.
+                  "/^" + safety._PACKAGE_RE.pattern.replace("(?:", "(") + "$/",
+                  "complete ||= index === IN_USE_QUERIES.length;", "return complete && found.size > 0 ? found : null;",
+                  # The answer that ends a run, and the two sentences safety.py builds: for an app in use and for a phone that is gone.
+                  f"/{safety._UNINSTALL_REFUSED_RE.pattern}/i",
+                  "`" + safety.protected_reason("p", "disable", {"p": "${role}"}, (), "") + "`",
+                  "'" + safety.stop_reason("", lambda: (False, "")) + "'"]
         for text in wanted:
             self.assertIn(text, page)
 
@@ -114,15 +120,25 @@ class TestProtectedReason(unittest.TestCase):
 
     def test_in_use_app_is_protected_from_disable_and_uninstall(self):
         for action in ("disable", "uninstall"):
-            self.assertEqual(safety.protected_reason("com.launcher", action, self.IN_USE, {"com.launcher"}),
+            self.assertEqual(safety.protected_reason("com.launcher", action, self.IN_USE, {"com.launcher"}, "34"),
                              "In use as the phone's home screen.")
         # Also when it is no system app: the other reason would advise a freeze, which is refused as well.
-        self.assertEqual(safety.protected_reason("com.launcher", "uninstall", self.IN_USE, set()), "In use as the phone's home screen.")
+        self.assertEqual(safety.protected_reason("com.launcher", "uninstall", self.IN_USE, set(), "34"), "In use as the phone's home screen.")
 
     def test_only_system_apps_may_be_uninstalled(self):
-        self.assertEqual(safety.protected_reason("com.user.app", "uninstall", {}, {"com.system.app"}), safety.NOT_SYSTEM_APP)
-        self.assertIsNone(safety.protected_reason("com.system.app", "uninstall", {}, {"com.system.app"}))
-        self.assertIsNone(safety.protected_reason("com.user.app", "disable", {}, set()))  # a disable can always be undone
+        self.assertEqual(safety.protected_reason("com.user.app", "uninstall", {}, {"com.system.app"}, "34"), safety.NOT_SYSTEM_APP)
+        self.assertIsNone(safety.protected_reason("com.system.app", "uninstall", {}, {"com.system.app"}, "34"))
+        self.assertIsNone(safety.protected_reason("com.user.app", "disable", {}, set(), "34"))  # a disable can always be undone
+
+    def test_no_uninstall_on_a_release_that_cannot_put_the_app_back(self):
+        """install-existing came with Android 8.0 (SDK 26): before it, an uninstall for the user cannot be undone with adb."""
+        system = {"com.system.app"}
+        for sdk in ("21", "25", "25\n"):
+            self.assertEqual(safety.protected_reason("com.system.app", "uninstall", {}, system, sdk), safety.NO_INSTALL_EXISTING)
+            self.assertIsNone(safety.protected_reason("com.system.app", "disable", {}, system, sdk))  # a disable is undone by `pm enable`
+        # A phone that names no release is not known to be an old one.
+        for sdk in ("26", "34", "", "unknown", "Success", "9" * 5000):
+            self.assertIsNone(safety.protected_reason("com.system.app", "uninstall", {}, system, sdk), sdk[:10])
 
 
 class TestStopReason(unittest.TestCase):

@@ -46,6 +46,13 @@ export const CRITICAL_PACKAGES: Set<string> = new Set(
 // them here, with the same texts, so a run is refused the same things whichever way it travels.
 export const NOT_SYSTEM_APP =
   'Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone.';
+export const NO_INSTALL_EXISTING =
+  'This Android release cannot put an uninstalled app back (install-existing came with Android 8). Disable (freeze) it instead.';
+/**
+ * True for a phone that reports an SDK level below 26: Android 7.1 or older, which has no
+ * install-existing. An SDK level that was not read names no release.
+ */
+export const noInstallExisting = (device: DeviceInfo | null): boolean => Number(device?.sdkVersion || NaN) < 26;
 const UNINSTALL_REFUSED =
   'This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead.';
 
@@ -70,7 +77,10 @@ const IN_USE_SCRIPT =
  * or it names no app for any role, which no phone in use does, so all four queries failed.
  * One query that failed or printed nothing useful protects nothing for its role. Every word that
  * looks like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone
- * can never match a run, so reading too much is harmless.
+ * can never match a run.
+ * ponytail: such a word in an error text (a Java class name, a permission) counts as an app too,
+ * so four failed queries of which one prints it pass as an answer, and then only the Tier 4 list
+ * applies. Counting only the names that `pm list packages` gives would close it.
  */
 function parseInUse(output: string): Map<string, string> | null {
   const found = new Map<string, string>();
@@ -98,14 +108,16 @@ interface ShellResult {
   exitCode: number | null;
 }
 
+/** pm's own failure text. The words are wider than in cli/src/safety.py: "fail" and "error" in any word. */
+const PM_FAILED = /fail|error|exception|unknown package|not installed for/i;
+
 /**
  * The rule of pm_succeeded in cli/src/safety.py: the exit code decides, then pm's own failure text.
- * The words looked for are wider here ("fail" and "error" in any word). Without an exit code,
- * empty output is a failure because pm always prints on success.
+ * Without an exit code, empty output is a failure because pm always prints on success.
  */
 function pmSucceeded(res: ShellResult, pkg: string): boolean {
   if (res.exitCode === null ? res.output === '' : res.exitCode !== 0) return false;
-  return !/fail|error|exception|unknown package|not installed for/i.test(res.output.replaceAll(pkg, ''));
+  return !PM_FAILED.test(res.output.replaceAll(pkg, ''));
 }
 
 /**
@@ -124,10 +136,6 @@ export class WebAdbClient {
 
   public isConnected(): boolean {
     return this.adb !== null;
-  }
-
-  public getDevice(): DeviceInfo | null {
-    return this.currentDevice;
   }
 
   /**
@@ -264,11 +272,15 @@ export class WebAdbClient {
   }
 
   private async pmList(command: string): Promise<string[]> {
-    const output = await this.runShell(command);
-    return output
+    const { output, exitCode } = await this.run(command);
+    const packages = output
       .split('\n')
       .map((l) => l.trim().replace(/^package:/, ''))
       .filter((pkg) => pkg.length > 0 && /^[a-zA-Z0-9._]+$/.test(pkg));
+    // A command that failed, or pm's failure text without one package (pm prints some errors with
+    // exit code 0): no list of no packages. A warning alone, as an old linker prints, is no failure.
+    if (exitCode || (packages.length === 0 && PM_FAILED.test(output))) throw new Error(NO_PACKAGES);
+    return packages;
   }
 
   /**
@@ -287,8 +299,9 @@ export class WebAdbClient {
     return this.pmList('pm list packages --user 0').catch(() => []);
   }
 
+  /** Throws when the phone does not answer: read as an empty list, that would say that no package is disabled. */
   public listDisabledPackages(): Promise<string[]> {
-    return this.pmList('pm list packages -d --user 0').catch(() => []);
+    return this.pmList('pm list packages -d --user 0');
   }
 
   /** The system apps (`pm list packages -s`), uninstalled ones included. Empty when the phone could not tell. */
@@ -299,21 +312,25 @@ export class WebAdbClient {
   /**
    * Changes the phone, one package after the other, under the bridge's rules: nothing in use as
    * the home screen, keyboard, phone app or SMS app is turned off, only a system app is
-   * uninstalled (restore could not bring another one back), and the run stops when going on
+   * uninstalled (restore could not bring another one back) and none on a release before
+   * Android 8.0 (it has no install-existing), and the run stops when going on
    * cannot work or when `signal` aborts. The packages after that point are 'not_attempted'.
    * Throws before any package is touched when the phone does not say which apps are in use or,
    * for an uninstall, which apps are system apps.
    * `onProgress` is called before each package that is sent to the phone, with its place in
-   * `packages`, counted from 1.
+   * `packages`, counted from 1. `leaveOff` names the packages that 'enable' puts back for user 0
+   * without enabling them: the ones that were disabled before the snapshot that is restored.
    */
   public async execute(
     action: 'disable' | 'uninstall' | 'enable',
     packages: string[],
     signal?: AbortSignal,
-    onProgress?: (place: number) => void
+    onProgress?: (place: number) => void,
+    leaveOff: ReadonlySet<string> = new Set()
   ): Promise<BatchResult> {
     let inUse: Map<string, string> | null = new Map();
     let system: Set<string> | null = null;
+    const tooOld = action === 'uninstall' && noInstallExisting(this.currentDevice);
     if (action !== 'enable') {
       // A shell call that fails is no answer either.
       inUse = await this.runShell(IN_USE_SCRIPT).then(parseInUse, () => null);
@@ -329,7 +346,13 @@ export class WebAdbClient {
     let stopped = '';
     for (const pkg of packages) {
       const role = inUse.get(pkg);
-      const reason = role ? `In use as the phone's ${role}.` : system && !system.has(pkg) ? NOT_SYSTEM_APP : '';
+      const reason = role
+        ? `In use as the phone's ${role}.`
+        : system && !system.has(pkg)
+          ? NOT_SYSTEM_APP
+          : tooOld
+            ? NO_INSTALL_EXISTING
+            : '';
       if (reason) {
         results.push({ package: pkg, status: 'skipped_protected', output: reason });
       } else if (stopped || signal?.aborted) {
@@ -342,7 +365,7 @@ export class WebAdbClient {
         // Read before the command: one that could not start has changed nothing.
         const open = this.adb !== null;
         try {
-          const result = await this.executeOne(action, pkg);
+          const result = await this.executeOne(action, pkg, !leaveOff.has(pkg));
           results.push(result);
           // Going on cannot work when the phone refuses every uninstall of a system app.
           if (result.status === 'failed' && /only root can delete system app/i.test(result.output)) stopped = UNINSTALL_REFUSED;
@@ -362,10 +385,11 @@ export class WebAdbClient {
     return { results, stopped };
   }
 
-  /** One package. Throws when a command gets no answer from the phone. */
+  /** One package. Throws when a command gets no answer from the phone. `enable` false: 'enable' only puts the package back. */
   private async executeOne(
     action: 'disable' | 'uninstall' | 'enable',
-    pkg: string
+    pkg: string,
+    enable: boolean
   ): Promise<ExecutionResult> {
     if ((action === 'disable' || action === 'uninstall') && CRITICAL_PACKAGES.has(pkg)) {
       return {
@@ -378,12 +402,14 @@ export class WebAdbClient {
     if (action === 'enable') {
       // Same order as the CLI's restore_package: put the package back for user 0, then
       // enable it. `pm enable` alone does not bring back a package uninstalled for the user.
-      const reinstall = await this.run(`cmd package install-existing --user 0 ${pkg}`);
-      const enable = await this.run(`pm enable --user 0 ${pkg}`);
+      // A release without install-existing gets the second command only: no uninstall is run there.
+      const steps: ShellResult[] = [];
+      if (!noInstallExisting(this.currentDevice)) steps.push(await this.run(`cmd package install-existing --user 0 ${pkg}`));
+      if (enable) steps.push(await this.run(`pm enable --user 0 ${pkg}`));
       return {
         package: pkg,
-        status: pmSucceeded(reinstall, pkg) && pmSucceeded(enable, pkg) ? 'success' : 'failed',
-        output: `${reinstall.output}\n${enable.output}`.trim(),
+        status: steps.every((step) => pmSucceeded(step, pkg)) ? 'success' : 'failed',
+        output: steps.map((step) => step.output).join('\n').trim(),
       };
     }
 
@@ -900,15 +926,7 @@ export class LocalBridgeClient {
   }
 
   private async listView(serial: string, view: 'disabled' | 'installed' | 'system', options: BridgeRequestOptions): Promise<string[]> {
-    let data: Record<string, any>;
-    try {
-      data = await this.call(`/packages?serial=${encodeURIComponent(serial)}&view=${view}`, { timeoutMs: 45000, ...options });
-    } catch (err) {
-      // An error answer means "this view is not known": the caller treats that as no data.
-      // No answer at all is a real failure.
-      if (toBridgeError(err).status > 0) return [];
-      throw err;
-    }
+    const data = await this.call(`/packages?serial=${encodeURIComponent(serial)}&view=${view}`, { timeoutMs: 45000, ...options });
     // Ignore a bridge that does not understand `view` — it would return every package.
     if (data.view !== view || !Array.isArray(data.packages)) return [];
     return data.packages;
@@ -947,11 +965,12 @@ export class LocalBridgeClient {
    * Changes the phone. The bridge's dry-run mode is not used by the web app. The time limit stays
    * above the bridge's worst case: before the first package it may wait for the adb server to come
    * up and for another apply to finish, then asks the phone for its system apps and for the apps
-   * in use (30 and 15 seconds), reads a property and writes its snapshot (two adb commands of 30
-   * seconds); each package is one adb command of 30 seconds, and after a failed one the bridge
-   * reads the device list (15 seconds) to see whether the phone is still there. When the limit is
-   * reached all the same, the phone may or may not have been changed: the error says
-   * 'request_timeout' and the caller must treat the result as unknown, not as a failure.
+   * in use (30 and 15 seconds), reads two properties and writes its snapshot (two adb commands of 30
+   * seconds, and one more for each package that one of its two lists lacks); each package is one
+   * adb command of 30 seconds, and after a failed one the bridge reads the device list (15
+   * seconds) to see whether the phone is still there. When the limit is reached all the same, the
+   * phone may or may not have been changed: the error says 'request_timeout' and the caller must
+   * treat the result as unknown, not as a failure.
    */
   public async execute(
     serial: string,
@@ -962,21 +981,21 @@ export class LocalBridgeClient {
     const data = await this.call('/execute', {
       method: 'POST',
       body: { serial, mode: 'apply', action, packages },
-      timeoutMs: 200000 + 50000 * packages.length,
+      timeoutMs: 200000 + 80000 * packages.length,
       ...options,
     });
     return toBatch(data);
   }
 
   /**
-   * Changes the phone: up to two adb commands per package, and the same look at the device list
-   * after a failed one. No snapshot and no questions to the phone first. The time limit is as for execute().
+   * Changes the phone: one adb command per package, and the same look at the device list after a
+   * failed one. No snapshot and no questions to the phone first. The time limit is as for execute().
    */
   public async restore(serial: string, packages: string[], options: BridgeRequestOptions = {}): Promise<BatchResult> {
     const data = await this.call('/restore', {
       method: 'POST',
       body: { serial, packages },
-      timeoutMs: 150000 + 80000 * packages.length,
+      timeoutMs: 150000 + 50000 * packages.length,
       ...options,
     });
     return toBatch(data);

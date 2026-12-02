@@ -13,6 +13,8 @@ import re
 from collections.abc import Callable, Collection, Sequence
 
 NOT_SYSTEM_APP = "Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone."
+NO_INSTALL_EXISTING = "This Android release cannot put an uninstalled app back (install-existing came with Android 8). Disable (freeze) it instead."
+_INSTALL_EXISTING_SDK = 26  # Android 8.0: the first release whose "cmd package" has install-existing
 UNINSTALL_REFUSED = "This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead."
 _UNINSTALL_REFUSED_RE = re.compile(r"only root can delete system app", re.IGNORECASE)
 _PM_FAILED_RE = re.compile(r"failure|error:|exception|unknown package|not installed for", re.IGNORECASE)
@@ -45,8 +47,11 @@ def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0)
     protects nothing for its role: a phone without the command, or a tablet without a phone app, can
     still be changed, and the protected list still applies. Every word a query prints that looks like a
     package ("pkg" or "pkg/component") counts: a word that is no package on this phone can never match a
-    plan, so reading too much is harmless.
+    plan.
     """
+    # ponytail: such a word in an error text (a Java class name, a permission) counts as an app too, so four
+    # failed queries of which one prints it pass as an answer, and then only the protected list applies.
+    # Counting only the names that `pm list packages` gives would close it.
     end = str(len(_IN_USE_QUERIES))  # the number of the line that ends the answer
     script = "; ".join(f"echo @{i}; {command.format(user=int(user))} 2>&1" for i, (_role, command) in enumerate(_IN_USE_QUERIES))
     try:
@@ -72,16 +77,24 @@ def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0)
     return found if complete and found else None
 
 
-def protected_reason(pkg: str, action: str, in_use: dict[str, str], system: Collection[str]) -> str | None:
+def protected_reason(pkg: str, action: str, in_use: dict[str, str], system: Collection[str], sdk: str) -> str | None:
     """Why a disable or uninstall must leave this package alone, or None.
 
     `in_use` is the dict in_use_packages answered (its None answer never gets here: nothing is changed
-    then). `system` holds the system apps (`pm list packages -s`).
+    then). `system` holds the system apps (`pm list packages -s`). `sdk` is what the phone printed for
+    ro.build.version.sdk: a release before Android 8.0 has no command that undoes an uninstall. Text
+    that is no number names no such release and refuses nothing.
     """
     if pkg in in_use:
         return f"In use as the phone's {in_use[pkg]}."
-    if action == "uninstall" and pkg not in system:
-        return NOT_SYSTEM_APP
+    if action == "uninstall":
+        if pkg not in system:
+            return NOT_SYSTEM_APP
+        try:
+            if int(sdk) < _INSTALL_EXISTING_SDK:
+                return NO_INSTALL_EXISTING
+        except ValueError:  # no number, or one of more digits than int() converts
+            pass
     return None
 
 

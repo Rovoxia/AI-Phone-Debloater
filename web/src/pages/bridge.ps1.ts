@@ -90,7 +90,6 @@ try {
     Write-Host "[INFO] Opening WebApp workspace in default browser..." -ForegroundColor Green
     Start-Process "$AppUrl#token=$Token"
 
-    Write-Host "[INFO] Starting Python bridge server on port $BridgePort ..." -ForegroundColor Green
     Write-Host "[INFO] Starting bridge server on http://127.0.0.1:$BridgePort" -ForegroundColor DarkGray
 
     Write-Host "[INFO] Press Ctrl+C in this terminal to stop the bridge when done." -ForegroundColor DarkGray

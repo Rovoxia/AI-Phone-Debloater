@@ -831,8 +831,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     <div class="dialog-body">
       <p>
         A snapshot is saved in this browser before every change that starts from the package table. Restore puts the
-        listed packages back for user 0 and enables them again. Packages that were already disabled before the snapshot are left alone. Import JSON also
-        reads the snapshot files that the command-line tool and the local bridge save in
+        listed packages back for user 0 and enables them again. A package that was already disabled before the
+        snapshot is put back but not enabled; if it was uninstalled since, Android can bring it back enabled. Import
+        JSON also reads the snapshot files that the command-line tool and the local bridge save in
         <code class="code">~/AiPhoneDebloater/backups/</code>.
       </p>
       <div class="mt-3 flex flex-wrap items-center gap-3">
@@ -963,7 +964,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       LocalBridgeClient,
       CRITICAL_PACKAGES,
       NOT_SYSTEM_APP,
+      NO_INSTALL_EXISTING,
       UPDATE_BRIDGE,
+      noInstallExisting,
       getLocalSnapshots,
       saveLocalSnapshot,
       deleteLocalSnapshot,
@@ -1202,7 +1205,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // The device panel's state. CSS shows the glyph, word and block that belong to it.
     function paintState() {
       let state = 'disconnected';
-      const trouble = bridgeTrouble();
+      const trouble = phoneTrouble();
       // "checking" is the page waiting for adb's list, which is shown as connecting, not as a loss.
       if (device) state = trouble === 'checking' ? 'connecting' : trouble ? 'lost' : 'connected';
       else if (connecting) state = 'connecting';
@@ -1218,7 +1221,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // since. Whenever the session returns to 'ready' (a new token, a retry, adb found again) it
     // starts without a list, and until one has confirmed the phone the page does not know that
     // the phone it shows is still there. So the lock holds through that window.
-    function bridgeTrouble(): '' | 'token' | 'bridge' | 'checking' | 'device' | 'usb' {
+    function phoneTrouble(): '' | 'token' | 'bridge' | 'checking' | 'device' | 'usb' {
       if (!device) return '';
       if (transport !== 'bridge') return deviceLost ? 'usb' : '';
       const snap = session.snapshot;
@@ -1308,13 +1311,20 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       return tier === 4 || CRITICAL_PACKAGES.has(pkg);
     }
 
-    // Why this package is not offered for uninstall; '' when it is. Without the phone's list of
-    // system apps no package is: the page never guesses which ones Restore could bring back.
-    function whyNoUninstall(pkg: string): string {
-      if (systemApps) return systemApps.has(pkg) ? '' : NOT_SYSTEM_APP;
+    // Why Uninstall is not offered for any package of this phone; '' when it is offered for its
+    // system apps. Android 7.1 or older could not put an uninstalled app back. Without the
+    // phone's list of system apps the page never guesses which ones Restore could bring back.
+    function uninstallOff(): string {
+      if (noInstallExisting(device)) return NO_INSTALL_EXISTING;
+      if (systemApps) return '';
       return transport === 'bridge' && !session.has('packages.system')
         ? `Uninstall is switched off: this bridge is too old to tell which apps are system apps. ${UPDATE_BRIDGE}`
         : 'Uninstall is switched off: the phone did not say which apps are system apps. Disconnect and connect again.';
+    }
+
+    // Why this package is not offered for uninstall; '' when it is.
+    function whyNoUninstall(pkg: string): string {
+      return uninstallOff() || (systemApps?.has(pkg) ? '' : NOT_SYSTEM_APP);
     }
 
     // Why Freeze and Uninstall are refused on this connection; '' when they are not. The bridge
@@ -1377,6 +1387,16 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       uninstall: ['installed', 'disabled'],
       enable: ['disabled', 'uninstalled'],
     };
+
+    // Why a Freeze or an Uninstall leaves this row out; '' when it does not: for an Uninstall what
+    // whyNoUninstall() names, and for both a package that the action would not change. A Restore
+    // leaves nothing out: it is the way back, also where the phone did not say which packages
+    // are installed.
+    function whyLeftOut(action: Action, row: Row | undefined): string {
+      if (action === 'enable' || !row) return '';
+      const state = statusOf(row);
+      return (action === 'uninstall' && whyNoUninstall(row.pkg)) || (CHANGES[action].includes(state) ? '' : `${STATUS_LABEL[state]} already.`);
+    }
 
     // The tier "Select the N shown" takes: one at a time, as `--tier` does on the command line.
     // Tier 1, or Tier 2 or 3 while that tier's filter is chosen, so the tiers that need a review
@@ -1523,7 +1543,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
               ? ''
               : row.locked
                 ? 'Locked critical package'
-                : whyNoChange() || (action === 'uninstall' ? whyNoUninstall(row.pkg) : '');
+                : whyNoChange() || whyLeftOut(action, row);
           btn.disabled = refused !== '' || locked;
           btn.title = refused || (locked ? LOCKED_TITLE : commandFor(action, row.pkg));
           btn.setAttribute('aria-label', `${VERB[action]} ${row.pkg}`);
@@ -1534,12 +1554,14 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 
       if (focused) {
         // The row of the same package or, when that package has left the list, the row that took
-        // its place (the last row when it was the last one).
+        // its place (the last row when it was the last one). In it the same control or, when the
+        // run switched that one off (a package is not frozen twice), the row's Restore.
         const drawn = [...body.children] as HTMLElement[];
         const row = drawn.find((tr) => tr.dataset.pkg === focused.pkg) ?? drawn[Math.min(focused.place, drawn.length - 1)];
-        const again = [...(row?.querySelectorAll<HTMLElement>('[data-action], [data-slot]') ?? [])].find(
-          (el) => (el.dataset.action ?? el.dataset.slot) === focused.key && !(el as HTMLButtonElement).disabled
-        );
+        const again =
+          [...(row?.querySelectorAll<HTMLElement>('[data-action], [data-slot]') ?? [])].find(
+            (el) => (el.dataset.action ?? el.dataset.slot) === focused.key && !(el as HTMLButtonElement).disabled
+          ) ?? row?.querySelector<HTMLElement>('[data-action="enable"]:enabled');
         (again ?? $('pkg-table')).focus();
       }
     }
@@ -1682,9 +1704,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
       systemApps = system.length > 0 ? new Set(system) : null;
       const option = $<HTMLOptionElement>('batch-uninstall');
-      option.disabled = !systemApps;
+      option.disabled = uninstallOff() !== '';
       if (option.disabled && option.selected) $<HTMLSelectElement>('batch-action').value = 'disable';
-      $('uninstall-off').textContent = whyNoChange() || (systemApps ? '' : whyNoUninstall(''));
+      $('uninstall-off').textContent = whyNoChange() || uninstallOff();
     }
 
     // The package lists of the WebUSB phone, in the order setLists() takes them.
@@ -1920,10 +1942,10 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
     }
 
-    // Switches the controls that change the phone off or on to match bridgeTrouble(). The row
+    // Switches the controls that change the phone off or on to match phoneTrouble(). The row
     // checkboxes and the selection are left alone.
     function applyLock() {
-      const now = bridgeTrouble() !== '';
+      const now = phoneTrouble() !== '';
       if (now === locked) return;
       locked = now;
       if (locked && confirmDialog.open) {
@@ -1936,7 +1958,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       if (snapsDialog.open) renderSnapshots();
     }
 
-    const ALERT_TEXT: Record<Exclude<ReturnType<typeof bridgeTrouble>, ''>, [string, string]> = {
+    const ALERT_TEXT: Record<Exclude<ReturnType<typeof phoneTrouble>, ''>, [string, string]> = {
       checking: [
         'Checking that the phone is still connected',
         'Freeze, Uninstall and Restore are switched off until the device list of adb has confirmed this phone. Your selection is kept and nothing is run automatically.',
@@ -1960,7 +1982,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     };
 
     // The warning in the device panel while a phone is open and unreachable.
-    function renderDeviceAlert(trouble: ReturnType<typeof bridgeTrouble>) {
+    function renderDeviceAlert(trouble: ReturnType<typeof phoneTrouble>) {
       $('device-alert').hidden = trouble === '';
       if (trouble === '') return;
       $('device-alert-title').textContent = ALERT_TEXT[trouble][0];
@@ -2522,7 +2544,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       const panel = $('bridge-panel');
       const mine = device && transport === 'bridge' ? device.serial : '';
       applyLock();
-      const trouble = bridgeTrouble();
+      const trouble = phoneTrouble();
       renderDeviceAlert(trouble);
 
       const lostNow = snap.phase === 'ready' && snap.link === 'lost';
@@ -2681,13 +2703,17 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       };
     }
 
-    function applyLocalStatus(results: ExecutionResult[], action: Action) {
+    function applyLocalStatus(results: ExecutionResult[], action: Action, leaveOff: ReadonlySet<string> = new Set()) {
       const ok = new Set(results.filter((r) => r.status === 'success').map((r) => r.package));
       for (const row of rows) {
         if (!ok.has(row.pkg)) continue;
         if (action === 'disable') row.disabled = true;
         else if (action === 'uninstall') row.uninstalled = true;
-        else row.disabled = row.uninstalled = false;
+        else {
+          row.uninstalled = false;
+          // Put back without `pm enable`: the row keeps the state the phone reported. See restoreSnapshot().
+          if (!leaveOff.has(row.pkg)) row.disabled = false;
+        }
       }
       // A failed package says so on its row, with the reason: the results the log shows as errors.
       for (const result of results) {
@@ -2729,7 +2755,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // Carries out one run and says that it is running. Over WebUSB the packages go one after the
     // other: the status line counts them, and Stop ends the run between two of them. Over the
     // bridge a run is one request, or two for a restore, and nothing is known until it answers.
-    async function executeOnDevice(action: Action, packages: string[]): Promise<BatchResult> {
+    // `leaveOff`: the packages a restore puts back for user 0 without enabling them.
+    async function executeOnDevice(action: Action, packages: string[], leaveOff: ReadonlySet<string> = new Set()): Promise<BatchResult> {
       if (!device || !transport) throw new Error('Not connected.');
       runs += 1;
       // A new run: the failures of the run before it leave their rows.
@@ -2747,8 +2774,12 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         // Not from the snapshots dialog, which covers the dock and so the button.
         if (!stop.hidden && !snapsDialog.open) log('INFO', `${what}. Stop ends the run after the package in progress.`);
         try {
-          return await webadb.execute(action, packages, stopper.signal, (place) =>
-            showStatus('INFO', `${DOING[action]} ${place} of ${packages.length}`)
+          return await webadb.execute(
+            action,
+            packages,
+            stopper.signal,
+            (place) => showStatus('INFO', `${DOING[action]} ${place} of ${packages.length}`),
+            leaveOff
           );
         } finally {
           stopper = null;
@@ -2762,32 +2793,38 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
       // A full restore needs both bridge calls: /restore puts back packages uninstalled for
       // user 0 and /execute enable un-freezes them. A package counts only if both succeeded.
+      // Android 7.1 or older has no command for the first call, and no uninstall is run there:
+      // the call is not sent.
       const serial = device.serial;
-      const reinstalled = await bridge.restore(serial, packages);
+      const reinstalled: BatchResult = noInstallExisting(device)
+        ? { results: packages.map((pkg) => ({ package: pkg, status: 'success', output: '' })), stopped: '' }
+        : await bridge.restore(serial, packages);
       if (reinstalled.stopped) {
         // The phone is gone: the second call is not sent, so no package counts as restored. The
         // ones that were put back keep their output for the log.
         return { ...reinstalled, results: reinstalled.results.map((r) => (r.status === 'success' ? { ...r, status: 'not_attempted' as const } : r)) };
       }
-      const enabled = await bridge.execute(serial, 'enable', packages);
+      // Nothing is sent when no package is left to enable: a bridge of an earlier version wrote a snapshot for that.
+      const toEnable = packages.filter((pkg) => !leaveOff.has(pkg));
+      const enabled: BatchResult = toEnable.length > 0 ? await bridge.execute(serial, 'enable', toEnable) : { results: [], stopped: '' };
       return {
-        results: enabled.results.map((r) => reinstalled.results.find((x) => x.package === r.package && x.status !== 'success') ?? r),
+        results: reinstalled.results.map((r) => (r.status === 'success' ? enabled.results.find((x) => x.package === r.package) ?? r : r)),
         stopped: enabled.stopped,
       };
     }
 
-    // Reads the package lists of the open bridge phone again and redraws the table: for when a
-    // change may have happened without the page seeing its result, or the bridge was started
-    // again. False when they could not be read, or the page moved on meanwhile: to another phone,
-    // or to a run (see `runs`).
+    // Reads the package lists of the open phone again and redraws the table: for when a change
+    // may have happened without the page seeing its result, the bridge was started again, or a
+    // restore put a package back whose state only the phone knows. False when they could not be
+    // read, or the page moved on meanwhile: to another phone, or to a run (see `runs`).
     async function rereadPackages(): Promise<boolean> {
-      if (!device || transport !== 'bridge') return false;
+      if (!device) return false;
       const id = workspaceId;
       const run = runs;
-      const serial = device.serial;
-      const options = { signal: session.signal, interactive: false };
       try {
-        const lists = await bridgeLists(serial, options);
+        const lists = await (transport === 'bridge'
+          ? bridgeLists(device.serial, { signal: session.signal, interactive: false })
+          : usbLists());
         if (workspaceId !== id || runs !== run) return false;
         setLists(...lists);
         renderTable();
@@ -2847,7 +2884,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     async function runPackages(packages: string[], action: Action) {
       if (busy || !device) return;
       // Asked afresh, not read from `locked`: this is the last line before the phone is changed.
-      if (bridgeTrouble()) {
+      if (phoneTrouble()) {
         log('ERROR', 'Nothing was changed: the phone is not reachable.');
         return;
       }
@@ -2906,18 +2943,19 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // Single entry point for the batch button and the per-row buttons. It only opens the confirm
     // dialog: the run itself starts from the dialog's `close` listener in wire().
     function requestRun(chosen: string[], action: Action) {
-      if (busy || bridgeTrouble() || !device || chosen.length === 0) return;
+      if (busy || phoneTrouble() || !device || chosen.length === 0) return;
       const refused = action === 'enable' ? '' : whyNoChange();
       if (refused) {
         log('BLOCKED', `Nothing was changed. ${refused}`);
         return;
       }
-      // An uninstall leaves out what whyNoUninstall() names, and says how many: the packages that
-      // are not system apps or, without the phone's list of them, all of the packages.
-      const packages = action === 'uninstall' ? chosen.filter((pkg) => !whyNoUninstall(pkg)) : chosen;
+      // What whyLeftOut() names is left out, and the dialog says how many and why.
+      const rowOf = new Map(rows.map((row) => [row.pkg, row]));
+      const reasons = chosen.map((pkg) => whyLeftOut(action, rowOf.get(pkg)));
+      const packages = chosen.filter((_pkg, index) => !reasons[index]);
       const left = chosen.length - packages.length;
       const leftOut = left
-        ? `${left} selected ${left === 1 ? 'package is' : 'packages are'} left out. ${systemApps ? NOT_SYSTEM_APP : whyNoUninstall('')}`
+        ? `${left} selected ${left === 1 ? 'package is' : 'packages are'} left out. ${[...new Set(reasons)].filter(Boolean).join(' ')}`
         : '';
       if (packages.length === 0) {
         log('BLOCKED', `Nothing was changed. ${leftOut}`);
@@ -3022,16 +3060,18 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     }
 
     async function restoreSnapshot(snap: DebloatSnapshot) {
-      if (!device || busy || bridgeTrouble()) return;
+      if (!device || busy || phoneTrouble()) return;
       if (
         snap.serial && snap.serial !== device.serial &&
         !window.confirm(`This snapshot was taken on ${snap.model} (serial ${snap.serial}), not on the connected ${device.model} (serial ${device.serial}). Restore it on this device anyway?`)
       ) return;
       // Restoring is always allowed, Tier 4 included: only freeze and uninstall are blocked.
+      // A package that was already disabled before the snapshot is put back for user 0 and not
+      // enabled, as `--restore` of the command-line tool does with the same file.
       const before = new Set(Array.isArray(snap.disabledPackagesBefore) ? snap.disabledPackagesBefore : []);
-      const packages = snap.packages.filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg) && !before.has(pkg));
+      const packages = snap.packages.filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));
       const skipped = snap.packages.length - packages.length;
-      if (skipped > 0) log('INFO', `Restore left ${skipped} package(s) alone: already disabled before the snapshot, or not a valid package name.`);
+      if (skipped > 0) log('INFO', `Restore left ${skipped} name(s) out: not a valid package name.`);
       if (packages.length === 0) return;
       busy = true;
       // As in runPackages: updateCounts() reads `busy` and disables the batch button for the run.
@@ -3039,13 +3079,20 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       log('EXEC', `Restoring ${packages.length} package(s) from snapshot ${snap.id}.`);
       const origin = runOrigin();
       try {
-        const batch = await executeOnDevice('enable', packages);
+        const batch = await executeOnDevice('enable', packages, before);
         logResults(batch.results);
+        // Android resets the enabled state of a package at an uninstall, so one that was put back
+        // without `pm enable` may be enabled now. Only the phone knows: its lists are read again.
+        const stale =
+          workspaceId === origin.id &&
+          batch.results.some((r) => r.status === 'success' && before.has(r.package)) &&
+          !(await rereadPackages());
         if (workspaceId !== origin.id) {
           await reportRunElsewhere(origin, 'Restore from snapshot', batch);
           return;
         }
-        applyLocalStatus(batch.results, 'enable');
+        if (stale) log('ERROR', 'The package lists could not be read again. A package that was disabled before the snapshot may show a state it no longer has: disconnect and connect again to see it.');
+        applyLocalStatus(batch.results, 'enable', before);
         renderTable();
         logSummary('Restore from snapshot', batch);
       } catch (err) {

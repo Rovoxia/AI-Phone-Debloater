@@ -30,32 +30,35 @@ it carries an Origin, come from an allowed web origin (see ALLOWED_ORIGINS).
 Every route except /health also needs the per-session token in X-Bridge-Token.
 
 Changing packages. /execute takes mode "dry-run" or "apply" and action "disable", "uninstall" or
-"enable"; /restore installs packages again for user 0. Both answer with "results": one {"package",
-"status", "output"} for each package (a dry run adds "planned", its command lines). /restore answers
-in request order; /execute puts the packages it kept out of the run (an invalid name, a protected
-package) first, so match its results by "package".
+"enable"; /restore installs packages again for user 0 (`cmd package install-existing`, which Android
+has from release 8.0). Both answer with "results": one {"package", "status", "output"} for each package
+(a dry run adds "planned", its command lines). /restore answers in request order; /execute puts the
+packages it kept out of the run (an invalid name, a protected package) first, so match its results by
+"package".
 The statuses:
     success            done, or planned by a dry run
     failed             "output" is what the phone or adb said, or "invalid package name"
     skipped_protected  left alone, and "output" says why: a critical package (never for an enable),
-                       or one of the two guards below
+                       or one of the guards below
     not_attempted      the run stopped before this package
 "stopped" is in the answer only when a run ended early. It is one sentence for the user: the phone is
 no longer reachable, or it refuses to uninstall system apps.
-Before a disable or an uninstall, mode "apply" asks the phone two things:
+Before a disable or an uninstall, mode "apply" asks the phone:
     disable, uninstall   which apps are its home screen, keyboard, phone app and SMS app now: they
                          are skipped
     uninstall            which packages are system apps: any other package is skipped, because
                          restore could not bring it back. A package the phone does not have gets the
                          same answer: the bridge does not check that a package exists.
-Without an answer nothing is changed, and the error starts with "cannot tell which packages are system
-apps, nothing changed: " (502, or 504 for a timeout) or "cannot tell which apps are in use, nothing
-changed: " (502 adb_failed). A dry run stays offline: it asks neither question, so apply may still
-skip a package that a dry run planned.
-Apply then writes a snapshot of the packages' state (see BACKUPS_DIR). When that fails, nothing is
-changed and the answer is 500 with one of the adb codes ("snapshot failed, aborting: ..."). An enable
-writes none, and the snapshot of an uninstall that the phone refused at its first package is removed
-again.
+    uninstall            its SDK level: below 26 (before Android 8.0) every package is skipped, because
+                         no command there puts an uninstalled app back
+Without an answer to one of the first two nothing is changed, and the error starts with "cannot tell
+which packages are system apps, nothing changed: " (502, or 504 for a timeout) or "cannot tell which
+apps are in use, nothing changed: " (502 adb_failed). No answer about the SDK level skips nothing. A
+dry run stays offline: it asks no question, so apply may still skip a package that a dry run planned.
+Apply then writes a snapshot of the packages' state (see BACKUPS_DIR). When that fails, or a package
+list comes back cut short, nothing is changed and the answer is 500 with one of the adb codes
+("snapshot failed, aborting: ..."). An enable writes none, and the snapshot of an uninstall that the
+phone refused at its first package is removed again.
 
 Every error answer is {"success": false, "error": <text>, "code": <code>} with one of:
     forbidden_host 403, origin_not_allowed 403, unsupported_media_type 415, token_required 401,
@@ -639,24 +642,32 @@ def await_device(adb_path: str, serial: str, seconds: float) -> str:
 PACKAGE_VIEWS = {"all": ("-u",), "installed": (), "disabled": ("-d",), "system": ("-s", "-u")}
 
 
-def pm_list(adb_path: str, serial: str, *flags: str) -> list[str]:
-    """`pm list packages` with these flags, for user 0."""
-    rc, out, err = run_adb(["shell", "pm", "list", "packages", *flags, "--user", "0"], adb_path, serial=serial, timeout=30.0)
-    if rc != 0:
+def pm_list(adb_path: str, serial: str, *flags: str, name: str = "") -> list[str]:
+    """`pm list packages` with these flags, for user 0. With `name`, only the packages whose name holds it."""
+    rc, out, err = run_adb(["shell", "pm", "list", "packages", *flags, "--user", "0", *([name] if name else [])],
+                           adb_path, serial=serial, timeout=30.0)
+    names = [line.strip()[len("package:"):].strip() for line in out.splitlines() if line.strip().startswith("package:")]
+    # pm prints some errors with exit code 0: without one package, such an answer is no list.
+    if rc != 0 or not (names or pm_succeeded(rc, out, err)):
         raise AdbError(f"pm list packages failed: {err.strip() or out.strip() or f'exit {rc}'}")
-    return [line.strip()[len("package:"):].strip() for line in out.splitlines() if line.strip().startswith("package:")]
+    return names
 
 
 def pm_set(adb_path: str, serial: str, *flags: str) -> set[str]:
-    """`pm_list` as a set, for a list that every phone has packages in. An empty one is a failed read.
-
-    pm prints some errors with exit code 0. Read as a list, such an answer says that nothing is a system
-    app, or that nothing is installed.
-    """
+    """`pm_list` as a set, for a list that every phone has packages in. An empty one is a failed read:
+    read as a list, it says that nothing is a system app, or that nothing is installed."""
     names = set(pm_list(adb_path, serial, *flags))
     if not names:
         raise AdbError("pm list packages failed: the phone listed no package")
     return names
+
+
+def getprop(adb_path: str, serial: str, key: str) -> str:
+    """One property of the phone, "" when adb gives no answer. `key` is never a client's text."""
+    try:
+        return run_adb(["shell", "getprop", key], adb_path, serial=serial, timeout=10.0)[1].strip()
+    except RuntimeError:
+        return ""
 
 
 def adb_device_props(adb_path: str, serial: str) -> dict[str, str]:
@@ -667,14 +678,7 @@ def adb_device_props(adb_path: str, serial: str) -> dict[str, str]:
         "androidVersion": "ro.build.version.release",
         "sdkVersion": "ro.build.version.sdk",
     }
-    props: dict[str, str] = {}
-    for field, key in keys.items():
-        try:
-            _, out, _ = run_adb(["shell", "getprop", key], adb_path, serial=serial, timeout=10.0)
-            props[field] = out.strip()
-        except RuntimeError:
-            props[field] = ""
-    return props
+    return {field: getprop(adb_path, serial, key) for field, key in keys.items()}
 
 
 def device_reachable(adb_path: str, serial: str) -> tuple[bool, str]:
@@ -737,6 +741,15 @@ def write_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[s
     # A snapshot that could not read the device state is worthless for restore:
     # raise (the caller aborts) instead of recording every package as absent.
     user0_set, enabled_set = (pm_set(adb_path, serial, *flags) for flags in ((), ("-e",)))
+    # A restore skips a package recorded as absent and does not enable one recorded as disabled. A list that came
+    # back cut short records both (the CLI refuses a plan that its lists no longer hold), so a package that a list
+    # lacks is asked for by name: when the phone lists it then, the list was not whole. One question for a package:
+    # what is not installed is not enabled either.
+    for name in targeted_pkgs:
+        if name in enabled_set and name in user0_set:
+            continue
+        if name in pm_list(adb_path, serial, *(("-e",) if name in user0_set else ()), name=name):
+            raise AdbError(f"pm list packages failed: the phone's list came back without {name}")
     # tier, reason and source belong to the snapshot format; the bridge has no rule data to fill them from.
     entries = [{"name": name, "enabled": name in enabled_set, "installed_user0": name in user0_set,
                 "tier": 0, "reason": "", "source": ""} for name in targeted_pkgs]
@@ -1448,6 +1461,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
             except RuntimeError as exc:
                 self._send_failure(exc, "cannot tell which packages are system apps, nothing changed: ")
                 return
+            # The Android release, for an uninstall: before Android 8.0 restore can bring nothing back. No answer
+            # names no release; when the phone is gone, the question that follows fails as well.
+            sdk = getprop(adb_path, serial, "ro.build.version.sdk") if action == "uninstall" else ""
             said: list[str] = []  # why the in-use question got no answer: adb's own words, never the phone's partial answer
 
             def ask(script: str) -> tuple[int, str, str]:
@@ -1465,7 +1481,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 return
             allowed = []
             for pkg in actionable:
-                reason = protected_reason(pkg, action, in_use, system)
+                reason = protected_reason(pkg, action, in_use, system, sdk)
                 if reason:
                     results.append({"package": pkg, "status": "skipped_protected", "output": reason})
                     _log(f"skipped {pkg}: {reason}")
@@ -1480,16 +1496,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
         # it could bring nothing back, and the CLI's `--restore` would take it as the newest snapshot.
         snap: Path | None = None
         if action != "enable":
-            model = "unknown"
             try:
-                _, out, _ = run_adb(["shell", "getprop", "ro.product.model"], adb_path, serial=serial, timeout=10.0)
-                if out.strip():
-                    model = out.strip()
-            except RuntimeError:
-                pass
-
-            try:
-                snap = write_snapshot(model, adb_path, serial, actionable, action)
+                snap = write_snapshot(getprop(adb_path, serial, "ro.product.model") or "unknown", adb_path, serial, actionable, action)
                 _log(f"snapshot written: {snap}")
             except (OSError, RuntimeError) as exc:
                 _log(f"snapshot failed, nothing changed: {exc}")
@@ -1531,11 +1539,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
         def reinstall(pkg: str) -> tuple[bool, str]:
             # No critical guard: reinstalling a package for user 0 is recovery.
-            for command in ("cmd package install-existing", "pm install-existing"):  # the second for older Android releases
-                rc, out, err = run_adb(["shell", f"{command} --user 0 {pkg}"], adb_path, serial=serial, timeout=30.0)
-                if pm_succeeded(rc, out, err, pkg):
-                    return True, (out or err or "").strip()
-            return False, failure_text(rc, out, err)
+            rc, out, err = run_adb(["shell", f"cmd package install-existing --user 0 {pkg}"], adb_path, serial=serial, timeout=30.0)
+            ok = pm_succeeded(rc, out, err, pkg)
+            return ok, (out or err or "").strip() if ok else failure_text(rc, out, err)
 
         if valid:
             wait_for_adb()
