@@ -136,7 +136,7 @@ class TestRuleFolder(unittest.TestCase):
     def validate(self, protected=PROTECTED, rule=RULE):
         """(exit code, output) of the validator for this protected entry and this rule."""
         # A second protected entry, so that the file still protects something when the one under test has no usable name.
-        files = {"critical-do-not-touch.json": [{"package": "com.example.kernel"}, protected], "universal-safe-to-remove.json": [rule]}
+        files = {"critical-do-not-touch.json": [{"package": "com.example.kernel", "description": "Kernel."}, protected], "universal-safe-to-remove.json": [rule]}
         with tempfile.TemporaryDirectory() as tmp:
             for name, entries in files.items():
                 Path(tmp, name).write_text(json.dumps({"description": name, "rules": entries}), encoding="utf-8")
@@ -195,6 +195,13 @@ class TestRuleFolder(unittest.TestCase):
         code, out = self.validate(rule={key: value for key, value in RULE.items() if key != "category"})
         self.assertEqual(code, 1)
         self.assertIn("(com.example.bloat): invalid category None", out)
+
+    def test_every_entry_needs_a_description(self):
+        # The plan, the picker, the site and the protected-list page show it as the reason.
+        for description in ("", "  ", 5, None):
+            for code, out in (self.validate(protected={**PROTECTED, "description": description}), self.validate(rule={**RULE, "description": description})):
+                self.assertEqual(code, 1, description)
+                self.assertIn("needs a 'description'", out)
 
 
 class TestDatasetGenerator(unittest.TestCase):

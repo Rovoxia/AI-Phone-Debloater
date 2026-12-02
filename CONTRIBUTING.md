@@ -14,7 +14,7 @@ OEM-specific bloat lists live in `cli/rules/`. Each file is a JSON rule set desc
 
 1. **Fork the repo** and create a feature branch from `QA`: `git checkout -b add/oem-<vendor>-rules QA`.
 2. **Add or update a rule file** in `cli/rules/` named `<vendor>-<skin>.json` (lowercase, hyphenated), e.g. `cli/rules/motorola.json` or `cli/rules/sony-xperia.json`.
-3. **Follow the rule JSON schema** below. Every package entry must include `package`, `tier`, and a descriptive `description`. A Tier 2 or Tier 3 entry must also say in `breaks` what the user loses.
+3. **Follow the rule JSON schema** below. Every package entry must include `package`, `tier`, `category` and a descriptive `description`. A Tier 2 or Tier 3 entry must also say in `breaks` what the user loses.
 4. **Never include blacklisted/critical packages.** Cross-check against `cli/rules/critical-do-not-touch.json` and the Tier-4 table in [SAFETY_GUIDELINES.md](SAFETY_GUIDELINES.md). The CI validation test rejects any rule that references a critical package.
 5. **Provide evidence.** In your pull request, list the OEM, device models, and Android versions you verified the package on. If you attach a package list, attach the system apps only:
    ```bash
@@ -74,9 +74,9 @@ Not ready to open a pull request? Use an issue form instead: [request a rule](ht
 | `package` | string | **Yes** | Full Android package identifier (e.g., `com.miui.msa.global`). Validated against package regex. |
 | `name` | string | Optional | Human-readable app or service name. |
 | `tier` | integer | **Yes** | Safety tier: `1` (Safe Bloat), `2` (Advanced), `3` (Extreme). |
-| `category` | string | Optional | Functional category. The ones in use are `bloatware`, `optional_feature`, `telemetry`, `carrier`, `adware` and `voice_assistant`; the `--category` flag filters by it. |
+| `category` | string | **Yes** | Functional category, one of `bloatware`, `optional_feature`, `telemetry`, `carrier`, `adware` and `voice_assistant`; the `--category` flag filters by it. Choose it by what the user loses: a `telemetry` rule turns off nothing a person uses. |
 | `description` | string | **Yes** | Clear explanation of what the app does and why it is classified at this tier. |
-| `breaks` | string | Tier 2 and Tier 3: **Yes**<br>Tier 1: Optional | One sentence about what the user loses while the package is off. The plan shows it under the package. A non-empty string of at most `140` characters; a JSON `null` is rejected. |
+| `breaks` | string | Tier 2 and Tier 3: **Yes**<br>Tier 1: Optional | One sentence about what the user loses while the package is off. The plan shows it under the package. Printable text of at most `140` characters that ends with a period, with no space at either end; a JSON `null` is rejected. |
 | `safe_to_remove` | boolean | Optional | `true` if safe to disable or uninstall for user 0. |
 | `recommended_action` | string | Optional | `disable` (preferred) or `uninstall`. |
 
@@ -84,10 +84,10 @@ Two optional fields belong to the file header, beside `manufacturer`:
 
 | Field | Type | Description |
 |---|---|---|
-| `applies_to` | list of strings | The brands whose phones load this file. Each entry is one lowercase word. The engine compares it with the first word of the phone's `ro.product.manufacturer`, after mapping `redmi` and `poco` to `xiaomi` and `iqoo` to `vivo`. Without the field, the file loads when that word appears in the file name or in the header's `manufacturer` or `name`. |
+| `applies_to` | list of strings | The brands whose phones load this file. Each entry is one lowercase word, listed once. The engine compares it with the first word of the phone's `ro.product.manufacturer`, after mapping `redmi` and `poco` to `xiaomi` and `iqoo` to `vivo`, so write `xiaomi` or `vivo`, not the three words it maps. Without the field, the file loads when that word appears in the file name or in the header's `manufacturer` or `name`. |
 | `setup` | list of strings | Steps a user must take on the phone before adb can change packages on this brand, one short sentence each. `cli/generate_rules_dataset.py` copies them to the web dataset. |
 
-The validator (`python cli/tests/validate_rules.py`) fails on a Tier 2 or Tier 3 entry without `breaks`, on a `breaks` value that is not a non-empty string or is too long, on an `applies_to` or `setup` that is not a non-empty list of non-empty strings, and on an `applies_to` entry that is not one lowercase word. It also fails on a file whose header has neither `name` nor `description`, on an entry without `package`, on a `tier` other than `1`, `2` or `3`, and on a package that another rule file or the protected list already holds.
+The validator (`python cli/tests/validate_rules.py`) fails on a Tier 2 or Tier 3 entry without `breaks`, on a `breaks` value that is not one printable sentence as described above, on an `applies_to` or `setup` that is not a non-empty list of non-empty strings without repeats, and on an `applies_to` entry that is not one lowercase word or is a word the engine maps to another brand. It also fails on a file whose header has neither `name` nor `description`, on an entry without `package` or `description`, on a package id that is not a valid package name, on a `tier` other than `1`, `2` or `3`, on a `category` other than the six above, on a `tier` in the protected file, and on a package that another rule file or the protected list already holds.
 
 Entries in `critical-do-not-touch.json` carry no `tier` field and are treated as Tier 4. They use `"recommended_action": "never"` and carry an extra `severity` key (e.g. `"CRITICAL_BRICK_RISK"`).
 
