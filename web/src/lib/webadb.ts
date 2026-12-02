@@ -22,8 +22,16 @@ export interface DeviceInfo {
 
 export interface ExecutionResult {
   package: string;
-  status: 'success' | 'failed' | 'skipped_protected';
+  /** 'not_attempted': the run stopped before it was done with this package. */
+  status: 'success' | 'failed' | 'skipped_protected' | 'not_attempted';
   output: string;
+}
+
+/** What a run over several packages returns, from either client. */
+export interface BatchResult {
+  results: ExecutionResult[];
+  /** Why the run ended before its last package, as a sentence for the user. '' when it did not. */
+  stopped: string;
 }
 
 /**
@@ -33,6 +41,45 @@ export interface ExecutionResult {
 export const CRITICAL_PACKAGES: Set<string> = new Set(
   rulesData.rules.filter((rule) => rule.tier === 4).map((rule) => rule.package)
 );
+
+// The guards of cli/src/safety.py, which the bridge applies on its side. The WebUSB client applies
+// them here, with the same texts, so a run is refused the same things whichever way it travels.
+export const NOT_SYSTEM_APP =
+  'Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone.';
+const UNINSTALL_REFUSED =
+  'This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead.';
+
+// The apps a phone cannot be used without, asked from the phone in one shell call, so a launcher or
+// keyboard the user installed is covered as well as the stock one. Each entry is a role and its query.
+const IN_USE_QUERIES = [
+  ['home screen', 'cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME'],
+  ['keyboard', 'settings --user 0 get secure default_input_method'],
+  ['phone app', 'telecom get-default-dialer'],
+  ['SMS app', 'settings --user 0 get secure sms_default_application'],
+];
+const IN_USE_SCRIPT = IN_USE_QUERIES.map(([, query], index) => `echo @${index}; ${query} 2>&1`).join('; ');
+
+/**
+ * What IN_USE_SCRIPT printed, as package -> role. A query that failed or printed nothing useful
+ * protects nothing. Every word that looks like a package ("pkg" or "pkg/component") counts: a word
+ * that is no package on this phone can never match a run, so reading too much is harmless.
+ */
+export function parseInUse(output: string): Map<string, string> {
+  const found = new Map<string, string>();
+  let role: string | undefined;
+  for (const line of output.split('\n')) {
+    const marker = /^@(\d+)$/.exec(line.trim());
+    if (marker) {
+      role = IN_USE_QUERIES[Number(marker[1])]?.[0];
+    } else if (role) {
+      for (const word of line.split(/\s+/)) {
+        const name = word.split('/', 1)[0];
+        if (/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(name) && !found.has(name)) found.set(name, role);
+      }
+    }
+  }
+  return found;
+}
 
 interface ShellResult {
   output: string;
@@ -71,7 +118,11 @@ export class WebAdbClient {
     return this.currentDevice;
   }
 
-  public async connect(): Promise<DeviceInfo> {
+  /**
+   * Opens the phone chosen in the browser's USB picker. `onChosen` gets its USB manufacturer name
+   * as soon as it is chosen, before the phone has allowed this computer.
+   */
+  public async connect(onChosen?: (manufacturer: string) => void): Promise<DeviceInfo> {
     const manager = AdbDaemonWebUsbDeviceManager.BROWSER;
     if (!manager) {
       throw new Error(
@@ -84,7 +135,21 @@ export class WebAdbClient {
     if (!usbDevice) {
       throw new Error('No device was selected in the USB picker.');
     }
+    onChosen?.(usbDevice.raw.manufacturerName ?? '');
+    return this.open(usbDevice);
+  }
 
+  /**
+   * Opens the phone with this serial again without the picker. That works while it is plugged in
+   * and the browser still holds the permission the picker gave for it. null: it is not there.
+   */
+  public async reconnect(serial: string): Promise<DeviceInfo | null> {
+    const found = await AdbDaemonWebUsbDeviceManager.BROWSER?.getDevices({ filters: [{ serialNumber: serial }] });
+    return found?.length ? this.open(found[0]) : null;
+  }
+
+  /** The adb handshake with a USB device, then the phone's properties. */
+  private async open(usbDevice: AdbDaemonWebUsbDevice): Promise<DeviceInfo> {
     let transport: AdbDaemonTransport;
     try {
       const connection = await usbDevice.connect();
@@ -154,23 +219,32 @@ export class WebAdbClient {
     }
   }
 
-  public async getProp(key: string): Promise<string> {
-    if (!this.adb) throw new Error('Not connected');
-    return (await this.adb.getProp(key)).trim();
+  /**
+   * `work` on the open connection, ended with an error when the connection ends. Without that, a
+   * command the phone has not begun to answer by then would never settle (the adb library drops
+   * it without a word), and one it was answering would end as if the phone had printed nothing.
+   */
+  private async alive<T>(work: (adb: Adb) => Promise<T>): Promise<T> {
+    const adb = this.adb;
+    const gone = (): never => {
+      throw new Error('The phone is not connected.');
+    };
+    return adb ? Promise.race([work(adb), adb.disconnected.then(gone, gone)]) : gone();
   }
 
-  private async run(command: string): Promise<ShellResult> {
-    if (!this.adb) throw new Error('Not connected');
+  public getProp(key: string): Promise<string> {
+    return this.alive(async (adb) => (await adb.getProp(key)).trim());
+  }
 
-    const shell = this.adb.subprocess.shellProtocol;
-    if (shell) {
-      const res = await shell.spawnWaitText(command);
-      return { output: (res.stdout || res.stderr || '').trim(), exitCode: res.exitCode };
-    }
-    return {
-      output: (await this.adb.subprocess.noneProtocol.spawnWaitText(command)).trim(),
-      exitCode: null,
-    };
+  private run(command: string): Promise<ShellResult> {
+    return this.alive(async (adb) => {
+      const shell = adb.subprocess.shellProtocol;
+      if (shell) {
+        const res = await shell.spawnWaitText(command);
+        return { output: (res.stdout || res.stderr || '').trim(), exitCode: res.exitCode };
+      }
+      return { output: (await adb.subprocess.noneProtocol.spawnWaitText(command)).trim(), exitCode: null };
+    });
   }
 
   public async runShell(command: string): Promise<string> {
@@ -185,9 +259,17 @@ export class WebAdbClient {
       .filter((pkg) => pkg.length > 0 && /^[a-zA-Z0-9._]+$/.test(pkg));
   }
 
-  /** Every package known for user 0, including ones uninstalled for that user (-u). */
-  public listPackages(): Promise<string[]> {
-    return this.pmList('pm list packages -u --user 0');
+  /**
+   * Every package known for user 0, including ones uninstalled for that user (-u). Never empty: a
+   * phone that lists no package could not say. The bridge's snapshot treats an empty list as a
+   * failure for the same reason.
+   */
+  public async listPackages(): Promise<string[]> {
+    const packages = await this.pmList('pm list packages -u --user 0');
+    if (packages.length === 0) {
+      throw new Error('The phone did not list its packages. If it was just restarted, wait until it has started.');
+    }
+    return packages;
   }
 
   /** Packages currently installed for user 0. Anything in listPackages() but not here is uninstalled. */
@@ -199,7 +281,61 @@ export class WebAdbClient {
     return this.pmList('pm list packages -d --user 0').catch(() => []);
   }
 
+  /** The system apps (`pm list packages -s`), uninstalled ones included. Empty when the phone could not tell. */
+  public listSystemPackages(): Promise<string[]> {
+    return this.pmList('pm list packages -s -u --user 0').catch(() => []);
+  }
+
+  /**
+   * Changes the phone, one package after the other, under the bridge's rules: nothing in use as
+   * the home screen, keyboard, phone app or SMS app is turned off, only a system app is
+   * uninstalled (restore could not bring another one back), and the run stops when going on
+   * cannot work or when `signal` aborts. The packages after that point are 'not_attempted'.
+   * `onProgress` is called before each package that is sent to the phone, with its place in
+   * `packages`, counted from 1.
+   */
   public async execute(
+    action: 'disable' | 'uninstall' | 'enable',
+    packages: string[],
+    signal?: AbortSignal,
+    onProgress?: (place: number) => void
+  ): Promise<BatchResult> {
+    let inUse = new Map<string, string>();
+    let system: Set<string> | null = null;
+    if (action !== 'enable') {
+      // A query that cannot be run protects nothing; the protected list still applies.
+      inUse = await this.runShell(IN_USE_SCRIPT).then(parseInUse, () => inUse);
+      if (action === 'uninstall') {
+        system = new Set(await this.listSystemPackages());
+        if (system.size === 0) throw new Error('Nothing was changed: the phone did not say which apps are system apps.');
+      }
+    }
+    const results: ExecutionResult[] = [];
+    let stopped = '';
+    for (const pkg of packages) {
+      // Asked between two packages only: the one in progress is always finished.
+      if (!stopped && signal?.aborted) stopped = 'You stopped the run.';
+      const role = inUse.get(pkg);
+      const reason = role ? `In use as the phone's ${role}.` : system && !system.has(pkg) ? NOT_SYSTEM_APP : '';
+      if (reason) {
+        results.push({ package: pkg, status: 'skipped_protected', output: reason });
+      } else if (stopped) {
+        results.push({ package: pkg, status: 'not_attempted', output: '' });
+      } else {
+        onProgress?.(results.length + 1);
+        const result = await this.executeOne(action, pkg);
+        results.push(result);
+        if (result.status === 'failed') {
+          // Going on cannot work when the phone refuses every uninstall of a system app, or is gone.
+          if (/only root can delete system app/i.test(result.output)) stopped = UNINSTALL_REFUSED;
+          else if (!this.adb) stopped = 'The phone is no longer reachable.';
+        }
+      }
+    }
+    return { results, stopped };
+  }
+
+  private async executeOne(
     action: 'disable' | 'uninstall' | 'enable',
     pkg: string
   ): Promise<ExecutionResult> {
@@ -476,6 +612,11 @@ function toDevice(raw: any): BridgeDevice | null {
   };
 }
 
+/** The answer of POST /execute and POST /restore. `stopped` is sent only by a run that ended early. */
+function toBatch(data: Record<string, any>): BatchResult {
+  return { results: Array.isArray(data.results) ? data.results : [], stopped: text(data.stopped) };
+}
+
 interface CallOptions extends BridgeRequestOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
@@ -730,7 +871,7 @@ export class LocalBridgeClient {
     return Array.isArray(data.packages) ? data.packages : [];
   }
 
-  private async listView(serial: string, view: 'disabled' | 'installed', options: BridgeRequestOptions): Promise<string[]> {
+  private async listView(serial: string, view: 'disabled' | 'installed' | 'system', options: BridgeRequestOptions): Promise<string[]> {
     let data: Record<string, any>;
     try {
       data = await this.call(`/packages?serial=${encodeURIComponent(serial)}&view=${view}`, { timeoutMs: 45000, ...options });
@@ -754,6 +895,14 @@ export class LocalBridgeClient {
     return this.listView(serial, 'installed', options);
   }
 
+  /**
+   * The system apps (`pm list packages -s`), uninstalled ones included. Empty when the bridge has no
+   * `system` view; ask only a bridge that reports the 'packages.system' capability.
+   */
+  public listSystemPackages(serial: string, options: BridgeRequestOptions = {}): Promise<string[]> {
+    return this.listView(serial, 'system', options);
+  }
+
   /** Never throws: properties that cannot be read are left out. */
   public async getDeviceProps(
     serial: string,
@@ -769,8 +918,10 @@ export class LocalBridgeClient {
   /**
    * Changes the phone. The bridge's dry-run mode is not used by the web app. The time limit stays
    * above the bridge's worst case: before the first package it may wait for the adb server to come
-   * up and for another apply to finish, then reads a property and writes its snapshot (two adb
-   * commands of 30 seconds); each package is one adb command of 30 seconds. When the limit is
+   * up and for another apply to finish, then asks the phone for its system apps and for the apps
+   * in use (30 and 15 seconds), reads a property and writes its snapshot (two adb commands of 30
+   * seconds); each package is one adb command of 30 seconds, and after a failed one the bridge
+   * reads the device list (15 seconds) to see whether the phone is still there. When the limit is
    * reached all the same, the phone may or may not have been changed: the error says
    * 'request_timeout' and the caller must treat the result as unknown, not as a failure.
    */
@@ -779,25 +930,28 @@ export class LocalBridgeClient {
     action: 'disable' | 'uninstall' | 'enable',
     packages: string[],
     options: BridgeRequestOptions = {}
-  ): Promise<ExecutionResult[]> {
+  ): Promise<BatchResult> {
     const data = await this.call('/execute', {
       method: 'POST',
       body: { serial, mode: 'apply', action, packages },
-      timeoutMs: 150000 + 35000 * packages.length,
+      timeoutMs: 200000 + 50000 * packages.length,
       ...options,
     });
-    return Array.isArray(data.results) ? data.results : [];
+    return toBatch(data);
   }
 
-  /** Changes the phone: up to two adb commands per package. The time limit is as for execute(). */
-  public async restore(serial: string, packages: string[], options: BridgeRequestOptions = {}): Promise<ExecutionResult[]> {
+  /**
+   * Changes the phone: up to two adb commands per package, and the same look at the device list
+   * after a failed one. No snapshot and no questions to the phone first. The time limit is as for execute().
+   */
+  public async restore(serial: string, packages: string[], options: BridgeRequestOptions = {}): Promise<BatchResult> {
     const data = await this.call('/restore', {
       method: 'POST',
       body: { serial, packages },
-      timeoutMs: 150000 + 65000 * packages.length,
+      timeoutMs: 150000 + 80000 * packages.length,
       ...options,
     });
-    return Array.isArray(data.results) ? data.results : [];
+    return toBatch(data);
   }
 
   private pairCall(path: 'qr' | 'status' | 'cancel', options: BridgeRequestOptions): Promise<Record<string, any>> {
@@ -879,6 +1033,35 @@ export interface DebloatSnapshot {
   packages: string[];
   disabledPackagesBefore: string[];
   results?: ExecutionResult[];
+}
+
+/**
+ * The content of a snapshot file in this app's shape, for the import. The command-line tool and
+ * the bridge write the phone under `device` and each package as an object with its state before
+ * the change; this app lists names, and the ones that were already disabled apart. A file that
+ * is already in this app's shape is returned as it is, and null means no snapshot at all. Throws
+ * for a snapshot of an Android user other than 0: this app works on user 0 only.
+ */
+export function toWebSnapshot(file: any): Partial<DebloatSnapshot> | null {
+  if (!Array.isArray(file?.packages)) return null;
+  // The bridge writes no `user`: its snapshots are of user 0.
+  if (String(file.user ?? 0) !== '0') {
+    throw new Error(
+      `Nothing was imported. That snapshot is for Android user ${file.user}, and this app works on user 0 only. Restore it with the command-line tool.`
+    );
+  }
+  const entries: any[] = file.packages.filter((entry: any) => typeof entry?.name === 'string');
+  if (entries.length === 0) return file;
+  return {
+    timestamp: file.created_at ?? file.timestamp,
+    model: file.device?.model,
+    manufacturer: file.device?.manufacturer,
+    serial: file.device?.serial,
+    action: file.action,
+    // A package that was not installed for the user before the change is not put back.
+    packages: entries.filter((entry) => entry.installed_user0 !== false).map((entry) => entry.name),
+    disabledPackagesBefore: entries.filter((entry) => entry.enabled === false).map((entry) => entry.name),
+  };
 }
 
 const STORAGE_KEY = 'ai_phone_debloater_snapshots_v1';

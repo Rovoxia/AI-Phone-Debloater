@@ -8,6 +8,7 @@ import Breadcrumbs from '../components/Breadcrumbs.astro';
 import Icon from '../components/Icon.astro';
 import TierBadge from '../components/TierBadge.astro';
 import rulesData from '../data/rules-dataset.json';
+import { BRANDS as BRAND_GROUPS } from '../data/brands';
 import { TIERS, REMOVABLE_TIERS, RULE_STATS } from '../data/tiers';
 import { SITE_VERSION } from '../lib/version';
 import { SITE_URL, webApplicationNode, type Crumb } from '../lib/seo';
@@ -27,7 +28,8 @@ const BRIDGE_COMMANDS = [
 ];
 
 // Tiles of the device panel. `kind` picks the value style: a number, a line of text, the serial
-// (cut in the middle when long) or the bloat count with its split by tier.
+// (cut in the middle when long) or the bloat count with its split by tier. The bloat tile is also
+// a button: it shows its packages in the table.
 const DEVICE_STATS: { id: string; label: string; kind: 'num' | 'text' | 'serial' | 'bloat' }[] = [
   { id: 'stat-device', label: 'Device', kind: 'text' },
   { id: 'stat-android', label: 'Android', kind: 'text' },
@@ -45,6 +47,12 @@ const DEVICE_STATS: { id: string; label: string; kind: 'num' | 'text' | 'serial'
 
 // Brands that have at least one rule, for the brand filter.
 const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Boolean))].sort();
+
+// What some brands need switched on before adb can change packages, from the headers of the rule
+// files: `setup` in the dataset, by oemId. It is optional there; the brands that have steps get a
+// choice in the USB debugging help, and without any the help has no brand choice.
+const SETUP: Record<string, string[]> = (rulesData as { setup?: Record<string, string[]> }).setup ?? {};
+const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 ---
 
 <Base
@@ -92,8 +100,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         <!-- The phone: art on the left, what the page knows about it on the right. The script sets
              data-state (disconnected, waiting, connecting, connected, lost, error) and fills the
              values; CSS shows the matching glyph, word and block. The art is decorative: every fact
-             is also text. "waiting" and "lost" belong to the local bridge: waiting for the bridge or
-             for a phone, and a connected phone or bridge that went away. -->
+             is also text. "waiting" belongs to the local bridge: waiting for the bridge or for a
+             phone. "lost" is a connected phone, or the bridge, that went away. -->
         <section id="device-card" class="device card mt-stack-lg" data-state="disconnected" aria-labelledby="device-title">
           <div class="device-layout">
             <div class="device-art" aria-hidden="true">
@@ -156,7 +164,17 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
                 {
                   DEVICE_STATS.map((stat) => (
                     <div class="stat-tile">
-                      <dt>{stat.label}</dt>
+                      <dt>
+                        {
+                          stat.kind === 'bloat' ? (
+                            <button type="button" id="btn-bloat" class="tile-link link" title="Show these packages in the table">
+                              {stat.label}
+                            </button>
+                          ) : (
+                            stat.label
+                          )
+                        }
+                      </dt>
                       <dd class:list={['tile-value', `stat-${stat.kind}`]}>
                         <span id={stat.id}>
                           <span aria-hidden="true">–</span>
@@ -416,6 +434,19 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
             you confirm an action.
           </p>
 
+          <!-- Shown by the script when the browser says it runs on a phone or tablet. A note only:
+               nothing on the page is switched off. -->
+          <div id="on-phone" class="callout callout-info mt-stack" role="note" hidden>
+            <Icon name="monitor" />
+            <div>
+              <p class="callout-title">This tool runs on a computer</p>
+              <p>
+                You seem to be on a phone or tablet. Open this page on a computer, and connect the phone you want to
+                clean to that computer: with a USB cable, or over Wi-Fi through the local bridge.
+              </p>
+            </div>
+          </div>
+
           <div class="grid-auto-lg mt-stack">
             <div class="card">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -522,6 +553,32 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
                   <p class="text-sm">Install the Android platform-tools udev rules and plug the cable in again.</p>
                 </li>
               </ol>
+              {
+                /* The script shows the list of the chosen brand, and chooses the brand of a phone
+                   that was picked or connected: data-makers holds the manufacturer names it answers to. */
+                SETUP_BRANDS.length > 0 && (
+                  <div class="mt-stack">
+                    <div class="field max-w-xs">
+                      <label class="label" for="setup-brand">More steps for your brand</label>
+                      <select id="setup-brand" class="input">
+                        <option value="">Choose a brand</option>
+                        {SETUP_BRANDS.map((brand) => (
+                          <option value={brand.id} data-makers={brand.manufacturers.join(' ')}>
+                            {brand.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {SETUP_BRANDS.map((brand) => (
+                      <ol class="mt-3 list-decimal space-y-1 pl-5 text-sm" data-setup={brand.id} hidden>
+                        {SETUP[brand.id].map((step) => (
+                          <li>{step}</li>
+                        ))}
+                      </ol>
+                    ))}
+                  </div>
+                )
+              }
             </div>
           </details>
         </section>
@@ -568,7 +625,11 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
             >
               <p id="tier-filter-label" class="label">Tier</p>
               <div class="flex flex-wrap gap-2">
-                <button type="button" class="chip" data-tier="all" aria-pressed="true">All</button>
+                <!-- The filter a phone opens on: what the bloat tile of the device panel counts. -->
+                <button type="button" class="chip" data-tier="bloat" aria-pressed="true" title="Tier 1 to 3, still enabled">
+                  Bloat found
+                </button>
+                <button type="button" class="chip" data-tier="all" aria-pressed="false">All</button>
                 {
                   TIERS.map((tier) => (
                     <button type="button" class="chip" data-tier={String(tier.id)} aria-pressed="false">
@@ -581,13 +642,23 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
             </div>
           </div>
 
+          <!-- Why nothing can be uninstalled on this phone, written by the script: see whyNoUninstall(). -->
+          <p id="uninstall-off" class="callout callout-warn mt-stack empty:hidden" role="note"></p>
+
           <!-- One table, three layouts by the width of this box: see the container queries below.
                The ARIA roles keep it a table for assistive technology when CSS makes rows a grid. -->
           <div class="pkg-wrap card card-flush mt-stack">
             <div class="pkg-tools">
               <p id="visible-count" class="mr-auto text-sm font-semibold text-ink"></p>
-              <button type="button" id="btn-select-tier1" class="btn btn-secondary btn-sm">
-                Select the Tier 1 packages shown
+              <!-- The script writes the number: see selectable(). -->
+              <button
+                type="button"
+                id="btn-select-shown"
+                class="btn btn-secondary btn-sm"
+                title="Selects the packages shown that the chosen action would change, one tier at a time: Tier 1, or Tier 2 or Tier 3 while that tier's filter is chosen. Never a package without a rule or a Tier 4 package."
+                disabled
+              >
+                Select the 0 shown
               </button>
               <button type="button" id="btn-deselect" class="btn btn-ghost btn-sm">Deselect all</button>
               <button
@@ -616,6 +687,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
             </table>
             <p id="empty-state" class="px-4 py-10 text-center text-sm text-muted" hidden>
               No packages match these filters.
+              <!-- Hidden by the script while "All" is the tier filter. -->
+              <span id="empty-hint">To look through every package, choose "All" under Tier.</span>
             </p>
             <nav class="pager" aria-label="Package list pages">
               <button type="button" id="page-prev" class="btn btn-secondary btn-sm">
@@ -674,10 +747,13 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
           <label class="dock-action-label label" for="batch-action">Action</label>
           <select id="batch-action" class="input dock-select">
             <option value="disable">Freeze · pm disable-user --user 0</option>
-            <option value="uninstall">Uninstall · pm uninstall -k --user 0</option>
+            <option id="batch-uninstall" value="uninstall">Uninstall · pm uninstall -k --user 0</option>
             <option value="enable">Restore · pm enable / install-existing</option>
           </select>
           <button type="button" id="btn-execute" class="btn btn-primary" disabled>Freeze 0 selected</button>
+          <!-- Shown while a run over WebUSB has more than one package: it ends the run between two
+               of them. Its description is the status line, which counts the packages during a run. -->
+          <button type="button" id="btn-stop" class="btn btn-secondary" aria-describedby="term-last" hidden>Stop</button>
         </div>
       </div>
 
@@ -689,7 +765,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
 
   <!-- Confirmation. method="dialog": either button closes the dialog and its value becomes
        returnValue. The script acts only in the dialog's `close` event. -->
-  <dialog id="modal-confirm" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+  <dialog id="modal-confirm" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body confirm-left">
     <form method="dialog">
       <div class="dialog-head">
         <h2 id="confirm-title" class="h3">Confirm change</h2>
@@ -697,6 +773,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       <div class="dialog-body">
         <p id="confirm-body" class="text-ink [overflow-wrap:anywhere]"></p>
         <ul id="confirm-list" class="confirm-list" tabindex="0" aria-label="Packages in this change"></ul>
+        <!-- How many selected packages an uninstall leaves out, and why. Empty when none. -->
+        <p id="confirm-left" class="mt-3 text-ink empty:hidden"></p>
         <p class="mt-3">
           A snapshot is saved in this browser first. If it cannot be saved, nothing is changed. To undo, use Restore
           on the package's row, or open Snapshots and choose Restore. Uninstall keeps the app's data
@@ -749,7 +827,9 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     <div class="dialog-body">
       <p>
         A snapshot is saved in this browser before every change. Restore puts the listed packages back for user 0 and
-        enables them again. Packages that were already disabled before the snapshot are left alone.
+        enables them again. Packages that were already disabled before the snapshot are left alone. Import JSON also
+        reads the snapshot files that the command-line tool and the local bridge save in
+        <code class="code">~/AiPhoneDebloater/backups/</code>.
       </p>
       <div class="mt-3 flex flex-wrap items-center gap-3">
         <label class="file-btn btn btn-secondary btn-sm">
@@ -776,11 +856,15 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         </button>
         <p class="mt-1 text-sm font-medium text-ink" data-slot="name"></p>
         <p class="mt-1 max-w-measure text-sm font-normal text-muted" data-slot="desc"></p>
+        <!-- Removed by the script unless the package failed in the last run: see `failed`. -->
+        <p class="mt-1 line-clamp-3 max-w-measure text-sm font-medium text-danger" data-slot="failed"></p>
       </th>
       <td role="cell" class="c-tier" data-slot="tier"></td>
       <td role="cell" class="c-cat">
         <span class="cat-text" data-slot="category"></span>
         <span class="badge" data-slot="brand"></span>
+        <!-- Removed by the script unless the package is not a system app: see `systemApps`. -->
+        <span class="badge badge-info" data-slot="not-system">Not a system app</span>
       </td>
       <td role="cell" class="c-status"><span class="badge" data-slot="status"></span></td>
       <td role="cell" class="c-act">
@@ -874,13 +958,17 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       WebAdbClient,
       LocalBridgeClient,
       CRITICAL_PACKAGES,
+      NOT_SYSTEM_APP,
       getLocalSnapshots,
       saveLocalSnapshot,
       deleteLocalSnapshot,
       downloadFile,
       exportSnapshotFile,
       toBridgeError,
+      toWebSnapshot,
+      type BatchResult,
       type BridgeDevice,
+      type BridgeRequestOptions,
       type DebloatSnapshot,
       type DeviceInfo,
       type ExecutionResult,
@@ -909,6 +997,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     const ACTIONS: Action[] = ['disable', 'uninstall', 'enable'];
     // What the batch button, the row buttons, the confirm dialog and the run summary call each action.
     const VERB: Record<Action, string> = { disable: 'Freeze', uninstall: 'Uninstall', enable: 'Restore' };
+    // The same, for a run in progress.
+    const DOING: Record<Action, string> = { disable: 'Freezing', uninstall: 'Uninstalling', enable: 'Restoring' };
 
     interface RuleMeta {
       package: string;
@@ -917,6 +1007,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       tier: number;
       category: string;
       description: string;
+      /** What the user loses when the package is turned off. Only some rules say. */
+      breaks?: string;
     }
 
     interface Row {
@@ -976,9 +1068,15 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     let device: DeviceInfo | null = null;
     let rows: Row[] = [];
     const selected = new Set<string>();
-    let tierFilter: 'all' | '0' | '1' | '2' | '3' | '4' = 'all';
+    // 'bloat' is the "Bloat found" filter (see isBloat()), which a phone opens on. '0' is "No rule".
+    let tierFilter: 'bloat' | 'all' | '0' | '1' | '2' | '3' | '4' = 'bloat';
     let page = 0;
     let busy = false;
+    // Ends the WebUSB run in flight between two packages when it aborts (the Stop button). null: no such run.
+    let stopper: AbortController | null = null;
+    // Why each package failed in the last run, shown on its row until the next run starts or the
+    // page is reloaded.
+    const failed = new Map<string, string>();
     // A phone is being opened (one at a time, whichever transport started it): the WebUSB picker
     // and handshake, or the package lists of a bridge device.
     let connecting = false;
@@ -1008,7 +1106,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     // Counts the phones this page has closed. A run notes it when it starts; when it differs at
     // the end, the list on screen is not the one the run was started from.
     let workspaceId = 0;
-    // The open phone is missing from adb's list, or listed in a state other than "device".
+    // The open phone is away: missing from adb's list or listed in a state other than "device"
+    // (bridge), or its USB connection ended (WebUSB).
     let deviceLost = false;
     // Freeze, Uninstall and Restore are switched off, as last applied by applyLock().
     let locked = false;
@@ -1028,10 +1127,13 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     let linkLost = false;
     let waitTimer = 0;
     // Tooltip of every control that changes the phone while `locked` is set.
-    const LOCKED_TITLE = 'Switched off until the phone and the local bridge are reachable again.';
+    const LOCKED_TITLE = 'Switched off until the phone is reachable again.';
     // False when the transport could not say which packages are installed for user 0: then the
     // enabled and uninstalled counts are unknown, not zero.
     let installKnown = false;
+    // The system apps: what `pm list packages -s` lists. Restore can bring back only these after
+    // an uninstall, so nothing else is offered for one. null: the transport could not tell.
+    let systemApps: Set<string> | null = null;
     // The one run awaiting confirmation. Set when the dialog opens, cleared whenever it closes.
     let pending: { packages: string[]; action: Action } | null = null;
     const logs: string[] = [];
@@ -1048,9 +1150,18 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     const pairDialog = $<HTMLDialogElement>('modal-pair');
     const pairCanvas = $<HTMLCanvasElement>('pair-qr');
 
-    // Every message goes to the activity log. Unless `quiet`, it also becomes the status line in the
-    // dock and the text of the live region (#live), and the note in the snapshots dialog when that
-    // is open. Per-package lines are quiet; the run summary that follows them is not.
+    // The latest message, for the eye: the status line in the dock, and the note in the snapshots
+    // dialog while that is open.
+    function showStatus(level: LogLevel, message: string) {
+      for (const target of snapsDialog.open ? ['term-last', 'snap-note'] : ['term-last']) {
+        $(target).textContent = message;
+        $(target).dataset.level = level;
+      }
+    }
+
+    // Every message goes to the activity log. Unless `quiet`, it also becomes the status line and
+    // the text of the live region (#live). Per-package lines are quiet; the run summary that
+    // follows them is not.
     function log(level: LogLevel, message: string, quiet = false) {
       const stamp = new Date().toISOString().slice(11, 19);
       const line = `[${stamp}] [${level}] ${message}`;
@@ -1066,10 +1177,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       scroller.scrollTop = scroller.scrollHeight;
       $('term-count').textContent = `(${logs.length})`;
       if (quiet) return;
-      for (const target of snapsDialog.open ? ['term-last', 'snap-note'] : ['term-last']) {
-        $(target).textContent = message;
-        $(target).dataset.level = level;
-      }
+      showStatus(level, message);
       $('live').textContent = message;
     }
 
@@ -1091,14 +1199,16 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       $('device-card').dataset.state = state;
     }
 
-    // Why the page must not change the open phone right now; '' when it may. Only the bridge
-    // transport can be in trouble: WebUSB drops the whole connection instead (webadb.onDisconnect).
+    // Why the page must not change the open phone right now; '' when it may. Over WebUSB the only
+    // trouble is 'usb': the connection ended, and the phone stays open until it is plugged in again
+    // (reconnectUsb). The rest is the bridge transport's.
     // 'checking': the bridge answers, or is being asked again, but has not sent a device list
     // since. Whenever the session returns to 'ready' (a new token, a retry, adb found again) it
     // starts without a list, and until one has confirmed the phone the page does not know that
     // the phone it shows is still there. So the lock holds through that window.
-    function bridgeTrouble(): '' | 'token' | 'bridge' | 'checking' | 'device' {
-      if (!device || transport !== 'bridge') return '';
+    function bridgeTrouble(): '' | 'token' | 'bridge' | 'checking' | 'device' | 'usb' {
+      if (!device) return '';
+      if (transport !== 'bridge') return deviceLost ? 'usb' : '';
       const snap = session.snapshot;
       if (snap.phase === 'token') return 'token';
       if (snap.phase === 'ready' && snap.link === 'lost') return 'bridge';
@@ -1174,8 +1284,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       setStat('stat-enabled', known(count((row) => statusOf(row) === 'installed')));
       setStat('stat-disabled', count((row) => statusOf(row) === 'disabled'));
       setStat('stat-uninstalled', known(count((row) => statusOf(row) === 'uninstalled')));
-      // Bloat found: packages with a Tier 1 to 3 rule that are still enabled.
-      const bloat = [1, 2, 3].map((tier) => count((row) => row.tier === tier && statusOf(row) === 'installed'));
+      const bloat = [1, 2, 3].map((tier) => count((row) => row.tier === tier && isBloat(row)));
       setStat('stat-bloat', known(bloat[0] + bloat[1] + bloat[2]));
       bloat.forEach((value, index) => setStat(`stat-bloat-${index + 1}`, known(value)));
       setStat('stat-protected', count((row) => row.locked));
@@ -1185,6 +1294,15 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
 
     function isLocked(pkg: string, tier: number): boolean {
       return tier === 4 || CRITICAL_PACKAGES.has(pkg);
+    }
+
+    // Why this package is not offered for uninstall; '' when it is. Without the phone's list of
+    // system apps no package is: the page never guesses which ones Restore could bring back.
+    function whyNoUninstall(pkg: string): string {
+      if (systemApps) return systemApps.has(pkg) ? '' : NOT_SYSTEM_APP;
+      return transport === 'bridge' && !session.has('packages.system')
+        ? 'Uninstall is switched off: this bridge is too old to tell which apps are system apps. Run the one-click command again to update it.'
+        : 'Uninstall is switched off: the phone did not say which apps are system apps. Disconnect and connect again.';
     }
 
     function commandFor(action: Action, pkg: string): string {
@@ -1204,12 +1322,18 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       uninstalled: 'Uninstalled',
     };
 
+    // Bloat found: a package with a Tier 1 to 3 rule that is still enabled. The bloat tile counts
+    // these and the "Bloat found" filter shows them, so the two cannot disagree.
+    function isBloat(row: Row): boolean {
+      return row.tier >= 1 && row.tier <= 3 && statusOf(row) === 'installed';
+    }
+
     function filtered(): Row[] {
       const q = ($('search') as HTMLInputElement).value.trim().toLowerCase();
       const oem = ($('filter-oem') as HTMLSelectElement).value;
       const status = ($('filter-status') as HTMLSelectElement).value;
       return rows.filter((row) => {
-        if (tierFilter !== 'all' && String(row.tier) !== tierFilter) return false;
+        if (tierFilter === 'bloat' ? !isBloat(row) : tierFilter !== 'all' && String(row.tier) !== tierFilter) return false;
         if (oem !== 'all' && row.brand !== oem) return false;
         if (status !== 'all' && statusOf(row) !== status) return false;
         if (!q) return true;
@@ -1223,13 +1347,48 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       });
     }
 
+    const batchAction = () => $<HTMLSelectElement>('batch-action').value as Action;
+
+    // The states each action still changes: a frozen or uninstalled package is not frozen again,
+    // and an enabled one needs no restore.
+    const CHANGES: Record<Action, ReturnType<typeof statusOf>[]> = {
+      disable: ['installed'],
+      uninstall: ['installed', 'disabled'],
+      enable: ['disabled', 'uninstalled'],
+    };
+
+    // The tier "Select the N shown" takes: one at a time, as `--tier` does on the command line.
+    // Tier 1, or Tier 2 or 3 while that tier's filter is chosen, so the tiers that need a review
+    // are never swept up with the safe one.
+    const bulkTier = () => (tierFilter === '2' || tierFilter === '3' ? Number(tierFilter) : 1);
+
+    // What "Select the N shown" takes from the rows the filters show: the rows of bulkTier() that
+    // the batch action would change. That leaves out every package without a rule and every
+    // Tier 4 one, and for Uninstall the rows whyNoUninstall() names.
+    function selectable(list: Row[]): Row[] {
+      const action = batchAction();
+      const tier = bulkTier();
+      return list.filter(
+        (row) =>
+          row.tier === tier &&
+          CHANGES[action].includes(statusOf(row)) &&
+          !(action === 'uninstall' && whyNoUninstall(row.pkg))
+      );
+    }
+
     function updateCounts() {
       renderStats();
       const actionable = [...selected].filter((pkg) => !CRITICAL_PACKAGES.has(pkg)).length;
       const button = $<HTMLButtonElement>('btn-execute');
-      button.textContent = `${VERB[($('batch-action') as HTMLSelectElement).value as Action]} ${actionable} selected`;
-      button.disabled = actionable === 0 || busy || locked;
-      button.title = locked ? LOCKED_TITLE : actionable === 0 ? 'Select at least one package in the table first.' : '';
+      // During a run the button says so, on either transport, instead of offering the next run.
+      button.textContent = busy ? 'Running…' : `${VERB[batchAction()]} ${actionable} selected`;
+      const off = actionable === 0 || busy || locked;
+      // Switched off while it holds the keyboard focus (the run it just started), it would drop
+      // the focus on <body>: the action select beside it takes it, as it does for Stop. Not after
+      // a click, where the arrow keys are still expected to scroll the page, not to change the action.
+      if (off && button.matches(':focus-visible')) $('batch-action').focus();
+      button.disabled = off;
+      button.title = locked ? LOCKED_TITLE : actionable === 0 && !busy ? 'Select at least one package in the table first.' : '';
     }
 
     function paintTierFilter() {
@@ -1252,10 +1411,15 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
           : null;
       body.replaceChildren();
       $('empty-state').hidden = list.length > 0;
+      $('empty-hint').hidden = tierFilter === 'all';
       $('visible-count').textContent = `${list.length} ${list.length === 1 ? 'package' : 'packages'} shown`;
       $('page-label').textContent = list.length ? `Page ${page + 1} of ${pages}` : 'Page 0 of 0';
       ($('page-prev') as HTMLButtonElement).disabled = page === 0;
       ($('page-next') as HTMLButtonElement).disabled = page >= pages - 1;
+      const take = selectable(list).length;
+      const pick = $<HTMLButtonElement>('btn-select-shown');
+      pick.textContent = `Select the ${take} shown`;
+      pick.disabled = take === 0;
 
       for (const row of slice) {
         const frag = clone('tpl-row');
@@ -1295,6 +1459,11 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         else slot(frag, 'name').remove();
         slot(frag, 'desc').textContent =
           row.description || 'Not in the rule set. Check what this package is before you freeze or uninstall it.';
+        // The whole reason is also the tooltip: the row shows three lines of it at most.
+        const fault = failed.get(row.pkg);
+        const note = slot(frag, 'failed');
+        if (fault) note.textContent = note.title = fault;
+        else note.remove();
 
         // Tier 1 to 4 badges are rendered at build time; anything else is the "No rule" badge.
         const tierBadge = document.getElementById(`tpl-tier-${row.tier}`) ? `tpl-tier-${row.tier}` : 'tpl-tier-0';
@@ -1303,6 +1472,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         slot(frag, 'category').textContent = row.category ? row.category.replaceAll('_', ' ') : 'Not classified';
         if (row.brand) slot(frag, 'brand').textContent = row.brand;
         else slot(frag, 'brand').remove();
+        if (!systemApps || systemApps.has(row.pkg)) slot(frag, 'not-system').remove();
 
         const state = statusOf(row);
         const status = slot(frag, 'status');
@@ -1311,9 +1481,11 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
 
         for (const action of ACTIONS) {
           const btn = frag.querySelector(`[data-action="${action}"]`) as HTMLButtonElement;
+          // A refused action stays in the row, switched off, with the reason as its tooltip and description.
           const critical = row.locked && action !== 'enable';
-          btn.disabled = critical || locked;
-          btn.title = critical ? 'Locked critical package' : locked ? LOCKED_TITLE : commandFor(action, row.pkg);
+          const refused = critical ? 'Locked critical package' : action === 'uninstall' ? whyNoUninstall(row.pkg) : '';
+          btn.disabled = refused !== '' || locked;
+          btn.title = refused || (locked ? LOCKED_TITLE : commandFor(action, row.pkg));
           btn.setAttribute('aria-label', `${VERB[action]} ${row.pkg}`);
           btn.addEventListener('click', () => requestRun([row.pkg], action));
         }
@@ -1331,6 +1503,31 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       }
     }
 
+    // The brand choice of the USB debugging help. It is in the page only when the rule set has
+    // steps for a brand. Each brand's list is in the page too, and shown while that brand is chosen.
+    const setupBrand = document.getElementById('setup-brand') as HTMLSelectElement | null;
+    function showSetup() {
+      document.querySelectorAll<HTMLElement>('[data-setup]').forEach((list) => {
+        list.hidden = list.dataset.setup !== setupBrand?.value;
+      });
+    }
+
+    // Chooses the brand that a phone's manufacturer name belongs to, when the help has that brand.
+    // The first word decides, as in the command-line tool: "TECNO MOBILE LIMITED" is Tecno. The
+    // brand that carries the name comes first, then one whose rules are loaded for it as well: an
+    // Oppo phone is "Oppo, Vivo and Realme" even where the OnePlus rules are loaded for it too.
+    function suggestBrand(manufacturer: string) {
+      const word = manufacturer.trim().split(/\s+/)[0].toLowerCase();
+      if (!setupBrand || !word) return;
+      const brands = [...setupBrand.options].filter((option) => option.value);
+      const match =
+        brands.find((option) => option.text.toLowerCase().split(/, | and /).includes(word)) ??
+        brands.find((option) => option.dataset.makers?.split(' ').includes(word));
+      if (!match) return;
+      setupBrand.value = match.value;
+      showSetup();
+    }
+
     function showWorkspace() {
       setError('');
       // The connect step is about to be hidden, and the bridge section usually with it. If the
@@ -1346,8 +1543,10 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       $('btn-disconnect').hidden = false;
       paintState();
       if (!device) return;
+      suggestBrand(device.manufacturer);
       updateCounts();
       renderTable();
+      if (!systemApps) log('BLOCKED', whyNoUninstall(''));
       if (moveFocus) $('device-title').focus();
     }
 
@@ -1361,8 +1560,10 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       locked = false;
       rows = [];
       selected.clear();
+      failed.clear();
       confirmDialog.close('cancel');
       installKnown = false;
+      systemApps = null;
       $('device-alert').hidden = true;
       const hadFocus = [$('btn-disconnect'), $('workspace'), $('batch-bar')].some((el) => el.contains(document.activeElement));
       $('app').dataset.view = 'connect';
@@ -1399,8 +1600,37 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
           locked: isLocked(pkg, tier),
         });
       }
-      built.sort((a, b) => a.tier - b.tier || a.pkg.localeCompare(b.pkg));
+      // The bloat first: Tier 1, 2 and 3, then the packages without a rule (tier 0), then Tier 4.
+      const rank = (row: Row) => row.tier || 3.5;
+      built.sort((a, b) => rank(a) - rank(b) || a.pkg.localeCompare(b.pkg));
       return built;
+    }
+
+    // Takes over the package lists a transport just read. `system` is `pm list packages -s -u`,
+    // the system apps; when it is empty the transport could not tell, and then Uninstall
+    // is not offered at all: the note above the table and every switched-off control say why.
+    // A selected package that the phone no longer lists is deselected.
+    function setLists(packages: string[], disabled: string[], installed: string[], system: string[]) {
+      rows = buildRows(packages, disabled, installed);
+      for (const pkg of [...selected]) {
+        if (!rows.some((row) => row.pkg === pkg)) selected.delete(pkg);
+      }
+      installKnown = installed.length > 0;
+      systemApps = system.length > 0 ? new Set(system) : null;
+      const option = $<HTMLOptionElement>('batch-uninstall');
+      option.disabled = !systemApps;
+      if (option.disabled && option.selected) $<HTMLSelectElement>('batch-action').value = 'disable';
+      $('uninstall-off').textContent = systemApps ? '' : whyNoUninstall('');
+    }
+
+    // The package lists of the WebUSB phone, in the order setLists() takes them.
+    function usbLists() {
+      return Promise.all([
+        webadb.listPackages(),
+        webadb.listDisabledPackages(),
+        webadb.listInstalledPackages(),
+        webadb.listSystemPackages(),
+      ]);
     }
 
     async function connectWebUsb() {
@@ -1411,17 +1641,16 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       }
       try {
         log('INFO', 'Opening the WebUSB device picker.');
-        device = await webadb.connect();
+        const info = await webadb.connect(suggestBrand);
+        log('INFO', `Authenticated ${info.model} (${info.serial}).`);
+        const lists = await usbLists();
+        // The phone becomes `device` only now, with its lists read and its connection still up:
+        // from here on a connection that ends is the open phone's (webadb.onDisconnect).
+        if (!webadb.isConnected()) throw new Error('The phone disconnected. Replug the cable, then connect again.');
+        device = info;
         transport = 'webusb';
-        log('INFO', `Authenticated ${device.model} (${device.serial}).`);
-        const [packages, disabled, installed] = await Promise.all([
-          webadb.listPackages(),
-          webadb.listDisabledPackages(),
-          webadb.listInstalledPackages(),
-        ]);
-        rows = buildRows(packages, disabled, installed);
-        installKnown = installed.length > 0;
-        log('INFO', `Loaded ${rows.length} packages, ${disabled.length} disabled.`);
+        setLists(...lists);
+        log('INFO', `Loaded ${rows.length} packages, ${lists[1].length} disabled.`);
         showWorkspace();
       } catch (err) {
         // Let go of the USB interface, or the next attempt finds it still claimed.
@@ -1430,6 +1659,55 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         const message = err instanceof Error ? err.message : String(err);
         setError(message);
         log('ERROR', message);
+      }
+    }
+
+    // A serial alone does not identify a phone: emulators reuse theirs, and some phones share a
+    // placeholder. The package list on screen belongs to the device that was opened, so on either
+    // transport it is closed when another model answers under that serial, with this message.
+    function otherDevice(serial: string, now: string, was: string): string {
+      return `Another device now answers under the serial ${shortSerial(serial)}: ${now}, where ${was} was open. Its package list was closed.`;
+    }
+
+    // A USB device was plugged in. When it is the phone whose WebUSB connection ended, the page
+    // opens it again without the browser's picker, reads its package lists again and resumes.
+    // Nothing is run: a change still starts from a confirmation only, and never during a run.
+    async function reconnectUsb() {
+      if (transport !== 'webusb' || !device || !deviceLost || connecting || busy) return;
+      const was = device;
+      const id = workspaceId;
+      connecting = true;
+      try {
+        const info = await webadb.reconnect(was.serial);
+        // Another device was plugged in: the phone is still away.
+        if (!info) return;
+        const lists = await usbLists();
+        if (workspaceId !== id) {
+          // Disconnect was chosen while the phone was being opened.
+          await webadb.disconnect();
+        } else if (!webadb.isConnected()) {
+          throw new Error('The phone disconnected again.');
+        } else if (info.model !== was.model) {
+          const message = otherDevice(was.serial, info.model, was.model);
+          log('ERROR', message);
+          resetWorkspace();
+          setError(message);
+          await webadb.disconnect();
+        } else {
+          device = info;
+          setLists(...lists);
+          setDeviceLost(false);
+        }
+      } catch (err) {
+        // Let go of the USB interface, or the next attempt finds it still claimed.
+        await webadb.disconnect();
+        if (workspaceId === id) {
+          const reason = (err instanceof Error ? err.message : String(err)).replace(/\.?$/, '.');
+          log('ERROR', `Could not reconnect to ${was.model} (${shortSerial(was.serial)}). ${reason} To try again, unplug the cable and plug it in again.`);
+        }
+      } finally {
+        connecting = false;
+        renderBridge();
       }
     }
 
@@ -1536,10 +1814,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         const open = device && transport === 'bridge' ? device : null;
         const mine = open ? snap.devices.find((entry) => entry.serial === open.serial) : undefined;
         if (open && mine?.state === 'device' && mine.model && openedModel && mine.model !== openedModel) {
-          // A serial alone does not identify a phone: emulators reuse theirs, and some phones
-          // share a placeholder. The package list on screen belongs to the device that was
-          // opened, so it is closed, and the device now under this serial is treated as new.
-          log('ERROR', `Another device now answers under the serial ${shortSerial(open.serial)}: ${deviceName(mine)}, where ${openedModel.replaceAll('_', ' ')} was open. Its package list was closed.`);
+          // The device now under this serial is treated as new.
+          log('ERROR', otherDevice(open.serial, deviceName(mine), openedModel.replaceAll('_', ' ')));
           rememberSerial('');
           resetWorkspace();
         } else if (open) {
@@ -1555,8 +1831,9 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       renderBridge();
     }
 
-    // The open phone left adb's list or its "device" state, or came back. Coming back resumes the
-    // page and nothing else: no operation is started, repeated or continued here.
+    // The open phone went away or came back: it left adb's list or its "device" state (bridge), or
+    // its USB connection ended (WebUSB). Coming back resumes the page and nothing else: no
+    // operation is started, repeated or continued here.
     function setDeviceLost(lost: boolean) {
       if (!device || lost === deviceLost) return;
       deviceLost = lost;
@@ -1577,7 +1854,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       if (locked && confirmDialog.open) {
         // Closing with "cancel" is the dialog's own way of not running: see its close listener.
         confirmDialog.close('cancel');
-        log('ERROR', 'The change was not started: the phone or the local bridge is not reachable.');
+        log('ERROR', 'The change was not started: the phone is not reachable.');
       }
       updateCounts();
       renderTable();
@@ -1601,6 +1878,10 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         'The bridge asks for its session token',
         'It was probably started again. Paste the URL it printed into the local bridge section below. Your selection is kept and nothing is run automatically.',
       ],
+      usb: [
+        'The phone is not connected',
+        'The USB connection to this phone ended. Freeze, Uninstall and Restore are switched off until it is back. Plug the cable in again: the page continues by itself when the same phone is connected, and the phone may ask you to allow USB debugging again. Your selection is kept and nothing is run automatically. If the page does not continue, choose Disconnect and connect again.',
+      ],
     };
 
     // The warning in the device panel while a phone is open and unreachable.
@@ -1617,6 +1898,17 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       return entry.model ? `${deviceName(entry)} (${shortSerial(entry.serial)})` : deviceName(entry);
     }
 
+    // The package lists of a bridge phone, in the order setLists() takes them. Only a bridge that
+    // reports the capability is asked for the system apps.
+    function bridgeLists(serial: string, options: BridgeRequestOptions) {
+      return Promise.all([
+        bridge.listPackages(serial, options),
+        bridge.listDisabledPackages(serial, options),
+        bridge.listInstalledPackages(serial, options),
+        session.has('packages.system') ? bridge.listSystemPackages(serial, options) : [],
+      ]);
+    }
+
     // Opens one device of the bridge's list: its properties, then its package lists. This is the
     // only way a bridge phone becomes `device`. It reads; it never changes the phone.
     async function openDevice(entry: BridgeDevice) {
@@ -1631,11 +1923,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       renderBridge();
       try {
         const props = await bridge.getDeviceProps(entry.serial, options);
-        const [packages, disabled, installed] = await Promise.all([
-          bridge.listPackages(entry.serial, options),
-          bridge.listDisabledPackages(entry.serial, options),
-          bridge.listInstalledPackages(entry.serial, options),
-        ]);
+        const lists = await bridgeLists(entry.serial, options);
         if (options.signal.aborted) return;
         device = {
           serial: entry.serial,
@@ -1649,11 +1937,10 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         bridgeEntry = entry;
         openedModel = entry.model;
         deviceLost = false;
-        rows = buildRows(packages, disabled, installed);
-        installKnown = installed.length > 0;
+        setLists(...lists);
         rememberSerial(entry.serial);
         log('INFO', `Bridge connected to ${device.model} (${device.serial}).`, true);
-        log('INFO', `Loaded ${rows.length} packages of ${device.model}, ${disabled.length} reported disabled.`);
+        log('INFO', `Loaded ${rows.length} packages of ${device.model}, ${lists[1].length} reported disabled.`);
         showWorkspace();
       } catch (err) {
         const error = toBridgeError(err);
@@ -2325,31 +2612,73 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         else if (action === 'uninstall') row.uninstalled = true;
         else row.disabled = row.uninstalled = false;
       }
+      // A failed package says so on its row, with the reason: the results the log shows as errors.
+      for (const result of results) {
+        if (!RESULT_LEVEL[result.status]) failed.set(result.package, `Failed in the last run. ${result.output}`.trim());
+      }
       renderStats();
     }
 
-    // One line for the status line and the live region after a run: the per-package lines are quiet.
-    function logSummary(verb: string, results: ExecutionResult[]) {
-      const ok = results.filter((r) => r.status === 'success').length;
-      const blocked = results.filter((r) => r.status === 'skipped_protected').length;
-      const failed = results.length - ok - blocked;
-      let text = `${verb} finished: ${ok} of ${results.length} succeeded`;
-      if (failed) text += `, ${failed} failed`;
-      if (blocked) text += `, ${blocked} blocked`;
-      const trouble = failed + blocked > 0;
-      log(trouble ? 'ERROR' : 'INFO', `${text}.${trouble ? ' Open the activity log for details.' : ''}`);
+    // One quiet line per package. A status this page does not know is logged as an error, never as done.
+    const RESULT_LEVEL: Partial<Record<ExecutionResult['status'], LogLevel>> = { success: 'EXEC', skipped_protected: 'BLOCKED', not_attempted: 'INFO' };
+    function logResults(results: ExecutionResult[]) {
+      for (const result of results) {
+        log(RESULT_LEVEL[result.status] ?? 'ERROR', `${result.package}: ${result.output || result.status.replace('_', ' ')}`, true);
+      }
     }
 
-    async function executeOnDevice(action: Action, packages: string[]): Promise<ExecutionResult[]> {
+    // What a run did, for its summary: the counts, then why the run stopped and why packages were
+    // skipped. A status this page does not know counts as failed.
+    function tally({ results, stopped }: BatchResult): string {
+      const count = (status: ExecutionResult['status']) => results.filter((result) => result.status === status).length;
+      const ok = count('success');
+      const skipped = count('skipped_protected');
+      const waiting = count('not_attempted');
+      const failed = results.length - ok - skipped - waiting;
+      let text = `${ok} of ${results.length} succeeded`;
+      if (failed) text += `, ${failed} failed`;
+      if (skipped) text += `, ${skipped} skipped`;
+      if (waiting) text += `, ${waiting} not attempted`;
+      const reasons = new Set(results.filter((result) => result.status === 'skipped_protected').map((result) => result.output));
+      return [`${text}.`, stopped, ...reasons].filter(Boolean).join(' ');
+    }
+
+    // One line for the status line and the live region after a run: the per-package lines are quiet.
+    function logSummary(verb: string, batch: BatchResult) {
+      const clean = !batch.stopped && batch.results.every((result) => result.status === 'success');
+      log(clean ? 'INFO' : 'ERROR', `${verb} ${batch.stopped ? 'stopped' : 'finished'}: ${tally(batch)}${clean ? '' : ' Open the activity log for details.'}`);
+    }
+
+    // Carries out one run and says that it is running. Over WebUSB the packages go one after the
+    // other: the status line counts them, and Stop ends the run between two of them. Over the
+    // bridge a run is one request, or two for a restore, and nothing is known until it answers.
+    async function executeOnDevice(action: Action, packages: string[]): Promise<BatchResult> {
       if (!device || !transport) throw new Error('Not connected.');
-      if (transport === 'webusb') {
-        const results: ExecutionResult[] = [];
-        for (const pkg of packages) {
-          const result = await webadb.execute(action, pkg);
-          results.push(result);
-        }
-        return results;
+      // A new run: the failures of the run before it leave their rows.
+      if (failed.size > 0) {
+        failed.clear();
+        renderTable();
       }
+      const what = `${DOING[action]} ${packages.length} package(s)`;
+      if (transport === 'webusb') {
+        const stop = $('btn-stop');
+        stopper = new AbortController();
+        // A run of one package has nothing left to stop.
+        stop.hidden = packages.length < 2;
+        // Said once, for the log and for screen readers: the count that follows is for the eye.
+        // Not from the snapshots dialog, which covers the dock and so the button.
+        if (!stop.hidden && !snapsDialog.open) log('INFO', `${what}. Stop ends the run after the package in progress.`);
+        try {
+          return await webadb.execute(action, packages, stopper.signal, (place) =>
+            showStatus('INFO', `${DOING[action]} ${place} of ${packages.length}`)
+          );
+        } finally {
+          stopper = null;
+          setWorking(stop, false);
+          setHidden(stop, true, $('batch-action'));
+        }
+      }
+      log('INFO', `${what} through the local bridge, which answers when all are done.`);
       if (action !== 'enable') {
         return bridge.execute(device.serial, action, packages);
       }
@@ -2357,8 +2686,16 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       // user 0 and /execute enable un-freezes them. A package counts only if both succeeded.
       const serial = device.serial;
       const reinstalled = await bridge.restore(serial, packages);
+      if (reinstalled.stopped) {
+        // The phone is gone: the second call is not sent, so no package counts as restored. The
+        // ones that were put back keep their output for the log.
+        return { ...reinstalled, results: reinstalled.results.map((r) => (r.status === 'success' ? { ...r, status: 'not_attempted' as const } : r)) };
+      }
       const enabled = await bridge.execute(serial, 'enable', packages);
-      return enabled.map((r) => reinstalled.find((x) => x.package === r.package && x.status !== 'success') ?? r);
+      return {
+        results: enabled.results.map((r) => reinstalled.results.find((x) => x.package === r.package && x.status !== 'success') ?? r),
+        stopped: enabled.stopped,
+      };
     }
 
     // Reads the package lists of the open bridge phone again and redraws the table: for when a
@@ -2370,17 +2707,9 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       const serial = device.serial;
       const options = { signal: session.signal, interactive: false };
       try {
-        const [packages, disabled, installed] = await Promise.all([
-          bridge.listPackages(serial, options),
-          bridge.listDisabledPackages(serial, options),
-          bridge.listInstalledPackages(serial, options),
-        ]);
+        const lists = await bridgeLists(serial, options);
         if (workspaceId !== id) return false;
-        rows = buildRows(packages, disabled, installed);
-        installKnown = installed.length > 0;
-        for (const pkg of [...selected]) {
-          if (!rows.some((row) => row.pkg === pkg)) selected.delete(pkg);
-        }
+        setLists(...lists);
         renderTable();
         updateCounts();
         return true;
@@ -2405,9 +2734,8 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     // log and in its snapshot; they are not written into the list on screen, which by now may
     // belong to another phone. When the same serial is open again its lists were read while the
     // run was still going, so they are read once more.
-    async function reportRunElsewhere(origin: RunOrigin, verb: string, results: ExecutionResult[]) {
-      const ok = results.filter((result) => result.status === 'success').length;
-      log('ERROR', `${verb} on ${origin.model} (${shortSerial(origin.serial)}) finished after this page had closed that phone: ${ok} of ${results.length} succeeded. The list on screen was not changed by it. Open the activity log for details.`);
+    async function reportRunElsewhere(origin: RunOrigin, verb: string, batch: BatchResult) {
+      log('ERROR', `${verb} on ${origin.model} (${shortSerial(origin.serial)}) ${batch.stopped ? 'stopped' : 'finished'} after this page had closed that phone: ${tally(batch)} The list on screen was not changed by it. Open the activity log for details.`);
       if (device && transport === 'bridge' && device.serial === origin.serial) await rereadPackages();
     }
 
@@ -2437,7 +2765,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       if (busy || !device) return;
       // Asked afresh, not read from `locked`: this is the last line before the phone is changed.
       if (bridgeTrouble()) {
-        log('ERROR', 'Nothing was changed: the phone or the local bridge is not reachable.');
+        log('ERROR', 'Nothing was changed: the phone is not reachable.');
         return;
       }
       const unique = [...new Set(packages)].filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));
@@ -2471,18 +2799,15 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       const origin = runOrigin();
       try {
         for (const pkg of actionable) log('EXEC', commandFor(action, pkg), true);
-        const results = await executeOnDevice(action, actionable);
-        for (const result of results) {
-          if (result.status === 'skipped_protected') log('BLOCKED', `${result.package}: ${result.output}`, true);
-          else if (result.status === 'failed') log('ERROR', `${result.package}: ${result.output || 'failed'}`, true);
-          else log('EXEC', `${result.package}: ${result.output || 'ok'}`, true);
-        }
+        const batch = await executeOnDevice(action, actionable);
+        const results = batch.results;
+        logResults(results);
         // The snapshot belongs to the phone the run was made on, whatever is on screen now.
         // saveLocalSnapshot replaces the stored entry that has this snapshot's id.
         snapshot.results = results;
         if (!saveLocalSnapshot(snapshot)) log('ERROR', `Could not record the results in snapshot ${snapshot.id}.`);
         if (workspaceId !== origin.id) {
-          await reportRunElsewhere(origin, VERB[action], results);
+          await reportRunElsewhere(origin, VERB[action], batch);
           return;
         }
         applyLocalStatus(results, action);
@@ -2490,7 +2815,7 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
           if (results.some((r) => r.package === pkg && r.status === 'success')) selected.delete(pkg);
         }
         renderTable();
-        logSummary(VERB[action], results);
+        logSummary(VERB[action], batch);
       } catch (err) {
         await reportRunError(err, origin, VERB[action]);
       } finally {
@@ -2501,8 +2826,19 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
 
     // Single entry point for the batch button and the per-row buttons. It only opens the confirm
     // dialog: the run itself starts from the dialog's `close` listener in wire().
-    function requestRun(packages: string[], action: Action) {
-      if (busy || bridgeTrouble() || !device || packages.length === 0) return;
+    function requestRun(chosen: string[], action: Action) {
+      if (busy || bridgeTrouble() || !device || chosen.length === 0) return;
+      // An uninstall leaves out what whyNoUninstall() names, and says how many: the packages that
+      // are not system apps or, without the phone's list of them, all of the packages.
+      const packages = action === 'uninstall' ? chosen.filter((pkg) => !whyNoUninstall(pkg)) : chosen;
+      const left = chosen.length - packages.length;
+      const leftOut = left
+        ? `${left} selected ${left === 1 ? 'package is' : 'packages are'} left out. ${systemApps ? NOT_SYSTEM_APP : whyNoUninstall('')}`
+        : '';
+      if (packages.length === 0) {
+        log('BLOCKED', `Nothing was changed. ${leftOut}`);
+        return;
+      }
       const label = action === 'disable' ? 'freeze' : action === 'uninstall' ? 'uninstall (data kept)' : 'restore';
       const what = packages.length === 1 ? '1 package' : `${packages.length} packages`;
       $('confirm-title').textContent = `${VERB[action]} ${what}?`;
@@ -2519,10 +2855,18 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         id.className = 'pkg';
         id.textContent = pkg;
         item.append(id);
-        const name = ruleByPkg.get(pkg)?.name;
-        if (name) item.append(` · ${name}`);
+        const rule = ruleByPkg.get(pkg);
+        if (rule?.name) item.append(` · ${rule.name}`);
+        // What the user loses, where the rule says so. A restore takes nothing away.
+        if (rule?.breaks && action !== 'enable') {
+          const loss = document.createElement('p');
+          loss.className = 'text-sm text-muted';
+          loss.textContent = rule.breaks;
+          item.append(loss);
+        }
         return item;
       }));
+      $('confirm-left').textContent = leftOut;
       pending = { packages, action };
       confirmDialog.showModal();
     }
@@ -2611,18 +2955,15 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       log('EXEC', `Restoring ${packages.length} package(s) from snapshot ${snap.id}.`);
       const origin = runOrigin();
       try {
-        const results = await executeOnDevice('enable', packages);
-        for (const result of results) {
-          const level: LogLevel = result.status === 'skipped_protected' ? 'BLOCKED' : result.status === 'failed' ? 'ERROR' : 'EXEC';
-          log(level, `${result.package}: ${result.output || result.status}`, true);
-        }
+        const batch = await executeOnDevice('enable', packages);
+        logResults(batch.results);
         if (workspaceId !== origin.id) {
-          await reportRunElsewhere(origin, 'Restore from snapshot', results);
+          await reportRunElsewhere(origin, 'Restore from snapshot', batch);
           return;
         }
-        applyLocalStatus(results, 'enable');
+        applyLocalStatus(batch.results, 'enable');
         renderTable();
-        logSummary('Restore from snapshot', results);
+        logSummary('Restore from snapshot', batch);
       } catch (err) {
         await reportRunError(err, origin, 'Restore from snapshot');
       } finally {
@@ -2636,6 +2977,12 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       $('webusb-badge').textContent = usb ? 'Available' : 'Not available in this browser';
       $('webusb-badge').classList.add(usb ? 'badge-ok' : 'badge-warn');
       ($('btn-webusb') as HTMLButtonElement).disabled = !usb;
+      // A browser on a phone or tablet gets the note that the tool runs on a computer. Chromium
+      // says so itself; the user agent string covers the other browsers, and Android tablets,
+      // which do not call themselves mobile.
+      const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+      $('on-phone').hidden = !(uaData?.mobile || /Android|Mobi/i.test(navigator.userAgent));
+      setupBrand?.addEventListener('change', showSetup);
 
       // One phone is opened at a time, whichever transport does it.
       $('btn-webusb').addEventListener('click', async () => {
@@ -2758,12 +3105,15 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
         bridge.cancelQrPairing({ interactive: false }).catch(() => {});
       });
 
+      // The USB connection ended without Disconnect. The open phone stays open with its rows and
+      // selection, locked like a bridge phone that left adb's list, until it is plugged in again
+      // (reconnectUsb). A phone that is still being opened is not `device` yet: nothing to mark.
       webadb.onDisconnect = () => {
-        const message = 'The phone disconnected. Replug the cable, then connect again.';
-        log('ERROR', message);
-        resetWorkspace();
-        setError(message);
+        setDeviceLost(true);
+        renderBridge();
       };
+      // The browser reports every USB device it may use for this site when it is plugged in.
+      if (usb) navigator.usb.addEventListener('connect', () => void reconnectUsb());
       // Disconnect closes the phone and, for the bridge, stops the monitor and aborts the
       // session's requests. The phone is closed first, so the stop is not shown as a lost bridge.
       $('btn-disconnect').addEventListener('click', async () => {
@@ -2801,24 +3151,26 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       $('search').addEventListener('input', rerender);
       $('filter-oem').addEventListener('change', rerender);
       $('filter-status').addEventListener('change', rerender);
+      const showTier = (value: typeof tierFilter) => {
+        tierFilter = value;
+        paintTierFilter();
+        rerender();
+      };
       document.querySelectorAll<HTMLButtonElement>('[data-tier]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          tierFilter = (btn.dataset.tier as typeof tierFilter) || 'all';
-          paintTierFilter();
-          rerender();
-        });
+        btn.addEventListener('click', () => showTier((btn.dataset.tier as typeof tierFilter) || 'all'));
+      });
+      // The bloat tile is above the table, so the focus goes to what it now shows.
+      $('btn-bloat').addEventListener('click', () => {
+        showTier('bloat');
+        $('pkg-table').focus();
       });
       $('page-prev').addEventListener('click', () => { page = Math.max(0, page - 1); renderTable(); });
       $('page-next').addEventListener('click', () => { page += 1; renderTable(); });
 
-      $('btn-select-tier1').addEventListener('click', () => {
-        let added = 0;
-        for (const row of filtered()) {
-          if (row.tier !== 1 || row.locked || CRITICAL_PACKAGES.has(row.pkg)) continue;
-          if (!selected.has(row.pkg)) added += 1;
-          selected.add(row.pkg);
-        }
-        log('INFO', `Selected ${added} additional Tier 1 package(s) in the current view.`);
+      $('btn-select-shown').addEventListener('click', () => {
+        const take = selectable(filtered());
+        for (const row of take) selected.add(row.pkg);
+        log('INFO', `Selected ${take.length} Tier ${bulkTier()} package(s) for ${VERB[batchAction()]}.`);
         updateCounts();
         renderTable();
       });
@@ -2829,9 +3181,19 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
       });
       $('btn-export-csv').addEventListener('click', exportCsv);
 
-      $('batch-action').addEventListener('change', updateCounts);
-      $('btn-execute').addEventListener('click', () => {
-        requestRun([...selected], ($('batch-action') as HTMLSelectElement).value as Action);
+      // The action decides what "Select the N shown" takes, so the table is drawn again with it.
+      $('batch-action').addEventListener('change', () => {
+        updateCounts();
+        renderTable();
+      });
+      $('btn-execute').addEventListener('click', () => requestRun([...selected], batchAction()));
+      // Stop keeps the keyboard focus and shows that it was heard, until the run returns: see executeOnDevice().
+      $('btn-stop').addEventListener('click', () => {
+        const stop = $('btn-stop');
+        if (!stopper || isWorking(stop)) return;
+        setWorking(stop, true, 'Stopping…');
+        stopper.abort();
+        log('INFO', 'Stopping after the package in progress.');
       });
 
       // Every way out of the dialog (either button, Esc, backdrop, a lost connection) ends here,
@@ -2875,8 +3237,10 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
             // Not JSON, or unreadable. The parser's own message means nothing to the user.
             parsed = null;
           }
+          // A snapshot written by the command-line tool or the bridge is read as one of this app's.
+          parsed = toWebSnapshot(parsed);
           if (!parsed || !Array.isArray(parsed.packages) || typeof parsed.serial !== 'string') {
-            throw new Error('Nothing was imported. That file is not a snapshot saved by this app.');
+            throw new Error('Nothing was imported. That file is not a snapshot from this app, the command-line tool or the local bridge.');
           }
           const imported: DebloatSnapshot = {
             id: `import-${Date.now().toString(36)}`,
@@ -3308,6 +3672,22 @@ const BRANDS = [...new Set(rulesData.rules.map((rule) => rule.brand).filter(Bool
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
+  }
+
+  /* The bloat tile is a button: its label is the control, and ::after makes the whole tile the target. */
+  .stat-tile:has(.tile-link) {
+    position: relative;
+  }
+
+  .tile-link {
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .tile-link::after {
+    content: '';
+    position: absolute;
+    inset: 0;
   }
 
   /* Below about 480px of viewport the art sits above the text, centred and smaller. */
