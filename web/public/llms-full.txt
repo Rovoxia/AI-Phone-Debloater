@@ -19,42 +19,51 @@ AI Phone Debloater is a free, open-source (MIT) tool by Rovoxia that removes pre
 - A web app at https://debloater.rovoxia.com/app that reaches the phone over WebUSB (Chromium browsers) or through a local ADB bridge on `127.0.0.1:53123`.
 
 Key facts:
-- 352 curated rules: 196 Tier 1 (Safe), 66 Tier 2 (Advanced), 1 Tier 3 (Extreme) and 89 Tier 4 (Critical). 263 rules can be acted on; the 89 critical packages are blocked.
-- Rules for Samsung, Xiaomi, Google Pixel, OnePlus, Oppo, Vivo, Realme, Motorola, Huawei and Transsion (Tecno, Infinix, itel), plus a universal file of partner and carrier apps found on many brands.
-- Changes are made with `pm disable-user` and `pm uninstall -k` for one Android user (user 0 by default, `--user N` for another such as a work profile) and can be undone. The system partition is not modified.
+- 385 curated rules: 188 Tier 1 (Safe), 67 Tier 2 (Advanced), 7 Tier 3 (Extreme) and 123 Tier 4 (Critical). 262 rules can be acted on; the Tier 4 packages are blocked.
+- Rules for Samsung, Xiaomi (with Redmi and POCO), Google Pixel, OnePlus, Oppo, Realme, Vivo (with iQOO), Motorola, Huawei (with Honor) and Transsion (Tecno, Infinix, itel), plus a universal file of partner and carrier apps found on many brands.
+- Changes are made with `pm disable-user` and `pm uninstall -k` for one Android user (user 0 by default, `--user N` for another such as a work profile) and can be undone. An uninstall is only run on a system app, because no command brings back any other kind of package. The system partition is not modified.
 - No root and no bootloader unlock are needed, and the tool does not write to the system partition.
 - A JSON restore snapshot is written before each change (the CLI can skip it with `--no-backup`; the CLI and bridge abort the change if the snapshot cannot be written).
+- Before a change the tool asks the phone which apps are in use as home screen, keyboard, phone app and SMS app, and leaves those alone.
 - Dry run is a CLI flag (`--dry-run`). The web app has no dry run; it shows a confirmation dialog before every change.
 - No ads, no telemetry, no account, no paid edition.
 
 Other machine-readable files:
 - Pricing: https://debloater.rovoxia.com/pricing.md
 - Master AI prompt: https://debloater.rovoxia.com/prompt.md
+- The same prompt as an installable agent skill: https://debloater.rovoxia.com/skill.md
 
 ---
 
 ## 2. Safety tiers
 
-Every rule has a tier. The CLI acts on one tier at a time (`--tier 1|2|3`) or on named packages (`--package`).
+Every rule has a tier. The CLI acts on one tier at a time (`--tier 1|2|3`) or on named packages (`--package`). A rule can carry a `breaks` sentence that says what the user loses when the package is turned off. Every Tier 2 and Tier 3 rule has one, and so do some Tier 1 rules; the CLI prints it in the plan.
 
 ### Tier 1: Safe (default)
-196 rules. Preloaded partner apps (Facebook, Microsoft Office apps, Netflix, Amazon), carrier apps, OEM ad services such as Xiaomi's MIUI System Ads (MSA Global, `com.miui.msa.global`), telemetry, and OEM extras such as Bixby, AR Emoji and AR Zone, game hubs and duplicate OEM cloud apps such as Xiaomi Cloud Backup. Suitable for most users to disable.
+Preloaded partner apps (Facebook, Microsoft Office apps, Netflix, Amazon), carrier apps, OEM ad services such as Xiaomi's MIUI System Ads (MSA Global, `com.miui.msa.global`), telemetry, and OEM extras such as Bixby, AR Emoji and AR Zone, Samsung's Gaming Hub and duplicate OEM cloud apps such as Xiaomi Cloud Backup. Suitable for most users to disable.
 
 ### Tier 2: Advanced
-66 rules. Optional OEM and Google features that some people use: wallets and Samsung Pass, DeX, Link to Windows, theme stores and Galaxy Store, Android Auto, Digital Wellbeing, Modes and Routines, accessibility (TalkBack, Live Transcribe), OEM accounts and cloud (HeyTap Cloud), stock notes, recorder and file apps. Disable only if the feature is not used.
+Optional OEM and Google features that some people use: wallets and Samsung Pass, DeX, Link to Windows, theme stores, Android Auto, Digital Wellbeing, accessibility (TalkBack, Live Transcribe), the HeyTap account and HeyTap Cloud, stock notes, recorder and file apps, and game services such as Xiaomi's Joyose and COSA Game Acceleration. Disable only if the feature is not used.
 
 ### Tier 3: Extreme
-1 rule: the Transsion OTA updater (`com.transsion.otaupdate`). Disabling it stops system updates until it is enabled again. Stock dialer, contacts, SMS, keyboards and launchers are Tier 4 (blocked), not Tier 3.
+Packages whose loss also reaches people who never open them. Used only on explicit request. The Tier 3 rules and their `breaks` sentences:
+- `com.transsion.otaupdate`, Transsion OTA Update (Tecno, Infinix, itel): The phone gets no system updates until you restore this package.
+- `com.sec.android.app.samsungapps`, Galaxy Store (Samsung): Galaxy Store apps can no longer be installed or updated, and Samsung Wallet (Samsung Pay) stops working.
+- `com.samsung.android.app.routines`, Modes and Routines (Samsung): Your modes and routines no longer run.
+- `com.sec.android.diagmonagent`, Samsung Diagnostic Monitor Agent (Samsung): Other services are reported to relaunch it every second once it is off, which heats the phone and drains the battery.
+- `com.google.android.apps.turbo`, Device Health Services (Google Pixel): Battery time estimates and adaptive brightness learning stop, and the Battery screen in Settings is reported to break.
+- `com.coloros.pictorial`, ColorOS Lockscreen Magazine (Oppo's ColorOS): The Lock screen settings are reported to become unreachable.
+- `com.vivo.imanager`, Vivo iManager (Vivo): iManager's tools stop: space cleanup, security scan, data usage management, app encryption, battery management and App Clone.
 
 ### Tier 4: Critical (blocked)
-89 core packages listed in `cli/rules/critical-do-not-touch.json` (section 4). The engine and the bridge both check this list before any change and refuse these packages, whatever tier, flag or prompt is used.
+The packages listed in `cli/rules/critical-do-not-touch.json` (section 4): the Android core and, for the brands the rules cover, the stock home screen, phone, SMS and contacts apps and the brand's own keyboard. The engine and the bridge both check this list before any change and refuse these packages, whatever tier, flag or prompt is used.
 
 | Tier | Name | Rules | Who it is for | Can be changed |
 |------|------|-------|---------------|----------------|
-| 1 | Safe | 196 | Most users | Yes |
-| 2 | Advanced | 66 | Users who know they do not use the feature | Yes |
-| 3 | Extreme | 1 | Only on explicit request | Yes |
-| 4 | Critical | 89 | Nobody | No, refused by the engine and the bridge |
+| 1 | Safe | 188 | Most users | Yes |
+| 2 | Advanced | 67 | Users who know they do not use the feature | Yes |
+| 3 | Extreme | 7 | Only on explicit request | Yes |
+| 4 | Critical | 123 | Nobody | No, refused by the engine and the bridge |
 
 ---
 
@@ -62,12 +71,20 @@ Every rule has a tier. The CLI acts on one tier at a time (`--tier 1|2|3`) or on
 
 All changes target one Android user (user 0 unless `--user N` is given):
 
-- `pm disable-user --user 0 <pkg>`: disables the app. It stays installed but cannot run, so its background services stop.
+- `pm disable-user --user 0 <pkg>`: disables the app. It stays installed but cannot run, so its background services stop. The CLI calls this disable; the web app calls the same action Freeze.
 - `pm uninstall -k --user 0 <pkg>`: removes the app for that user only. `-k` keeps the app's data and cache directories. The APK stays on the system image.
 - `pm enable --user 0 <pkg>`: undoes a disable.
 - `cmd package install-existing --user 0 <pkg>` (or `pm install-existing` on older Android): undoes a per-user uninstall.
 
 Neither command touches shared storage (photos, downloads, documents) or the system partition. Because preinstalled apps stay on the system image, a factory reset also brings them back.
+
+Three checks run before and during a change, in the CLI and in the bridge alike (both use `cli/src/safety.py`):
+
+- Uninstall only for system apps. A system app is a package that `pm list packages -s` lists. For any other package `install-existing` has nothing to bring back, so an uninstall of it is skipped with the reason "Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone." A disable of the same package is allowed. An app that a maker or carrier preloads outside the system partitions is not a system app.
+- Apps in use. Before a disable or an uninstall the tool asks the phone for its current home screen, keyboard, phone app and SMS app (`cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME`, `settings --user 0 get secure default_input_method`, `telecom get-default-dialer` and `settings --user 0 get secure sms_default_application`, with the number of the Android user in place of 0) and skips those packages with the reason "In use as the phone's home screen." (or keyboard, phone app, SMS app). This covers a launcher or keyboard the user installed as well as a stock one. A query that fails protects nothing; the critical list still applies.
+- Early stop. A run stops at once when the phone is no longer reachable, or when the phone answers an uninstall with `only root can delete system app`. The second case is reported for Android 17, and the message is "This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead." The packages after that point are reported as not attempted.
+
+These three checks were tested against a simulated phone and are not yet confirmed on a real phone.
 
 Android versions: the code has no Android version check. Wireless debugging (QR or pairing code) needs Android 11 or newer. QR pairing is available in the CLI (`--qr-pair`) and in the web app when it is connected through the local bridge. Through the bridge the web app can also pair with the six-digit pairing code, connect to an already paired phone by IP address and port, and list the phones adb's mDNS discovery finds.
 
@@ -75,45 +92,56 @@ Android versions: the code has no Android version check. Wireless debugging (QR 
 
 ## 4. The critical list (Tier 4)
 
-Source: `cli/rules/critical-do-not-touch.json` (89 entries). At import time the engine loads `HARDCRITICAL_PACKAGES` from that file; an 8-package built-in fallback is used only if the file cannot be read. `RuleSet.load` reloads the critical set from the same file, so there is one source, not a union of two lists. `validate_rules.py` rejects any rule in another file whose package is on the critical list. The web app builds its blocked set from the Tier 4 entries in `rules-dataset.json`.
+Source: `cli/rules/critical-do-not-touch.json`. At import time the engine loads `HARDCRITICAL_PACKAGES` from that file; an 8-package built-in fallback is used only if the file cannot be read. `RuleSet.load` reloads the critical set from the same file, so there is one source, not a union of two lists. `validate_rules.py` rejects any rule in another file whose package is on the critical list. The web app builds its blocked set from the Tier 4 entries in `rules-dataset.json`.
 
-All 89 packages:
+The list holds the Android core (framework, System UI, settings, telephony, connectivity, Google Play services) and stock home screen, phone, SMS and contacts apps of the brands the rules cover; the groups below show which ones. Keyboards on the list are each brand's own: Samsung Keyboard, Huawei's Celia keyboard, the emoji keyboard Transsion preloads, the AOSP keyboard and Gboard. A third-party keyboard that a brand preloads, such as SwiftKey or a Baidu keyboard, is not on the list. Whatever keyboard, home screen, phone app or SMS app the phone uses at the moment is skipped by the in-use check (section 3), on every brand.
+
+Every package on the list (name and reason for each: https://debloater.rovoxia.com/oems/critical):
 - Framework: `android`, `com.android.server`, `com.android.server.account`, `com.android.server.activitymanager`, `com.android.server.appops`, `com.android.server.audio`, `com.android.server.backup`, `com.android.server.bluetooth`, `com.android.server.display`, `com.android.server.input`, `com.android.server.location`, `com.android.server.nfc`, `com.android.server.pm`, `com.android.server.power`, `com.android.server.telecom`, `com.android.server.telephony`, `com.android.server.wifi`
 - System UI, settings, security and storage: `com.android.systemui`, `com.android.systemui.navbar`, `com.android.settings`, `com.android.providers.settings`, `com.android.keyguard`, `com.android.locksettings`, `com.android.biometrics`, `com.android.fingerprint`, `com.android.keychain`, `com.android.packageinstaller`, `com.android.shell`, `com.android.documentsui`, `com.android.externalstorage`, `com.android.providers.media`, `com.android.providers.downloads`, `com.android.sharedstoragebackup`, `com.android.mediacaserver`, `com.android.onetimeinitializer`, `com.android.partnercustomization`, `com.android.inputdevices`, `com.android.location`, `com.android.twilight`, `com.android.systemupdate`
-- Phone, messaging and network: `com.android.phone`, `com.android.telephony`, `com.android.providers.telephony`, `com.android.dialer`, `com.android.incallui`, `com.android.contacts`, `com.android.providers.contacts`, `com.android.messaging`, `com.android.smspush`, `com.android.cellbroadcastreceiver`, `com.android.emergency`, `com.android.stk`, `com.android.ims`, `com.android.ims.rcsservice`, `com.android.carrierconfig`, `com.android.networkstack`, `com.android.ipsec`, `com.android.vpn`, `com.android.wifi`, `com.android.wifi.service`, `com.android.bluetooth`, `com.android.nfc`
-- Stock apps and services: `com.android.launcher`, `com.android.launcher3`, `com.android.keyboard`, `com.android.providers.userdictionary`, `com.android.calendar`, `com.android.providers.calendar`, `com.android.desktopclock`, `com.android.browser`, `com.android.webview`, `com.android.wallpaper`, `com.android.printspooler`, `com.android.bips`, `com.android.vending`, `com.android.vending.licensing`
-- Google: `com.google.android.gms`, `com.google.android.gms.auth`, `com.google.android.gms.account`, `com.google.android.gsf`, `com.google.android.ext.services`, `com.google.android.inputmethod.latin`, `com.google.android.webview`
-- Samsung: `com.samsung.android.app.rss`, `com.samsung.android.app.samsungshare`, `com.samsung.android.app.sbrowser`, `com.samsung.android.mdxservice`, `com.samsung.android.oneconnect`, `com.samsung.android.scloud`
+- Phone, messaging and network: `com.android.phone`, `com.android.telephony`, `com.android.providers.telephony`, `com.android.dialer`, `com.android.incallui`, `com.android.contacts`, `com.android.providers.contacts`, `com.android.messaging`, `com.android.smspush`, `com.android.cellbroadcastreceiver`, `com.android.emergency`, `com.android.stk`, `com.android.ims`, `com.android.ims.rcsservice`, `com.android.carrierconfig`, `com.android.networkstack`, `com.android.ipsec`, `com.android.vpn`, `com.android.wifi`, `com.android.wifi.service`, `com.android.bluetooth`, `com.android.nfc`, `com.android.mms`
+- Stock apps and services: `com.android.launcher`, `com.android.launcher3`, `com.android.keyboard`, `com.android.providers.userdictionary`, `com.android.calendar`, `com.android.providers.calendar`, `com.android.desktopclock`, `com.android.browser`, `com.android.webview`, `com.android.wallpaper`, `com.android.printspooler`, `com.android.bips`, `com.android.vending`, `com.android.vending.licensing`, `com.android.inputmethod.latin`
+- Google: `com.google.android.gms`, `com.google.android.gms.auth`, `com.google.android.gms.account`, `com.google.android.gsf`, `com.google.android.ext.services`, `com.google.android.inputmethod.latin`, `com.google.android.webview`, `com.google.android.apps.nexuslauncher`, `com.google.android.dialer`, `com.google.android.apps.messaging`, `com.google.android.contacts`
+- Samsung: `com.samsung.android.app.rss`, `com.samsung.android.app.samsungshare`, `com.samsung.android.app.sbrowser`, `com.samsung.android.mdxservice`, `com.samsung.android.oneconnect`, `com.samsung.android.scloud`, `com.sec.android.app.launcher`, `com.samsung.android.honeyboard`, `com.sec.android.inputmethod`, `com.samsung.android.dialer`, `com.samsung.android.incallui`, `com.samsung.android.app.telephonyui`, `com.samsung.android.messaging`, `com.samsung.android.app.contacts`
+- Xiaomi and POCO: `com.miui.home`, `com.mi.android.globallauncher`
+- OnePlus: `net.oneplus.launcher`, `com.oneplus.dialer`, `com.oneplus.mms`, `com.oneplus.contacts`
+- Oppo and Vivo: `com.oppo.launcher`, `com.bbk.launcher2`
+- Motorola: `com.motorola.launcher3`
+- Huawei and Honor: `com.huawei.android.launcher`, `com.hihonor.android.launcher`, `com.huawei.ohos.inputmethod`, `com.huawei.contacts`, `com.hihonor.contacts`
+- Transsion (Tecno, Infinix, itel): `com.transsion.hilauncher`, `com.transsion.XOSLauncher`, `com.facemoji.lite.transsion`, `com.sh.smart.caller`, `com.transsion.smartmessage`
+- Verizon: `com.vzw.apnlib`
 
 ---
 
 ## 5. Rules per brand
 
-`cli/rules/` has 10 files: 263 actionable rules plus 89 critical entries, 352 in total. The engine loads the critical file, then the universal file, then the files whose name or `manufacturer` field matches the connected phone (all brand files if the manufacturer is unknown).
+`cli/rules/` has 10 files. Every phone loads the critical file and the universal file. A brand file loads when it matches the first word of the phone's `ro.product.manufacturer`, where Redmi and POCO count as Xiaomi and iQOO counts as Vivo. A brand file whose header has an `applies_to` list loads for exactly the manufacturers in that list; any other brand file loads when the manufacturer is a word of its file name or of its `manufacturer` or `name` field. OnePlus, Oppo and Realme phones therefore load two brand files. If no brand file matches, the scan warns `No OEM rule file matches manufacturer '<name>'; using universal rules only.` If the manufacturer cannot be read, every brand file is loaded. `--manufacturer NAME` forces a brand.
 
-| File | Brand | Rules | Tier 1 / 2 / 3 |
-|------|-------|-------|----------------|
-| `universal-safe-to-remove.json` | Universal (all brands) | 81 | 80 / 1 / 0 |
-| `samsung-oneui.json` | Samsung | 44 | 25 / 19 / 0 |
-| `xiaomi-miui-hyperos.json` | Xiaomi, Redmi, POCO | 27 | 26 / 1 / 0 |
-| `google-pixel.json` | Google Pixel | 23 | 6 / 17 / 0 |
-| `oneplus-oxygenos.json` | OnePlus | 19 | 16 / 3 / 0 |
-| `bbk-oppo-vivo-realme.json` | Oppo, Vivo, Realme | 21 | 17 / 4 / 0 |
-| `huawei-emui.json` | Huawei | 4 | 0 / 4 / 0 |
+| File | Loads for | Rules | Tier 1 / 2 / 3 |
+|------|-----------|-------|----------------|
+| `universal-safe-to-remove.json` | Every phone | 80 | 77 / 3 / 0 |
+| `samsung-oneui.json` | Samsung | 44 | 24 / 17 / 3 |
+| `xiaomi-miui-hyperos.json` | Xiaomi, Redmi, POCO | 27 | 25 / 2 / 0 |
+| `google-pixel.json` | Google (Pixel) | 23 | 6 / 16 / 1 |
+| `oneplus-oxygenos.json` | OnePlus, Oppo, Realme | 19 | 15 / 4 / 0 |
+| `bbk-oppo-vivo-realme.json` | Oppo, Realme, OnePlus, Vivo, iQOO | 21 | 15 / 4 / 2 |
+| `huawei-emui.json` | Huawei, Honor | 4 | 0 / 4 / 0 |
 | `motorola.json` | Motorola | 15 | 11 / 4 / 0 |
-| `transsion-tecno-infinix.json` | Transsion (Tecno, Infinix, itel) | 29 | 15 / 13 / 1 |
-| `critical-do-not-touch.json` | Core system (Tier 4) | 89 | blocked |
+| `transsion-tecno-infinix.json` | Tecno, Infinix, itel | 29 | 15 / 13 / 1 |
+| `critical-do-not-touch.json` | Every phone (Tier 4) | 123 | blocked |
+
+Fields of a rule: `package`, `name`, `tier`, `category` (`bloatware`, `optional_feature`, `telemetry`, `carrier`, `adware` or `voice_assistant`), `description`, `recommended_action` and `breaks` (one sentence about what the user loses; the validator requires it on Tier 2 and Tier 3 rules). The site's rule lists show `recommended_action`; the CLI does not read it and takes its action from `--action`, which is `disable` unless `uninstall` is given. A file header can carry `applies_to` (see above) and `setup`: steps the user must do on the phone before adb can change packages. Today the Xiaomi file has a `setup` list: tap MIUI version or OS version seven times to unlock Developer options, then turn on Install via USB and USB debugging (Security settings).
 
 Examples by brand (rule names as they appear in the rule files):
 - Universal: Meta App Manager, Meta App Installer, Facebook, Microsoft OneDrive, Link to Windows Service, Netflix Partner Activation, Google Partner Setup, and carrier apps from AT&T, Verizon, T-Mobile, Sprint, Vodafone, Jio and Airtel.
-- Samsung: Bixby Voice Agent, AR Zone, Game Optimizing Service (GOS), Knox Analytics Uploader, Samsung Free / Samsung News, Link to Windows (Phone Link), Samsung Quick Share Media Server, Galaxy Store.
-- Xiaomi: MIUI System Ads (MSA Global), Joyose Performance Service, MIUI Analytics, Mi Pay, GetApps (Mi Picks), Mi Browser Global, Quick Apps, Xiaomi Cloud Backup.
-- Google Pixel: Pixel Tips, Pixel Ambient Services (Now Playing), Device Health Services, Google Wallet (Quick Access Wallet), Digital Wellbeing, Android Auto, Live Transcribe.
-- OnePlus: HeyTap Cloud, OPBugreport Lite, Red Cable Club (Membership), OnePlus LogKit, OnePlus Diagnostics, OnePlus Store, Zen Mode.
-- Oppo, Vivo, Realme: Smart Assistant (Breeno Feed), ColorOS Game Space, HeyTap Browser, Oppo / Realme App Market, Vivo V-Appstore, Jovi Voice Assistant, Vivo Lockscreen Poster, iTheme (Vivo Themes).
+- Samsung: Bixby Voice Agent, AR Zone, Game Optimizing Service (GOS), Knox Analytics Uploader, Samsung Free / Samsung News, Link to Windows (Phone Link), Samsung Quick Share Media Server, and in Tier 3 Galaxy Store, Modes and Routines (Bixby Routines) and Samsung Diagnostic Monitor Agent.
+- Xiaomi: MIUI System Ads (MSA Global), MIUI Analytics, Mi Pay, GetApps (Mi Picks), Mi Browser Global, Quick Apps, Xiaomi Cloud Backup, and in Tier 2 Joyose Performance Service.
+- Google Pixel: Pixel Tips, Pixel Ambient Services (Now Playing), Google Wallet (Quick Access Wallet), Digital Wellbeing, Android Auto, Live Transcribe, and in Tier 3 Device Health Services.
+- OnePlus: HeyTap Cloud, OPBugreport Lite, Red Cable Club (Membership), OnePlus LogKit, OnePlus Diagnostics, OnePlus Store, Zen Mode, COSA Game Acceleration.
+- Oppo, Vivo, Realme: Smart Assistant (Breeno Feed), ColorOS Game Space, HeyTap Browser, Oppo / Realme App Market, Vivo V-Appstore, Jovi Voice Assistant, Vivo Lockscreen Poster, iTheme (Vivo Themes), and in Tier 3 ColorOS Lockscreen Magazine and Vivo iManager.
 - Huawei: Huawei System App Controller, Huawei AllShare, Huawei Push Service, Huawei AI Voice Assistant.
-- Motorola: Moto Display (Peek Display), Moto Actions (Gestures), Moto Care Telemetry, Moto Gametime, Hello You (Moto Discover), Moto Device Help.
-- Transsion: Palm Store (Transsion Phone Store), Carlcare, AHA Games, Phone Master / Security, Transsion Ads Framework, Transsion Telemetry, Transsion OTA Update (the only Tier 3 rule).
+- Motorola: Moto Display (Peek Display), Gesture Navigation Tutorial, Moto Care Telemetry, Moto Gametime, Hello You (Moto Discover), Moto Device Help.
+- Transsion: Palm Store (Transsion Phone Store), Carlcare, AHA Games, Phone Master / Security, Transsion Ads Framework, Transsion Telemetry, and in Tier 3 Transsion OTA Update.
 
 The full searchable list is at https://debloater.rovoxia.com/oems.
 
@@ -123,28 +151,39 @@ The full searchable list is at https://debloater.rovoxia.com/oems.
 
 Python 3.11+, standard library only.
 
-- Interactive menu (default with no arguments): `python cli/src/debloat_engine.py --interactive`
+- Interactive menu (default with no arguments): `python cli/src/debloat_engine.py --interactive`. Its entries: scan, export a profile for an AI assistant (`6`), dry-run Tier 1, debloat Tier 1, 2 or 3, pick packages to debloat (`p`), list backups, restore from a backup (`8`), pick packages to restore (`9`), and the connection tools
 - Scan and classify installed packages: `python cli/src/debloat_engine.py --scan` (prints the tier counts and the Tier 1-3 packages; `--verbose` lists every package; add `--export-json [PATH]` or `--export-csv [PATH]` to save every package)
-- Dry run: `python cli/src/debloat_engine.py --tier 1 --dry-run`
+- Fields of an exported package: `name`, `app_name` (empty for a package without a rule and for a protected package), `enabled`, `system` (true for a system app), `tier` (0 for no rule, 4 for a protected package), `category`, `reason` (the rule's description), `breaks`, `source`, `critical` and `installed_any_user`. The CSV export has one row per package, with `app_name`, `system`, `category` and `breaks` among its columns
+- Profile for an AI assistant: `python cli/src/debloat_engine.py --export-ai [PATH]` writes one Markdown file: model, Android version, every package that has a rule with its tier, state, system-app flag, description and `breaks` sentence, and the system apps without a rule. It holds no serial number and, of the packages without a rule, only the system apps
+- Dry run: `python cli/src/debloat_engine.py --tier 1 --dry-run`. It prints each target with its app name and, under it, the rule's `breaks` sentence when it has one; it prints `Protected, skipped: <package> (<reason>)` for a package the run would leave alone; and it ends with `[DRY-RUN] Would disable N package(s) for user 0. No snapshot written, no changes made.`
 - Apply a tier: `python cli/src/debloat_engine.py --tier 1 --action disable`
 - Named packages only: `python cli/src/debloat_engine.py --package com.facebook.katana --dry-run` (repeatable; with `--tier`, only if the package is in that tier; critical packages are refused with a non-zero exit; a package with no rule is allowed with a warning and uses `--action`)
-- Pick packages from a checklist in the terminal: `python cli/src/debloat_engine.py --pick` (needs a terminal; arrow keys and Space, `/` to search; `--tier N` lists one tier; critical packages are never listed; `AI_PHONE_DEBLOATER_PICKER=line` switches to typed commands)
-- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`; with `--pick` it skips the action question
+- `--packages-from FILE` adds the package names in a file to `--package`: plain text with one name per line (`#` starts a comment), or JSON whose `packages` list holds names or objects with `name`, such as a snapshot from the CLI, the bridge or the web app, or a scan export cut down to the packages wanted (a full scan export also lists the critical packages, and a run that names one is refused). Running a snapshot's packages again is `--packages-from snapshot.json`
+- `--exclude NAME` (repeatable) leaves a package alone in a run with `--tier`, `--package`, `--packages-from` or `--pick`
+- `--category NAME` (repeatable) limits `--scan`, `--tier` and `--pick` to rules of these categories; an unknown name ends the run with exit code `1` and the list of known names
+- Pick packages from a checklist in the terminal: `python cli/src/debloat_engine.py --pick` (needs a terminal; arrow keys and Space; under the list it shows the `breaks` sentence of the highlighted package, or its description when the rule has none; `/` searches package ids, app names and that text; `--tier N` lists one tier; critical packages are never listed; `AI_PHONE_DEBLOATER_PICKER=line` switches to typed commands)
+- `--action disable|uninstall` (default `disable`) applies to `--tier` or `--package`; with `--pick` it skips the action question. With `uninstall`, packages that are not system apps are skipped (section 3)
 - `--yes` skips the confirmation prompt; it is required for `--tier` or `--package` when there is no terminal
 - `--no-backup` skips the restore snapshot
+- `--report-json PATH` writes one JSON file about the run, also when the run fails: `schema`, `tool_version`, `generated_at`, `exit_code`, `error` (the message of a run that ended with one, else null), `device`, `user` and `report`. For a change, `report` holds `action`, `total` (how many packages the plan was given), `dry_run`, `cancelled`, `planned` (dry run), `executed`, `failed`, `skipped_protected` (each with its `reason`), `not_attempted`, `stopped` (the sentence that says why a run ended early, else null), `snapshot` and, after a restart check, `restarted`. For a restore it holds `snapshot`, `restored`, `planned` (dry run), `failed`, `skipped`, `not_attempted`, `stopped` and `cancelled`. `report` is null when the run made none. A command line that is refused (exit code `2`) writes no file
+- `--reboot-check`: after a change that succeeded, restarts the phone and waits until it has started; if it does not, the tool prints how to restore and exits with `1`. USB only, never implied by `--yes`; the interactive menu asks instead. Not yet confirmed on a real phone
+- Output: `--quiet` prints only errors and, unless `--yes` is given, the plan; `--verbose` adds debug lines
 - Other Android user: `--user N` (default 0). Snapshots record the user; `--restore` uses the user stored in the snapshot
 - Device selection: `--serial SERIAL`, `--adb-path PATH`, `--manufacturer NAME` (force a brand's rules)
 - Wireless: `--wireless IP:PORT`, `--qr-pair` (Android 11+ QR pairing), `--switch-transport usb|wireless`, `--diagnostics`
 - List snapshots: `python cli/src/debloat_engine.py --list-snapshots` (newest first, no phone needed)
 - Restore the newest snapshot of the connected phone: `python cli/src/debloat_engine.py --restore`
 - Restore a specific snapshot: `python cli/src/debloat_engine.py --restore ~/AiPhoneDebloater/backups/snapshot_<model>_<timestamp>.json` (file name, path or unique part of the name)
+- Restore single packages: `--restore SNAPSHOT --package NAME` restores only these packages to the state the snapshot recorded; `--restore --package NAME` without a snapshot brings the named packages back directly (install for the user, then enable). `--restore --pick` opens a checklist of the packages that are uninstalled or disabled now
 - Local web app bridge: `python cli/src/debloat_engine.py --bridge [--port 53123] [--allow-origin http://localhost:4321]` (`--allow-origin` is repeatable)
 - Version: `python cli/src/debloat_engine.py --version` (read from the root `VERSION` file)
 - Help: `python cli/src/debloat_engine.py --help`
 - Rule validation: `python cli/tests/validate_rules.py`
 - Unit tests: `python -m unittest discover -s cli/tests`
 
-The plan and the confirmation list show the app name beside each package id.
+Exit codes: `0` the run finished and no package failed (a package the run skipped as protected does not change the code); `1` a package failed, the run was cancelled or stopped, or it ended with an error; `2` wrong usage; `130` interrupted with Ctrl+C.
+
+The plan and the confirmation list show the app name beside each package id and, under a package, its rule's `breaks` sentence.
 
 Launchers (accept the same flags; no arguments opens the interactive menu):
 - Windows: `cli\bin\debloat.bat`
@@ -155,8 +194,13 @@ Snapshots are written to `~/AiPhoneDebloater/backups/`. `cli/backups/` (reposito
 ### Local bridge
 `cli/src/bridge_server.py` (also started by `--bridge`) listens on `127.0.0.1:53123`. Every request must have a loopback `Host`, an allowlisted web origin and, on every route except `GET /health`, a per-session token in the `X-Bridge-Token` header (otherwise `401`). The bridge enforces the critical list but not tiers. The one-click scripts (`bridge.sh` and `bridge.ps1`) generate a random token per run, pass it in `AIPD_BRIDGE_TOKEN`, and open `https://debloater.rovoxia.com/app?bridge=1#token=<token>`; the fragment is not sent to servers, and the web app moves the token to `sessionStorage` and removes it from the address bar. A bridge started by hand prints that URL; paste it if the web app asks for a token, and treat it as a password for the session. A custom `AIPD_BRIDGE_TOKEN` must be at least 16 characters from `A-Z a-z 0-9 . _ ~ -`. Direct callers: `curl -H "X-Bridge-Token: <token>" http://127.0.0.1:53123/devices`. Besides package changes and QR pairing, a token holder can make the bridge run `adb pair` (`POST /pair/code`) and `adb connect` (`POST /connect`) against an IPv4 address and port it supplies, and `adb reconnect offline` (`POST /reconnect`), which affects every tool using the same adb server. The full route list is in the docstring at the top of `cli/src/bridge_server.py`.
 
+`GET /health` reports `api` (2) and `capabilities`: `devices.wait`, `pair.code`, `connect`, `reconnect`, `mdns`, `pair.qr`, `packages.system` and `execute.guards`. The last two mark a bridge that has the checks of section 3:
+- `GET /packages?serial=S&view=system` answers `{"view": "system", "packages": [...]}` with the system apps (`pm list packages -s -u --user 0`). The other views are `installed`, `disabled` and, by default, `all`. A bridge without `packages.system` answers `view: "all"`, so a client checks the capability or the `view` in the answer before it trusts the list.
+- `POST /execute` with mode `apply` makes the three checks of section 3. Each package gets a result with `status` `success`, `failed`, `skipped_protected` or `not_attempted`, and an `output` text. A critical package, a package that is not a system app (action `uninstall`) and a package in use (actions `disable` and `uninstall`) are `skipped_protected` with the reason as `output`. When the run stops early, the answer gains `"stopped": "<one sentence for the user>"` and every package after that point is `not_attempted`. Mode `dry-run` lists the planned commands without asking the phone, so it does not show which packages `apply` would skip as in use or as not a system app.
+- `POST /restore` stops early in the same way when the phone is no longer reachable.
+
 ### Web app (`/app`)
-Connects over WebUSB (Chromium browsers) or the local bridge (any browser; `/app?bridge=1` connects automatically). The page contacts 127.0.0.1 only after the bridge is chosen; the browser may ask for permission to reach apps on the same device, and the page shows guidance when that access is blocked. In bridge mode the page keeps the device list up to date without a reload: a phone plugged in or authorized later is picked up, several devices are offered as a list, and if the phone or bridge is lost the page switches off changes, keeps the selection and resumes when the same phone is back, without starting or repeating an operation by itself. Every change, batch or single package, opens a confirmation dialog that lists each package with its app name, and runs only after it is confirmed. The web app has no dry-run mode; dry run is a CLI feature (`--dry-run`). Snapshots are kept in the browser and can be exported as JSON. "Export CSV" downloads the currently filtered package list.
+Connects over WebUSB (Chromium browsers) or the local bridge (any browser; `/app?bridge=1` connects automatically). The page contacts 127.0.0.1 only after the bridge is chosen; the browser may ask for permission to reach apps on the same device, and the page shows guidance when that access is blocked. In bridge mode the page keeps the device list up to date without a reload: a phone plugged in or authorized later is picked up, several devices are offered as a list, and if the phone or bridge is lost the page switches off changes, keeps the selection and resumes when the same phone is back, without starting or repeating an operation by itself. Every change, batch or single package, opens a confirmation dialog that lists each package with its app name, and runs only after it is confirmed. The web app calls a disable Freeze. The three checks of section 3 also apply in the web app: through the bridge the bridge makes them, and over WebUSB the page makes them in the browser. The web app has no dry-run mode; dry run is a CLI feature (`--dry-run`). Snapshots are kept in the browser and can be exported as JSON. "Export CSV" downloads the currently filtered package list.
 
 ---
 
@@ -168,49 +212,55 @@ Connects over WebUSB (Chromium browsers) or the local bridge (any browser; `/app
 
 The scripts download the `main` branch archive from GitHub and copy `cli/` and `VERSION` into `~/.ai-phone-debloater`. They compare the installed `VERSION` with the downloaded one and delete the bundled `tools/` (ADB platform-tools) only when the version changes, so fresh ADB binaries are fetched.
 
-Source routes: `web/src/pages/run.ps1.ts`, `run.sh.ts`, `bridge.ps1.ts`, `bridge.sh.ts`; the prompt is served by `web/src/pages/prompt.md.ts`.
+Source routes: `web/src/pages/run.ps1.ts`, `run.sh.ts`, `bridge.ps1.ts`, `bridge.sh.ts`; the prompt is served by `web/src/pages/prompt.md.ts` and, as a skill, by `web/src/pages/skill.md.ts`.
 
 ---
 
 ## 8. Rollback
 
 1. Before each change the CLI and the bridge write a timestamped JSON snapshot of the affected packages' state to `~/AiPhoneDebloater/backups/snapshot_<model>_<timestamp>.json`. If the snapshot fails, nothing is changed. The web app over WebUSB keeps its snapshots in the browser.
-2. Restore with the engine: `python cli/src/debloat_engine.py --restore <snapshot.json>`, or `--restore` with no value for the newest snapshot of the connected phone (`--list-snapshots` lists them).
-3. Restore one app by hand: `adb shell cmd package install-existing --user 0 <pkg>` (after an uninstall) or `adb shell pm enable --user 0 <pkg>` (after a disable).
-4. A factory reset also brings back every preinstalled app, because the APKs stay on the system image.
+2. A CLI or bridge snapshot has the keys `created_at`, `timestamp`, `device` (serial, model and more), `user`, `action` (`disable` or `uninstall`: the change that was planned), `package_count` and `packages`, a list of `{name, enabled, installed_user0, tier, reason, source}`. A bridge snapshot has no `user` key: it is always user 0.
+3. Restore with the engine: `python cli/src/debloat_engine.py --restore <snapshot.json>`, or `--restore` with no value for the newest snapshot of the connected phone (`--list-snapshots` lists them). Each package returns to the state the snapshot recorded, so a package that was already disabled stays disabled. A dry run of a restore prints `Would restore` for each package and changes nothing.
+4. `--restore FILE` also reads a snapshot that the web app exported, in which `packages` is a list of names: every name is restored, and a name in `disabledPackagesBefore` stays disabled. `--list-snapshots` lists such a file once it is in the backups folder under a `snapshot_*.json` name.
+5. Restore one package without a snapshot: `python cli/src/debloat_engine.py --restore --package <pkg>` installs it for the user again and enables it.
+6. Restore one app by hand: `adb shell cmd package install-existing --user 0 <pkg>` (after an uninstall) or `adb shell pm enable --user 0 <pkg>` (after a disable).
+7. A factory reset also brings back every preinstalled app, because the APKs stay on the system image.
 
 ---
 
 ## 9. Master AI prompt
 
-The master prompt lives at `prompt/master-prompt.md` and is served at https://debloater.rovoxia.com/prompt.md. An AI coding agent that can run commands (Claude Code, Cursor, Windsurf, Cline, Aider, Codex and similar) or a chat assistant without a shell follows it in five steps:
+The master prompt lives at `prompt/master-prompt.md` and is served at https://debloater.rovoxia.com/prompt.md. https://debloater.rovoxia.com/skill.md serves the same text as an installable agent skill: a front matter block with a name and a description, then the prompt unchanged. `AGENTS.md` in the repository root points a coding agent to the prompt. An AI coding agent that can run commands (Claude Code, Cursor, Windsurf, Cline, Aider, Codex and similar) or a chat assistant without a shell follows it in five steps:
 
 1. Set up and connect over USB or wireless debugging.
-2. Scan installed packages and classify them with `cli/rules/*.json`.
-3. Plan and dry run (`--tier 1 --dry-run`, or `--package ... --dry-run` for a chosen subset), then show the plan.
-4. Apply only after the user replies `PROCEED`, running the same command without `--dry-run` and with `--yes`.
-5. Verify and hand over, including how to undo each change.
+2. Scan installed packages (`--scan --export-json`) and take each package's tier and `breaks` sentence from the engine, not from memory.
+3. Plan and dry run (`--tier 1 --dry-run`, with `--exclude` or `--category` to narrow the tier, or `--package ... --dry-run` for a chosen subset), then show the plan with what each rule says the user loses.
+4. Apply only after the user replies `PROCEED`, running the same command without `--dry-run`, with `--yes` and with `--report-json`, and read the result from that file.
+5. Verify and hand over, including how to undo each change (`--restore`, or `--restore --package` for one package).
 
-The prompt also has a raw ADB mode for when the engine cannot be used, with a manual snapshot before any change. Tier 3 is used only on explicit request, and critical packages are refused.
+A chat assistant without a shell sends the user to the web app or to the one-line runner. The runner's menu entry `6` (or `--export-ai`) writes a device profile that the user pastes into the chat, and the assistant plans from it. The prompt also has a raw ADB mode for when the engine cannot be used, with a manual snapshot before any change and the three checks of section 3 as commands. Tier 3 is used only on explicit request, one package at a time, and critical packages are refused. The prompt tells the agent to report a package the engine skipped or a run it stopped, and not to retry it or get around it with raw adb.
 
 ---
 
 ## 10. Repository layout
 
 - `cli/src/debloat_engine.py`: CLI entry point and rule engine
+- `cli/src/safety.py`: the checks the engine and the bridge share (system apps only for an uninstall, apps in use, early stop)
+- `cli/src/picker.py`: the terminal checklist behind `--pick` and the restore pickers
 - `cli/src/connection/`: device layer (USB, wireless, QR pairing, discovery, diagnostics)
 - `cli/src/bridge_server.py`: local HTTP bridge for the web app (standalone)
 - `cli/rules/*.json`: rule files (source of truth)
-- `cli/tests/`: `validate_rules.py` and unit tests for the engine, connection layer, bridge and version sync; CI runs `python -m unittest discover -s cli/tests`
+- `cli/tests/`: `validate_rules.py` and unit tests for the engine, the shared checks, the picker, the connection layer, the bridge, the rule validator and version sync; CI runs `python -m unittest discover -s cli/tests`
 - `cli/generate_rules_dataset.py`: regenerates `web/src/data/rules-dataset.json` from `cli/rules/*.json`; CI fails if the committed file is out of date
 - `cli/sync_version.py`: copies the root `VERSION` into the derived version fields
+- `prompt/master-prompt.md`: the master AI prompt; `AGENTS.md`: the pointer to it for coding agents
 - `web/src/pages/index.astro`: home page
 - `web/src/pages/app.astro` and `web/src/lib/webadb.ts`: web app (WebUSB and bridge clients)
 - `web/src/pages/oems.astro`: searchable rule list
 - `web/src/pages/blog.astro` and `web/src/pages/blog/[slug].astro`: blog index and guides
 - `web/src/pages/404.astro`: not-found page
-- `web/src/pages/run.ps1.ts`, `run.sh.ts`, `bridge.ps1.ts`, `bridge.sh.ts`, `prompt.md.ts`: script and prompt endpoints
-- `web/src/data/rules-dataset.json`: generated copy of all 352 rules for the site
+- `web/src/pages/run.ps1.ts`, `run.sh.ts`, `bridge.ps1.ts`, `bridge.sh.ts`, `prompt.md.ts`, `skill.md.ts`: script, prompt and skill endpoints
+- `web/src/data/rules-dataset.json`: generated copy of every rule for the site
 - `web/public/og-image.svg`, `og-image.png`, `og-image.jpg`: 1200x630 social card
 - `web/public/robots.txt`, `llms.txt`, `llms-full.txt`, `pricing.md`: machine-readable files
 - `.github/workflows/ci.yml`: CI (lint, rule validation, tests, web build and smoke test, security checks)
@@ -222,7 +272,7 @@ The prompt also has a raw ADB mode for when the engine cannot be used, with a ma
 ## 11. Frequently asked questions
 
 ### What is AI Phone Debloater?
-AI Phone Debloater is a free, open-source (MIT) tool that removes preinstalled Android apps over ADB without root. It checks each package against 352 curated rules in four safety tiers, refuses to touch 89 critical system packages, and writes a restore snapshot before each change. It runs as a Python CLI or as a web app at https://debloater.rovoxia.com/app.
+AI Phone Debloater is a free, open-source (MIT) tool that removes preinstalled Android apps over ADB without root. It checks each package against curated rules in four safety tiers, refuses to touch the packages on its critical list, and writes a restore snapshot before each change. It runs as a Python CLI or as a web app at https://debloater.rovoxia.com/app.
 
 ### Do I need root to debloat my phone?
 No. AI Phone Debloater uses standard ADB commands (`pm disable-user --user 0` and `pm uninstall -k --user 0`) that work with USB debugging on a stock phone. It does not root the phone, unlock the bootloader or write to the system partition.
@@ -234,10 +284,13 @@ AI Phone Debloater does not root the phone, unlock the bootloader, flash anythin
 The tool does not root the phone, unlock the bootloader or install anything such as Magisk. This project does not test Play Integrity results or individual banking apps, so it makes no promise about them. An app that depends on a package you disabled can stop working; if that happens, restore the package from the snapshot. Google Play services (`com.google.android.gms`) is on the critical list, so the tool refuses to disable it.
 
 ### Will debloating affect OTA system updates?
-No, with one exception. It operates in user 0 without touching read-only system partitions, so official OTA updates install normally. The exception is the single Tier 3 rule, the Transsion OTA updater (`com.transsion.otaupdate`): disabling it stops system updates until you enable it again.
+No, with one exception. It operates in user 0 without touching read-only system partitions, so official OTA updates install normally. The exception is one Tier 3 rule, the Transsion OTA updater (`com.transsion.otaupdate`) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again.
 
 ### Can critical Android packages be removed by mistake?
-The engine and the bridge check every package against the 89-entry critical list (System UI, telephony, package installer, settings, Google Play services, the stock dialer, contacts, SMS, keyboards, launchers and others) and refuse to disable or uninstall them, whatever tier, flag or prompt is used. Other packages can still break a feature you rely on, which is why every change can be undone from its snapshot.
+The engine and the bridge check every package against the critical list (System UI, telephony, package installer, settings, Google Play services, and the stock home screen, phone, SMS and contacts apps and own keyboards of the brands the rules cover) and refuse to disable or uninstall them, whatever tier, flag or prompt is used. They also skip whatever app the phone uses at the moment as home screen, keyboard, phone app or SMS app. Other packages can still break a feature you rely on, which is why every change can be undone from its snapshot.
+
+### Can every change be undone?
+A disable is undone with `pm enable`, and an uninstall of a system app with `cmd package install-existing`. The tool does not uninstall a package that is not a system app, because no command would bring it back; it can disable such a package. `--restore` puts back a whole snapshot and `--restore --package <pkg>` one package.
 
 ### Will my phone be faster or the battery last longer?
 Disabling preinstalled apps stops their background services, which frees memory and reduces background battery and data use. The gain depends on the phone and on what was running; this project does not publish measurements.
@@ -246,7 +299,7 @@ Disabling preinstalled apps stops their background services, which frees memory 
 No user files are touched. `pm disable-user` keeps the app and its data. `pm uninstall -k` removes the app for one user but keeps its data and cache directories, so a restored app comes back with its data. Shared storage such as photos and downloads is not affected by either command.
 
 ### Which Android versions work?
-The code has no Android version check, and this project does not publish a list of tested versions. It needs USB debugging; wireless debugging and QR pairing need Android 11 or newer.
+The code has no Android version check, and this project does not publish a list of tested versions. It needs USB debugging; wireless debugging and QR pairing need Android 11 or newer. When a phone refuses to uninstall system apps over adb (reported for Android 17), the tool stops the run and says to disable them instead.
 
 ### Does the web app have a dry run?
 No. Dry run is a CLI flag (`--dry-run`). The web app shows a confirmation dialog listing every package before each change.
