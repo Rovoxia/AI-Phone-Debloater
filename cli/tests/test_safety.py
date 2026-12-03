@@ -147,6 +147,9 @@ class TestWebAppCopy(unittest.TestCase):
             "return uninstallOff() || (systemApps?.has(pkg) ? '' : NOT_SYSTEM_APP);",
             "if (action !== 'enable' || noInstallExisting(device)) {",
             "const packages = noInstallExisting(device) ? named.filter((pkg) => !before.has(pkg)) : named;",
+            # The page: an answer to the confirmation is for the packages that the dialog showed. A request for a
+            # run is dropped while a confirmation waits for its answer, or for the `close` event that acts on it.
+            "if (busy || pending || phoneTrouble() || !device || chosen.length === 0) return;",
         ):
             self.assertIn(line, source)
 

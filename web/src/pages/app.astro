@@ -2957,7 +2957,10 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // Single entry point for the batch button and the per-row buttons. It only opens the confirm
     // dialog: the run itself starts from the dialog's `close` listener in wire().
     function requestRun(chosen: string[], action: Action) {
-      if (busy || phoneTrouble() || !device || chosen.length === 0) return;
+      // `pending` is set while a confirmation is open, and after its answer until the dialog's
+      // `close` event has come. A request in that time is dropped: it would replace the packages
+      // that the answer was given for.
+      if (busy || pending || phoneTrouble() || !device || chosen.length === 0) return;
       const refused = action === 'enable' ? '' : whyNoChange();
       if (refused) {
         log('BLOCKED', `Nothing was changed. ${refused}`);
