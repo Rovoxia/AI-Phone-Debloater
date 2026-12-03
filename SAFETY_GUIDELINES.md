@@ -63,6 +63,7 @@ This is why debloating via `pm uninstall -k --user 0` needs no root and can be u
 - Because `/system` is read-only, the APK itself usually remains on disk; only the user-level registration is dropped.
 - **Reversible for system apps.** Reinstall for user 0 and data is still there thanks to `-k`.
 - **System apps only.** For a package that `pm list packages -s` does not list, restore could not undo an uninstall. The engine, the bridge and the web app skip such a package and say why: disable it instead, or uninstall it on the phone. If the phone lists no system app at all, they take the answer as failed and uninstall nothing.
+- **Android 8.0 or newer only.** A phone that reports an SDK level below 26 (Android 7.1 or older) has no `install-existing`, so restore could not undo an uninstall there. The engine, the bridge and the web app uninstall nothing on such a phone: disable instead.
 
 ### Why apps can be "uninstalled" without root
 
@@ -181,7 +182,7 @@ python cli/src/debloat_engine.py --restore --pick
 
 ### Rollback command
 
-The engine provides `python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>` to put each package of a snapshot back to the state the snapshot recorded, without a factory reset. Every debloat action recommended by an AI agent must be reversible using this path.
+The engine provides `python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>` to put each package of a snapshot back, without a factory reset. Every debloat action recommended by an AI agent must be reversible using this path.
 
 If a package broke something, restore it first. Then report it with the form [A package broke something](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_broke_something.yml), so the rule for that package can be corrected. Leave out the phone's serial number.
 

@@ -76,7 +76,7 @@ From the interactive menu:
 - Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those; the text under the list says what stops working without the highlighted app, when its rule says so, and then what the app is).
 - Press **`6`** to **Export for AI** (writes a Markdown device profile for Claude, ChatGPT, or Cursor, without the phone's serial number).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
-- Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores every app in the snapshot to the state it recorded, or untick the apps to leave as they are).
+- Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores every app in the snapshot, or untick the apps to leave as they are).
 - Press **`9`** to **Pick Packages to Restore** (lists the apps that are disabled or uninstalled; tick the ones to bring back, then confirm the list).
 - Press **`w`** to **Connect via Wireless ADB (Wi-Fi)** (debloat without USB cable).
 

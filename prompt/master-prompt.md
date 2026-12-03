@@ -149,7 +149,7 @@ adb shell pm enable --user 0 <package>                      # turns a disabled p
 
 ## Raw ADB mode (no engine)
 
-Use this only when the engine cannot run. You are now the safety check, so make the engine's checks yourself: act only on packages that have a rule, compare every package with `critical-do-not-touch.json`, never change an app the phone has in use, and uninstall system apps only.
+Use this only when the engine cannot run. You are now the safety check, so make the engine's checks yourself: act only on packages that have a rule, compare every package with `critical-do-not-touch.json`, never change an app the phone has in use, uninstall system apps only, and uninstall nothing on Android 7.1 or older (`getprop ro.build.version.sdk` below 26), where an uninstall cannot be undone.
 
 ```bash
 # Profile

@@ -132,7 +132,7 @@ Restore the newest snapshot for the connected phone:
 python cli/src/debloat_engine.py --restore
 ```
 
-A restore puts each package back in the state the snapshot recorded. An app that was already off before you started stays off.
+A restore puts each package of the snapshot back. It does not turn on an app that was already off before you started; if the run uninstalled such an app, Android can bring it back turned on.
 
 To pick an older snapshot, list them and pass a name. Listing needs no phone.
 

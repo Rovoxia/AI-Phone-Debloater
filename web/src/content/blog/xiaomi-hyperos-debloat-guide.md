@@ -101,7 +101,7 @@ By default every package in the plan is disabled with `pm disable-user`, which i
 python cli/src/debloat_engine.py --restore
 ```
 
-With no file name, `--restore` uses the newest snapshot for the connected phone. `--list-snapshots` shows the others, and you can pass one by name. A restore puts each package back in its recorded state.
+With no file name, `--restore` uses the newest snapshot for the connected phone. `--list-snapshots` shows the others, and you can pass one by name. A restore puts each package of the snapshot back.
 
 A system update can switch some packages back on. If that happens, run the dry run again and see what it lists.
 

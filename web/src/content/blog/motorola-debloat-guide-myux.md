@@ -112,7 +112,7 @@ You can also use the [web app](/app) in a Chromium browser. It asks before every
 python cli/src/debloat_engine.py --restore
 ```
 
-This restores the newest snapshot for the connected phone. Each package goes back to the state it was in before the run. To choose another snapshot, run `--list-snapshots` and pass its name to `--restore`.
+This restores the newest snapshot for the connected phone. A restore puts each package of the snapshot back. To choose another snapshot, run `--list-snapshots` and pass its name to `--restore`.
 
 A factory reset switches every preinstalled app back on, and a system update can switch some back on.
 
