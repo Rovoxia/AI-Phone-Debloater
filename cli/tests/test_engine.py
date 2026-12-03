@@ -450,7 +450,8 @@ class TestGuards(EngineTestCase):
         refused = "Error: java.lang.SecurityException: Shell does not have permission to access user 0\n"
         for (rc, out, err), listed in (((0, f"WARNING: linker: error: unused DT entry\npackage:{BLOAT}\n", ""), [BLOAT]),  # a warning, then the list
                                        ((0, refused, ""), None), ((0, "", refused), None),
-                                       ((1, f"package:{BLOAT}\n", ""), None)):  # a command that failed, whatever it printed
+                                       ((1, f"package:{BLOAT}\n", ""), None),  # a command that failed, whatever it printed
+                                       ((1, f"package:{BLOAT}\n", "error: closed\n"), None)):  # its error text comes first
             with self.subTest(rc=rc, out=out, err=err), patch.object(eng, "run_cmd", return_value=(rc, out, err)):
                 if listed is not None:
                     self.assertEqual(adb.pm_list_packages(), listed)

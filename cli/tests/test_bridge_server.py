@@ -890,13 +890,17 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             self.assertEqual(ctx.exception.headers.get("Vary"), "Origin")
 
     def test_url_encoded_serial_decoded(self):
-        """A Wi-Fi serial sent as ip%3Aport reaches adb as ip:port."""
-        props = lambda args, *_rest, **_named: (0, "25\n" if args[-1] == "ro.build.version.sdk" else "Pixel\n", "")
+        """A Wi-Fi serial sent as ip%3Aport reaches adb as ip:port, and each field holds the phone's answer for its own property."""
+        answers = {"ro.product.manufacturer": "Google", "ro.product.model": "Pixel", "ro.build.version.release": "7.1.1",
+                   "ro.build.version.sdk": "25"}
+        props = lambda args, *_rest, **_named: (0, answers[args[-1]] + "\n", "")
         with mock.patch.object(bridge_server, "run_adb", side_effect=props) as run_adb, \
                 urllib.request.urlopen(urllib.request.Request(
                     f"http://127.0.0.1:{self.port}/device?serial=192.168.1.5%3A5555", headers=self.auth)) as resp:
             data = json.loads(resp.read())
-            self.assertEqual((data["serial"], data["model"], data["sdkVersion"]), ("192.168.1.5:5555", "Pixel", "25"))  # the page's Android 7.1 rule reads the SDK level
+            # The page loads the rules of the manufacturer, and its Android 7.1 rule reads the SDK level.
+            self.assertEqual([data[field] for field in ("serial", "manufacturer", "model", "androidVersion", "sdkVersion")],
+                             ["192.168.1.5:5555", "Google", "Pixel", "7.1.1", "25"])
         self.assertEqual(run_adb.call_args.kwargs["serial"], "192.168.1.5:5555")
 
     def test_non_dict_body_rejected(self):
@@ -1225,6 +1229,13 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         self._phone(change=lambda cmd: (1, "Failure [x]\n", warning + "\n"))
         status, data = self._post("/restore", {"serial": "S1", "packages": ["com.sys.one"]})
         self.assertEqual((status, data["results"]), (200, [{"package": "com.sys.one", "status": "failed", "output": f"{warning}\nFailure [x]"}]))
+
+    def test_change_that_worked_answers_with_what_the_phone_said_not_with_a_warning(self):
+        said = "Package com.sys.one new state: disabled-user"
+        self._phone(change=lambda cmd: (0, said + "\n", "WARNING: linker: libfoo.so has text relocations\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("disable", ["com.sys.one"], tmp)
+        self.assertEqual(data["results"], [{"package": "com.sys.one", "status": "success", "output": said}])
 
     def test_lost_phone_stops_execute_and_restore(self):
         self._phone(change=lambda cmd: (1, "", "adb: device 'S1' not found"))

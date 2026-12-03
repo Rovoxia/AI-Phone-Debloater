@@ -121,19 +121,26 @@ class TestWebAppCopy(unittest.TestCase):
         source = " ".join((web / "lib" / "webadb.ts").read_text(encoding="utf-8").split()
                           + (web / "pages" / "app.astro").read_text(encoding="utf-8").split())
         for line in (
-            # WebUSB client: the reasons and their order, the system apps, the critical packages, the early stop.
+            # WebUSB client: the questions before a change, the reasons and their order, the skip, the critical packages,
+            # the early stop.
+            "if (action !== 'enable') { inUse = await this.run(IN_USE_SCRIPT).then((res) => parseInUse(res.output), () => null);",
+            "system = new Set(await this.listSystemPackages());",
             "const tooOld = action === 'uninstall' && noInstallExisting(this.currentDevice);",
             "const reason = role ? `In use as the phone's ${role}.` : system && !system.has(pkg) ? NOT_SYSTEM_APP : tooOld ? NO_INSTALL_EXISTING : '';",
             "this.pmList('pm list packages -s -u --user 0')",
             "if (system.size === 0) throw new Error('Nothing was changed: the phone did not say which apps are system apps.');",
+            "if (reason) { results.push({ package: pkg, status: 'skipped_protected', output: reason });",
+            "} else if (stopped || signal?.aborted) {",
             "if ((action === 'disable' || action === 'uninstall') && CRITICAL_PACKAGES.has(pkg)) {",
             "if (result.status === 'failed' && /only root can delete system app/i.test(result.output)) stopped = UNINSTALL_REFUSED;",
             # Its commands. A release without install-existing gets `pm enable` alone.
             "action === 'disable' ? `pm disable-user --user 0 ${pkg}` : `pm uninstall -k --user 0 ${pkg}`",
             "if (!noInstallExisting(this.currentDevice)) steps.push(await this.run(`cmd package install-existing --user 0 ${pkg}`));",
             "if (enable) steps.push(await this.run(`pm enable --user 0 ${pkg}`));",
-            # The page: no Uninstall on such a release, no /restore call, and no result for a package that gets no command.
+            # The page: no Uninstall on such a release or of a package that is no system app, no /restore call on such a
+            # release, and no result for a package that gets no command.
             "if (noInstallExisting(device)) return NO_INSTALL_EXISTING;",
+            "return uninstallOff() || (systemApps?.has(pkg) ? '' : NOT_SYSTEM_APP);",
             "if (action !== 'enable' || noInstallExisting(device)) {",
             "const packages = noInstallExisting(device) ? named.filter((pkg) => !before.has(pkg)) : named;",
         ):

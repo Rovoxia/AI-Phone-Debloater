@@ -2816,7 +2816,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // restore put a package back whose state only the phone knows. False when they could not be
     // read, which the log then says, or the page moved on meanwhile: to another phone, or to a
     // run (see `runs`).
-    async function rereadPackages(): Promise<boolean> {
+    // `quiet`: a read that failed is noted in the activity log only, and the line before it stays on screen.
+    async function rereadPackages(quiet = false): Promise<boolean> {
       if (!device) return false;
       const id = workspaceId;
       const run = runs;
@@ -2831,7 +2832,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         return true;
       } catch {
         if (workspaceId === id && runs === run) {
-          log('ERROR', 'The package lists could not be read again. The table may show a state that the phone no longer has: disconnect and connect again to see it.');
+          log('ERROR', 'The package lists could not be read again. The table may show a state that the phone no longer has: disconnect and connect again to see it.', quiet);
         }
         return false;
       }
@@ -2867,8 +2868,10 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       if (!origin.viaBridge || (error.code !== 'request_timeout' && error.code !== 'bridge_unreachable')) {
         log('ERROR', error.message);
         // An error answer does not say that nothing was changed: a restore is two requests, and the
-        // first may have put packages back before the second was refused.
-        if (origin.viaBridge && here) await rereadPackages();
+        // first may have put packages back before the second was refused. The reason of the refusal
+        // stays on screen when that read fails too: alone, the line of a failed read would read as
+        // if the run had been made.
+        if (origin.viaBridge && here) await rereadPackages(true);
         return;
       }
       log('ERROR', `The result of this ${verb.toLowerCase()} is unknown. ${error.message} The phone may have been changed.${here ? ' Reading its package lists again.' : ''}`);

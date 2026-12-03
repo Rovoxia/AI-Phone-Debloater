@@ -326,8 +326,8 @@ export class WebAdbClient {
     let inUse: Map<string, string> | null = new Map();
     let system: Set<string> | null = null;
     const tooOld = action === 'uninstall' && noInstallExisting(this.currentDevice);
+    // A shell call that fails is no answer either.
     if (action !== 'enable') {
-      // A shell call that fails is no answer either.
       inUse = await this.run(IN_USE_SCRIPT).then((res) => parseInUse(res.output), () => null);
       if (!inUse) {
         throw new Error('Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed.');
