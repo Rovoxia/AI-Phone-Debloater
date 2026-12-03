@@ -332,11 +332,14 @@ const isCurrent = (href: string) => (href === '/' ? path === '/' : path === href
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
   const systemScheme = (): string => (prefersDark.matches ? 'dark' : 'light');
   // The browser chrome has one colour for each scheme of the OS. A pinned scheme gives its own
-  // colour to both, so the chrome is in step with the theme the page shows.
+  // colour to both, so the chrome is in step with the theme the page shows. The scheme of a meta
+  // is read from its `media` attribute, not from the property of that name: a browser without the
+  // property (before Chrome 93, Firefox 106, Safari 15) would stop this script at that read, and
+  // the menu below would not work.
   const chromeColours = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map((meta) => ({
     meta,
     colour: meta.content,
-    scheme: meta.media.includes('dark') ? 'dark' : 'light',
+    scheme: meta.getAttribute('media')?.includes('dark') ? 'dark' : 'light',
   }));
 
   function applyScheme(value: string | null): void {
