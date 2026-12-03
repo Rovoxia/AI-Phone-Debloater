@@ -855,9 +855,13 @@
     font-weight: 500;
   }
 
-  /* Drawn in place of the visually hidden ": " between "Tier 1" and the name. */
+  /* Drawn in place of the visually hidden ": " between "Tier 1" and the name. The second `content`
+     gives the dot an empty text alternative, so a screen reader does not read it; a browser
+     without that syntax keeps the first. The same holds for the other two separators
+     (.table-stack and .breadcrumb). */
   .tier-name::before {
     content: "\00b7";
+    content: "\00b7" / "";
     margin-right: 0.375em;
     opacity: 0.7;
   }
@@ -1051,6 +1055,7 @@
 
     .table-stack td:nth-child(3)::before {
       content: "\00b7";
+      content: "\00b7" / "";
       margin: 0 0.5em 0 0.25em;
     }
 
@@ -1308,6 +1313,7 @@
 
   .breadcrumb li + li::before {
     content: "/";
+    content: "/" / "";
     color: var(--color-line-control);
   }
 
@@ -1491,13 +1497,18 @@
   /* ---- Dialog ---------------------------------------------------------- */
 
   /* <dialog class="dialog" aria-labelledby="t"><div class="dialog-head"><h2 id="t" class="h3">..</h2></div>
-     <div class="dialog-body">..</div><div class="dialog-foot">buttons</div></dialog>, opened with showModal(). */
+     <div class="dialog-body">..</div><div class="dialog-foot">buttons</div></dialog>, opened with showModal().
+     `overscroll-behavior` keeps a scroll in the dialog, or on its backdrop, from moving the page
+     behind. The backdrop needs `overflow: hidden` for that: only a scroll container obeys the
+     property. A browser that does not apply it to a box with nothing to scroll (Safari) scrolls
+     the page as before. */
   .dialog {
     width: min(32rem, calc(100vw - 2 * var(--spacing-gutter)));
     max-height: calc(100dvh - 2rem);
     margin: auto;
     padding: 0;
     overflow: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--color-line-strong);
     border-radius: var(--radius-box);
     background-color: var(--color-surface);
@@ -1506,6 +1517,8 @@
   }
 
   .dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
     background-color: rgb(2 6 23 / 0.6);
   }
 
@@ -1781,12 +1794,21 @@ main:focus-visible {
   outline: none;
 }
 
-/* Forced colours (Windows high contrast): gradient text is ordinary text in the system colour. */
+/* Forced colours (Windows high contrast): gradient text is ordinary text in the system colour.
+   The browser repaints author colours and removes shadows there, so a pressed chip would look
+   like the others. It gets a thick border, with less padding so that its size does not change.
+   Its text and fill stay as the browser sets them: readable in every contrast theme. */
 @media (forced-colors: active) {
   .text-gradient {
     background-image: none;
     color: CanvasText;
     -webkit-text-fill-color: currentColor;
+  }
+
+  .chip[aria-pressed="true"],
+  .chip[aria-current] {
+    border-width: 3px;
+    padding-inline: calc(0.75rem - 2px);
   }
 }
 

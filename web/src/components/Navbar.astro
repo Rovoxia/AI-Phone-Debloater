@@ -292,6 +292,22 @@ const isCurrent = (href: string) => (href === '/' ? path === '/' : path === href
     background-color: var(--color-accent);
   }
 
+  /* Forced colours (Windows high contrast): the browser repaints an author colour and removes a
+     gradient, so both current-page bars would vanish. A system colour stays. The desktop bar is
+     thicker there and moves up: on the header's border line, which the browser repaints too, it
+     is hard to see. */
+  @media (forced-colors: active) {
+    .nav-link[aria-current="page"]::after,
+    .mobile-link[aria-current="page"]::before {
+      background-color: LinkText;
+    }
+
+    .nav-link[aria-current="page"]::after {
+      bottom: 0.5rem;
+      height: 3px;
+    }
+  }
+
   @container site-header (min-width: 48rem) {
     .desktop-nav {
       display: block;

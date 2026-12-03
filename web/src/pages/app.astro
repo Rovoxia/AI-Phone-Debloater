@@ -306,6 +306,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                         class="input"
                         type="text"
                         required
+                        aria-invalid="false"
                         autocomplete="off"
                         autocapitalize="none"
                         spellcheck="false"
@@ -326,6 +327,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                         inputmode="numeric"
                         pattern="[0-9]*"
                         required
+                        aria-invalid="false"
                         autocomplete="off"
                         maxlength="5"
                         data-kind="port"
@@ -343,6 +345,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                         inputmode="numeric"
                         pattern="[0-9 ]*"
                         required
+                        aria-invalid="false"
                         autocomplete="off"
                         maxlength="7"
                         data-kind="code"
@@ -373,6 +376,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                         class="input"
                         type="text"
                         required
+                        aria-invalid="false"
                         autocomplete="off"
                         autocapitalize="none"
                         spellcheck="false"
@@ -393,6 +397,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                         inputmode="numeric"
                         pattern="[0-9]*"
                         required
+                        aria-invalid="false"
                         autocomplete="off"
                         maxlength="5"
                         data-kind="port"
@@ -1175,6 +1180,11 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
     }
 
+    // The text the live region (#live) has now. VoiceOver does not read a text equal to the one
+    // before it from the same region, so a repeated message ("Copied the command.") gets a
+    // no-break space at its end. That makes it a new text, and the space is not read aloud.
+    let lastLive = '';
+
     // Every message goes to the activity log. Unless `quiet`, it also becomes the status line and
     // the text of the live region (#live). Per-package lines are quiet; the run summary that
     // follows them is not.
@@ -1194,7 +1204,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       $('term-count').textContent = `(${logs.length})`;
       if (quiet) return;
       showStatus(level, message);
-      $('live').textContent = message;
+      lastLive = message === lastLive ? `${message}\u00A0` : message;
+      $('live').textContent = lastLive;
     }
 
     // The connection error is the message line of the device panel.
@@ -2136,6 +2147,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 
     // Shows or clears the error of one field. The message is named in aria-describedby only while
     // it is shown, so a screen reader reads it with the field and never reads a hidden one.
+    // aria-invalid is "false" and never absent: without the attribute, Firefox and Safari report
+    // an empty required field as invalid before the user has typed anything.
     function fieldError(input: HTMLInputElement, message: string) {
       const error = $(input.dataset.error ?? '');
       error.textContent = message;
@@ -2144,7 +2157,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         input.setAttribute('aria-invalid', 'true');
         input.setAttribute('aria-describedby', error.id);
       } else {
-        input.removeAttribute('aria-invalid');
+        input.setAttribute('aria-invalid', 'false');
         input.removeAttribute('aria-describedby');
       }
     }
@@ -2163,7 +2176,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       const port = $<HTMLInputElement>(input.dataset.port ?? '');
       input.value = both.host;
       port.value = both.port;
-      if (port.hasAttribute('aria-invalid')) checkField(port);
+      if (port.getAttribute('aria-invalid') === 'true') checkField(port);
     }
 
     // Every field of a Wi-Fi form. The first wrong one takes the keyboard focus.
@@ -3187,7 +3200,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         });
         input.addEventListener('input', (event) => {
           if ((event as InputEvent).inputType === 'insertFromPaste') splitAddress(input);
-          if (input.hasAttribute('aria-invalid')) checkField(input);
+          if (input.getAttribute('aria-invalid') === 'true') checkField(input);
         });
       });
 

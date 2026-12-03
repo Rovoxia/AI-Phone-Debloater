@@ -57,6 +57,10 @@ if ((text === undefined) === (from === undefined)) {
   status.setAttribute('aria-live', 'polite');
   if (buttons.length > 0) document.body.append(status);
   let statusTimer = 0;
+  // The last text of the status line. VoiceOver does not read a text equal to the one before it
+  // from the same region, also when the region was emptied in between. A repeat gets a no-break
+  // space at its end: that makes it a new text, and the space is not read aloud.
+  let lastMessage = '';
 
   function textFor(button: HTMLButtonElement): string {
     const source = button.dataset.copyFrom;
@@ -106,9 +110,11 @@ if ((text === undefined) === (from === undefined)) {
       // Keep the button's width while the shorter label shows, so its neighbours do not move.
       button.style.setProperty('min-width', `${button.offsetWidth}px`);
       if (label) label.textContent = copied ? 'Copied' : 'Copy failed';
-      status.textContent = copied
+      const message = copied
         ? (button.dataset.copyAnnounce ?? 'Copied to the clipboard.')
         : 'Copy failed. Select the text and copy it by hand.';
+      lastMessage = message === lastMessage ? `${message}\u00A0` : message;
+      status.textContent = lastMessage;
 
       window.clearTimeout(resetTimer);
       resetTimer = window.setTimeout(() => {
