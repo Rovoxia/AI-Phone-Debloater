@@ -3409,6 +3409,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 
       // Snapshots dialog. Everything outside an open modal dialog is inert, the live region
       // included, so that region moves into the dialog while it is open and back when it closes.
+      // The `close` event comes later than the closing. When the dialog was opened again in that
+      // time, the region stays in it.
       const openSnaps = () => {
         if (snapsDialog.open) return;
         renderSnapshots();
@@ -3418,7 +3420,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       };
       document.querySelectorAll('[data-open-snapshots]').forEach((btn) => btn.addEventListener('click', openSnaps));
       $('snaps-close').addEventListener('click', () => snapsDialog.close());
-      snapsDialog.addEventListener('close', () => $('dock').append($('live')));
+      snapsDialog.addEventListener('close', () => {
+        if (!snapsDialog.open) $('dock').append($('live'));
+      });
 
       ($('snap-import') as HTMLInputElement).addEventListener('change', async (event) => {
         const input = event.target as HTMLInputElement;
