@@ -155,7 +155,11 @@ export default defineConfig({
         "connect-src 'self' http://127.0.0.1:53123",
         "object-src 'none'",
         "base-uri 'self'",
-        "form-action 'self'"
+        "form-action 'self'",
+        // Trusted Types. A string that a script gives to innerHTML, document.write or another
+        // sink that makes markup or script from text throws a TypeError. No script of the site
+        // uses such a sink: build nodes with createElement and textContent, or clone a <template>.
+        "require-trusted-types-for 'script'"
       ],
       scriptDirective: {
         resources: ["'self'"],

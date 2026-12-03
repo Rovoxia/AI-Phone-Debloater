@@ -6,11 +6,17 @@
 #
 # Do not set Content-Type or Content-Disposition here: /run.sh, /run.ps1, /bridge.sh,
 # /bridge.ps1 and /prompt.md are piped into a shell (curl | bash, irm | iex).
+#
+# Cross-Origin-Opener-Policy: a page of another site that opens this one keeps no handle to the
+# window, so it cannot send that window to another address later. Permissions-Policy switches off
+# three features that no page uses. Do not list usb there: /app needs WebUSB.
 /*
   Content-Security-Policy: frame-ancestors 'none'
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Permissions-Policy: camera=(), geolocation=(), microphone=()
 
 # Files under /_astro/ (CSS, JS, fonts) carry a content hash in their name, so a changed file
 # always gets a new URL and the old one can be cached for a year.

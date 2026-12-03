@@ -121,6 +121,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Security
 
 - CLI: a property that the phone reports, such as the model and the manufacturer, loses its control characters where it is read: the `Connected:` line, the connection menus, the titles of the pick lists and the exports show `?` in their place. So does what a snapshot file says, where snapshots are listed or restored. A `pm list packages` line that is not one valid package name is dropped. Before, a model name could send escape sequences to the terminal, and a line that was no package name was listed and exported as one. The text of a failed command is still printed as the phone gave it
+- Site: the Content-Security-Policy enforces Trusted Types (`require-trusted-types-for 'script'`). A script that gives a string to `innerHTML`, `document.write` or a similar sink fails in a browser that knows the directive. No script of the site does that, and the directive keeps it so
+- Site: `Cross-Origin-Opener-Policy: same-origin-allow-popups` and `Permissions-Policy: camera=(), geolocation=(), microphone=()` are sent with every response (`web/public/_headers`, `web/nginx.conf`). A page of another site that opens this one keeps no handle to its window, and the three features, which no page uses, are off
 
 ## [1.3.0] - 2026-11-23
 

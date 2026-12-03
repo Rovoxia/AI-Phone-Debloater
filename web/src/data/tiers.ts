@@ -195,8 +195,10 @@ export interface TierBadgeOptions {
 const spriteId = (id: TierId): string => `tier-icon-${id}`;
 
 /**
- * The tier badge markup, as a string. Server-side, use <TierBadge tier={n} /> (it calls this).
- * In a client script, assign the result to innerHTML: it contains no user data.
+ * The tier badge markup, as a string, for the build only: use <TierBadge tier={n} /> (it calls
+ * this). A client script cannot give the string to innerHTML, because the Content-Security-Policy
+ * enforces Trusted Types (astro.config.mjs). It clones a <template> that the build wrote, as
+ * app.astro does.
  *
  * The text is always "Tier 1: Safe". The ": " is real text for screen readers, textContent and
  * copy/paste; it is visually hidden, and the full badge draws a middle dot in its place (CSS,
