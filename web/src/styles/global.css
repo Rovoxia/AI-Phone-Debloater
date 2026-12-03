@@ -1498,17 +1498,15 @@
 
   /* <dialog class="dialog" aria-labelledby="t"><div class="dialog-head"><h2 id="t" class="h3">..</h2></div>
      <div class="dialog-body">..</div><div class="dialog-foot">buttons</div></dialog>, opened with showModal().
-     `overscroll-behavior` keeps a scroll in the dialog, or on its backdrop, from moving the page
-     behind. The backdrop needs `overflow: hidden` for that: only a scroll container obeys the
-     property. A browser that does not apply it to a box with nothing to scroll (Safari) scrolls
-     the page as before. */
+     Do not give the dialog or its backdrop `overscroll-behavior: contain` to keep the page behind
+     from scrolling. In Chromium (measured in 153 and 158) a view that is zoomed with two fingers
+     then no longer moves with one finger or the wheel while a dialog is open. */
   .dialog {
     width: min(32rem, calc(100vw - 2 * var(--spacing-gutter)));
     max-height: calc(100dvh - 2rem);
     margin: auto;
     padding: 0;
     overflow: auto;
-    overscroll-behavior: contain;
     border: 1px solid var(--color-line-strong);
     border-radius: var(--radius-box);
     background-color: var(--color-surface);
@@ -1517,8 +1515,6 @@
   }
 
   .dialog::backdrop {
-    overflow: hidden;
-    overscroll-behavior: contain;
     background-color: rgb(2 6 23 / 0.6);
   }
 
