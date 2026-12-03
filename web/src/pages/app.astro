@@ -832,8 +832,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       <p>
         A snapshot is saved in this browser before every change that starts from the package table. Restore puts the
         listed packages back for user 0 and enables them again. A package that was already disabled before the
-        snapshot is put back but not enabled; if it was uninstalled since, Android can bring it back enabled. Import
-        JSON also reads the snapshot files that the command-line tool and the local bridge save in
+        snapshot is put back but not enabled; if it was uninstalled since, Android can bring it back enabled. On
+        Android 7.1 or older, Restore only enables, and such a package is left as it is. Import JSON also reads the
+        snapshot files that the command-line tool and the local bridge save in
         <code class="code">~/AiPhoneDebloater/backups/</code>.
       </p>
       <div class="mt-3 flex flex-wrap items-center gap-3">
