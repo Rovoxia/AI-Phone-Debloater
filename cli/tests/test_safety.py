@@ -90,16 +90,17 @@ class TestWebAppCopy(unittest.TestCase):
     """The web app applies the same guards over WebUSB, in TypeScript, so it has its own copy of the texts and of
     the in-use question. Its source must hold each of them as the command-line tool and the bridge have it."""
 
+    NO_ANSWER = "Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed."
+
     def test_web_app_has_the_same_texts_and_asks_the_same_question(self):
         root = TEST_DIR.parents[1]
         page = (root / "web" / "src" / "lib" / "webadb.ts").read_text(encoding="utf-8")
         engine = (CLI_SRC / "debloat_engine.py").read_text(encoding="utf-8")
         bridge = (CLI_SRC / "bridge_server.py").read_text(encoding="utf-8")
-        no_answer = "Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed."
         not_attempted = "Not attempted: the run stopped."
-        self.assertIn(no_answer, engine)
+        self.assertIn(self.NO_ANSWER, engine)
         self.assertIn(not_attempted, bridge)
-        wanted = [safety.NOT_SYSTEM_APP, safety.NO_INSTALL_EXISTING, safety.UNINSTALL_REFUSED, no_answer, not_attempted,
+        wanted = [safety.NOT_SYSTEM_APP, safety.NO_INSTALL_EXISTING, safety.UNINSTALL_REFUSED, self.NO_ANSWER, not_attempted,
                   f"Number(device?.sdkVersion || NaN) < {safety._INSTALL_EXISTING_SDK};",  # the release that refuses every uninstall
                   # The question: each role with its query for user 0, a marker before each and one after the last.
                   *(f"['{role}', '{query.format(user=0)}']" for role, query in safety._IN_USE_QUERIES),
@@ -121,9 +122,10 @@ class TestWebAppCopy(unittest.TestCase):
         source = " ".join((web / "lib" / "webadb.ts").read_text(encoding="utf-8").split()
                           + (web / "pages" / "app.astro").read_text(encoding="utf-8").split())
         for line in (
-            # WebUSB client: the questions before a change, the reasons and their order, the skip, the critical packages,
-            # the early stop.
+            # WebUSB client: the questions before a change and the end of a run without an answer, the reasons and
+            # their order, the skip, the critical packages, the early stop.
             "if (action !== 'enable') { inUse = await this.run(IN_USE_SCRIPT).then((res) => parseInUse(res.output), () => null);",
+            f"if (!inUse) {{ throw new Error('{self.NO_ANSWER}'); }}",
             "system = new Set(await this.listSystemPackages());",
             "const tooOld = action === 'uninstall' && noInstallExisting(this.currentDevice);",
             "const reason = role ? `In use as the phone's ${role}.` : system && !system.has(pkg) ? NOT_SYSTEM_APP : tooOld ? NO_INSTALL_EXISTING : '';",
@@ -137,8 +139,10 @@ class TestWebAppCopy(unittest.TestCase):
             "action === 'disable' ? `pm disable-user --user 0 ${pkg}` : `pm uninstall -k --user 0 ${pkg}`",
             "if (!noInstallExisting(this.currentDevice)) steps.push(await this.run(`cmd package install-existing --user 0 ${pkg}`));",
             "if (enable) steps.push(await this.run(`pm enable --user 0 ${pkg}`));",
-            # The page: no Uninstall on such a release or of a package that is no system app, no /restore call on such a
-            # release, and no result for a package that gets no command.
+            # The page: no change through a bridge that applies no guards, no Uninstall on such a release or of a
+            # package that is no system app, no /restore call on such a release, and no result for a package that
+            # gets no command.
+            "return transport === 'bridge' && !session.has('execute.guards')",
             "if (noInstallExisting(device)) return NO_INSTALL_EXISTING;",
             "return uninstallOff() || (systemApps?.has(pkg) ? '' : NOT_SYSTEM_APP);",
             "if (action !== 'enable' || noInstallExisting(device)) {",

@@ -329,7 +329,7 @@ class TestSnapshots(EngineTestCase):
 
     def test_menu_restore_passes_over_a_snapshot_without_packages_on_enter(self):
         older = self.write_snapshot("snapshot_TestPhone_20251231_000000.json", "2025-12-31T00:00:00")
-        # No count in the file, as an old version wrote it: only a count of 0 says that there is nothing to restore.
+        # A file without a count (null here; a missing key reads the same): only a count of 0 says that there is nothing to restore.
         mine = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00", package_count=None)
         self.write_snapshot("snapshot_TestPhone_20260102_000000.json", "2026-01-02T00:00:00", package_count=0, packages=[])
         engine = self.make_engine()
