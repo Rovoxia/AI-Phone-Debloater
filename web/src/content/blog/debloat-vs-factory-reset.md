@@ -107,7 +107,7 @@ Or open the [web app](/app) in Chrome or Edge with the phone on a USB cable. It 
 2. To use an older snapshot, run `--list-snapshots` and pass the name you want to `--restore`.
 3. To bring back one app by hand, run `adb shell pm enable --user 0` followed by the package name. For an app that was uninstalled for your user, the command is `adb shell cmd package install-existing --user 0` followed by the package name.
 
-A restore puts each package back in the state it had before the change. There is no such step for a factory reset.
+A restore puts each package of the snapshot back. There is no such step for a factory reset.
 
 ## Where to go next
 
