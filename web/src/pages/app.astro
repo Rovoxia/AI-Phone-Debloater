@@ -769,7 +769,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 
   <!-- Confirmation. method="dialog": either button closes the dialog and its value becomes
        returnValue. The script acts only in the dialog's `close` event. -->
-  <dialog id="modal-confirm" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body confirm-left">
+  <dialog id="modal-confirm" class="dialog" closedby="any" aria-labelledby="confirm-title" aria-describedby="confirm-body confirm-left">
     <form method="dialog">
       <div class="dialog-head">
         <h2 id="confirm-title" class="h3">Confirm change</h2>
@@ -821,7 +821,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     </form>
   </dialog>
 
-  <dialog id="modal-snaps" class="dialog snaps-dialog" aria-labelledby="snaps-title">
+  <dialog id="modal-snaps" class="dialog snaps-dialog" closedby="any" aria-labelledby="snaps-title">
     <div class="dialog-head flex items-center justify-between gap-3 py-2">
       <h2 id="snaps-title" class="h3">Snapshots</h2>
       <button type="button" id="snaps-close" class="icon-btn" aria-label="Close snapshots">
@@ -3344,17 +3344,30 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         log('INFO', 'Stopping after the package in progress.');
       });
 
-      // Every way out of the dialog (either button, Esc, backdrop, a lost connection) ends here,
-      // and only the confirm button (#confirm-ok) sets returnValue to 'ok'.
+      // Every way out of the dialog (either button, Esc, a click outside, a lost connection) ends
+      // here, and only the confirm button (#confirm-ok) sets returnValue to 'ok'.
       confirmDialog.addEventListener('close', () => {
         const run = confirmDialog.returnValue === 'ok' ? pending : null;
         pending = null;
         confirmDialog.returnValue = '';
         if (run) void runPackages(run.packages, run.action);
       });
-      confirmDialog.addEventListener('click', (event) => {
-        if (event.target === confirmDialog) confirmDialog.close('cancel');
-      });
+
+      // A click outside closes the dialogs with closedby="any". A browser without that attribute
+      // (Safari) gets the same here: a press and a release that are both outside the dialog. The
+      // pointer position is tested and not the target, because the dialog is also the target of a
+      // click on its own padding.
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        const outside = (event: PointerEvent, dialog: HTMLDialogElement): boolean => {
+          const box = dialog.getBoundingClientRect();
+          return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+        };
+        for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[closedby="any"]')) {
+          let pressedOutside = false;
+          dialog.addEventListener('pointerdown', (event) => { pressedOutside = outside(event, dialog); });
+          dialog.addEventListener('pointerup', (event) => { if (pressedOutside && outside(event, dialog)) dialog.close(); });
+        }
+      }
 
       // Snapshots dialog. Everything outside an open modal dialog is inert, the live region
       // included, so that region moves into the dialog while it is open and back when it closes.
@@ -3367,9 +3380,6 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       };
       document.querySelectorAll('[data-open-snapshots]').forEach((btn) => btn.addEventListener('click', openSnaps));
       $('snaps-close').addEventListener('click', () => snapsDialog.close());
-      snapsDialog.addEventListener('click', (event) => {
-        if (event.target === snapsDialog) snapsDialog.close();
-      });
       snapsDialog.addEventListener('close', () => $('dock').append($('live')));
 
       ($('snap-import') as HTMLInputElement).addEventListener('change', async (event) => {

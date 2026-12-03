@@ -52,9 +52,9 @@ const isCurrent = (href: string) => (href === '/' ? path === '/' : path === href
     </nav>
 
     <div class="actions">
-      <button type="button" class="icon-btn" data-theme-toggle aria-pressed="false" aria-label="Dark theme">
-        <Icon name="moon" class="when-light" />
-        <Icon name="sun" class="when-dark" />
+      <button type="button" class="icon-btn" data-theme-toggle>
+        <Icon name="moon" label="Switch to dark theme" class="dark:hidden" />
+        <Icon name="sun" label="Switch to light theme" class="hidden dark:block" />
       </button>
       <button
         type="button"
@@ -227,15 +227,6 @@ const isCurrent = (href: string) => (href === '/' ? path === '/' : path === href
     margin-right: -0.5rem;
   }
 
-  .when-dark,
-  :global(.dark) .when-light {
-    display: none;
-  }
-
-  :global(.dark) .when-dark {
-    display: block;
-  }
-
   .when-open,
   .menu-toggle[aria-expanded="true"] .when-closed {
     display: none;
@@ -318,53 +309,53 @@ const isCurrent = (href: string) => (href === '/' ? path === '/' : path === href
 </style>
 
 <script>
-  // Theme toggle. The bootstrap script in SeoHead.astro reads localStorage "theme" ("light" or
-  // "dark") before first paint; this writes the same key.
-  const root = document.documentElement;
+  // Theme toggle. The page follows the OS until the visitor pins a scheme. The pin is kept in
+  // localStorage "theme" ("light" or "dark") and shown in <meta name="color-scheme">, which the
+  // style sheet reads (global.css). The bootstrap script in SeoHead.astro sets it before first paint.
+  const schemeMeta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')!;
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)');
+  const systemScheme = (): string => (prefersDark.matches ? 'dark' : 'light');
+  // The browser chrome has one colour for each scheme of the OS. A pinned scheme gives its own
+  // colour to both, so the chrome is in step with the theme the page shows.
+  const chromeColours = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map((meta) => ({
+    meta,
+    colour: meta.content,
+    scheme: meta.media.includes('dark') ? 'dark' : 'light',
+  }));
 
-  const storedTheme = (): string | null => {
-    try {
-      return localStorage.getItem('theme');
-    } catch {
-      return null;
+  function applyScheme(value: string | null): void {
+    const pinned = value === 'light' || value === 'dark' ? value : null;
+    schemeMeta.content = pinned ?? 'light dark';
+    for (const own of chromeColours) {
+      own.meta.content = (chromeColours.find((other) => other.scheme === pinned) ?? own).colour;
     }
-  };
-
-  function applyTheme(dark: boolean): void {
-    root.classList.toggle('dark', dark);
-    root.setAttribute('data-theme', dark ? 'dark' : 'light');
-    document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
-      button.setAttribute('aria-pressed', String(dark));
-    });
-    // Keep the browser chrome in step with the theme the page shows, not only with the OS.
-    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
-      meta.setAttribute('content', dark ? '#0b1120' : '#ffffff');
-    });
   }
 
-  applyTheme(root.classList.contains('dark'));
+  try {
+    applyScheme(localStorage.getItem('theme'));
+  } catch {
+    // Storage can be blocked: the page follows the OS.
+  }
 
   document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
     button.addEventListener('click', () => {
-      const dark = !root.classList.contains('dark');
-      applyTheme(dark);
+      const shown = schemeMeta.content === 'light dark' ? systemScheme() : schemeMeta.content;
+      const wanted = shown === 'dark' ? 'light' : 'dark';
+      // The scheme of the OS needs no pin: without one, the page follows the OS again.
+      const pinned = wanted === systemScheme() ? null : wanted;
+      applyScheme(pinned);
       try {
-        localStorage.setItem('theme', dark ? 'dark' : 'light');
+        if (pinned) localStorage.setItem('theme', pinned);
+        else localStorage.removeItem('theme');
       } catch {
         // Storage can be blocked; the choice then lasts for this page view only.
       }
     });
   });
 
-  // No stored choice: follow the OS when it changes.
-  prefersDark.addEventListener('change', (event) => {
-    if (!storedTheme()) applyTheme(event.matches);
-  });
-
   // A choice made in another tab.
   window.addEventListener('storage', (event) => {
-    if (event.key === 'theme') applyTheme(event.newValue ? event.newValue === 'dark' : prefersDark.matches);
+    if (event.key === 'theme') applyScheme(event.newValue);
   });
 
   // Mobile menu.

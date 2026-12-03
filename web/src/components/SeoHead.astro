@@ -90,6 +90,15 @@ const graph: JsonLdNode[] = noindex
 {noindex ? <meta name="robots" content="noindex, nofollow" /> : <link rel="canonical" href={canonical} />}
 
 <meta name="color-scheme" content="light dark" />
+<script is:inline>
+  // Theme bootstrap, before first paint. A scheme that the header toggle pinned (localStorage
+  // "theme": "light" or "dark") goes into the meta above, where global.css reads it. Without one
+  // the content stays "light dark" and the page follows the OS.
+  try {
+    const pinned = localStorage.getItem('theme');
+    if (pinned === 'light' || pinned === 'dark') document.querySelector('meta[name="color-scheme"]').content = pinned;
+  } catch {}
+</script>
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)" />
 <link rel="icon" href="/favicon.ico" sizes="48x48" />
@@ -129,19 +138,3 @@ const graph: JsonLdNode[] = noindex
 }
 
 {graph.length > 0 && <script type="application/ld+json" set:html={serializeJsonLd(graph)} />}
-
-<script is:inline>
-  // Theme bootstrap: runs before first paint so the page never flashes the wrong theme.
-  // A stored choice ("light" or "dark" under localStorage "theme", written by the header toggle)
-  // wins; otherwise the OS preference decides.
-  (function () {
-    var stored = null;
-    try {
-      stored = localStorage.getItem('theme');
-    } catch (e) {}
-    var dark = stored === 'dark' || (stored !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    var root = document.documentElement;
-    root.setAttribute('data-theme', dark ? 'dark' : 'light');
-    root.classList.toggle('dark', dark);
-  })();
-</script>
