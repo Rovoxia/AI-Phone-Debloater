@@ -245,6 +245,22 @@ class TestSnapshots(EngineTestCase):
                             device={"model": "OtherPhone", "serial": "SERIAL2"})
         self.assertEqual(self.make_engine().restore()["snapshot"], mine)
 
+    def test_restore_puts_a_package_back_for_the_user_of_the_snapshot(self):
+        path = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00", user=10)
+        put_back = [f"shell cmd package install-existing --user 10 {BLOAT}", f"shell pm enable --user 10 {BLOAT}"]
+        self.pm_lists[""] = ()  # not installed for that user
+        self.make_engine().restore(path)
+        self.assertIn(f"shell pm list packages --user 10 {BLOAT}", self.commands)  # asked by name, for that user
+        self.assertEqual(self.mutating(), put_back)
+        # A question without an answer does not say "installed": the package is put back all the same.
+        self.commands.clear()
+        with patch.object(eng, "run_cmd", side_effect=lambda cmd, **kwargs: (
+                (1, "", "error: closed") if "list" in cmd else self.fake_run_cmd(cmd, **kwargs))):
+            self.make_engine().restore(path)
+        self.assertEqual(self.mutating(), put_back)
+        with self.assertRaises(eng.DebloatError):
+            self.make_engine().adb.install_existing("no name; reboot")
+
     def test_old_snapshot_without_user_restores_user_zero(self):
         path = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00")
         self.make_engine(user=10).restore(path)
@@ -312,14 +328,16 @@ class TestSnapshots(EngineTestCase):
 
 
     def test_menu_restore_passes_over_a_snapshot_without_packages_on_enter(self):
-        mine = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00")
+        older = self.write_snapshot("snapshot_TestPhone_20251231_000000.json", "2025-12-31T00:00:00")
+        # No count in the file, as an old version wrote it: only a count of 0 says that there is nothing to restore.
+        mine = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00", package_count=None)
         self.write_snapshot("snapshot_TestPhone_20260102_000000.json", "2026-01-02T00:00:00", package_count=0, packages=[])
         engine = self.make_engine()
         engine.restore = MagicMock()
         with patch("builtins.input", side_effect=["", ""]), patch("sys.stdout", io.StringIO()):
             engine._interactive_restore()  # Enter for the snapshot, Enter in its checklist: the whole snapshot
-        engine.restore.assert_called_once_with(mine)
-        Path(mine).unlink()  # nothing else to take: the newest one is taken, and the user is told why nothing happens
+        engine.restore.assert_called_once_with(mine)  # the newest of the two that list a package
+        for path in (mine, older): Path(path).unlink()  # nothing else to take: the newest one is taken, and the user is told why nothing happens
         engine.restore.reset_mock()
         with patch("builtins.input", side_effect=[""]), patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()) as err:
             engine._interactive_restore()
@@ -337,6 +355,9 @@ class TestScanExportIsNoSnapshot(EngineTestCase):
         self.assertEqual(str(ctx.exception), f"Not a snapshot file (a scan export records no change to undo): {export}")
         self.assertEqual(self.mutating(), [])
         self.assertEqual(sorted(eng.read_package_names(export)), sorted(INSTALLED))  # --packages-from still reads its names
+        # The fields of a package in the export: other tools read them.
+        self.assertEqual(sorted(json.loads(export.read_text(encoding="utf-8"))["packages"][0]),
+                         ["app_name", "breaks", "category", "critical", "enabled", "name", "reason", "source", "system", "tier"])
 
 
 class TestAdbDiscovery(EngineTestCase):
@@ -411,6 +432,32 @@ class TestGuards(EngineTestCase):
         self.assertEqual(engine.debloat_packages([BLOAT])["executed"], [{"package": BLOAT, "status": "success"}])
         engine.device.sdk_int = "26"  # Android 8.0: the first release that can undo it
         self.assertEqual(engine.debloat_packages([NORULE], action="uninstall")["executed"], [{"package": NORULE, "status": "success"}])
+
+    def test_connect_takes_the_sdk_level_of_the_phone(self):
+        engine = self.make_engine()
+        phone = MagicMock(serial="OLD1", state="device", manufacturer="", model="Old", release="7.1.2", sdk_int="25",
+                          security_patch="", build_id="", architecture="")
+        engine.connection_mgr.get_attached_devices.return_value = [phone]
+        with patch("sys.stdout", io.StringIO()):
+            engine.connect()
+        self.assertEqual((engine.device.serial, engine.device.sdk_int, engine.device.manufacturer), ("OLD1", "25", "unknown"))
+        self.assertEqual(engine.debloat_packages([BLOAT], action="uninstall")["skipped_protected"],
+                         [{"package": BLOAT, "reason": safety.NO_INSTALL_EXISTING}])
+
+    def test_package_list_that_the_phone_could_not_give_is_no_list(self):
+        """`pm` prints some errors with exit code 0: without one package, such an answer is a failed read."""
+        adb = self.make_engine().adb
+        refused = "Error: java.lang.SecurityException: Shell does not have permission to access user 0\n"
+        for (rc, out, err), listed in (((0, f"WARNING: linker: error: unused DT entry\npackage:{BLOAT}\n", ""), [BLOAT]),  # a warning, then the list
+                                       ((0, refused, ""), None), ((0, "", refused), None),
+                                       ((1, f"package:{BLOAT}\n", ""), None)):  # a command that failed, whatever it printed
+            with self.subTest(rc=rc, out=out, err=err), patch.object(eng, "run_cmd", return_value=(rc, out, err)):
+                if listed is not None:
+                    self.assertEqual(adb.pm_list_packages(), listed)
+                    continue
+                with self.assertRaises(eng.AdbError) as ctx:
+                    adb.pm_list_packages()
+                self.assertEqual(str(ctx.exception), f"pm list packages failed: {(err or out).strip()}")
 
     def test_package_that_is_already_disabled_stays_out_of_a_disable_plan(self):
         # It needs no change. In the plan it would stop the whole run, because no snapshot is written for a package that is not enabled.

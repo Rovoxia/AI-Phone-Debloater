@@ -294,8 +294,8 @@ class TestAdbClient(unittest.TestCase):
     def test_getprop_holds_no_control_character_from_the_phone(self):
         # Its value is printed in menus, messages and titles, where an escape sequence would drive the terminal.
         client = self._temp_client()
-        with patch.object(client, "run_shell", return_value=(0, "SM\x1b]0;owned\x07-S911B\n", "")):
-            self.assertEqual(client.getprop("ro.product.model"), "SM?]0;owned?-S911B")
+        with patch.object(client, "run_shell", return_value=(0, "SM\x1b]0;owned\x07-S911B \u00e9\n", "")):
+            self.assertEqual(client.getprop("ro.product.model"), "SM?]0;owned?-S911B \u00e9")  # a letter of another alphabet stays
 
     def test_adapter_warning_reaches_a_standard_logger_without_its_deprecated_alias(self):
         # On a logger of the standard library, warn() is the deprecated alias of warning().
@@ -373,6 +373,13 @@ class TestAdbClient(unittest.TestCase):
 
 class TestDeviceIdentity(unittest.TestCase):
     """Test device hardware identification and multi-transport correlation."""
+
+    def test_populate_reads_the_sdk_level(self):
+        # The engine's uninstall guard reads it: an old phone that came out as a new one would not be refused.
+        client = MagicMock()
+        client.getprop.side_effect = lambda prop, serial=None: {"ro.build.version.sdk": "25", "ro.build.version.release": "7.1.2"}.get(prop, "")
+        info = DeviceIdentityManager(client).populate("S1")
+        self.assertEqual((info.sdk_int, info.release), ("25", "7.1.2"))
 
     def test_same_physical_device_correlation(self):
         mock_client = MagicMock()

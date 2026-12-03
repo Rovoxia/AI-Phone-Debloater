@@ -136,6 +136,9 @@ class TestProtectedReason(unittest.TestCase):
         for sdk in ("21", "25", "25\n"):
             self.assertEqual(safety.protected_reason("com.system.app", "uninstall", {}, system, sdk), safety.NO_INSTALL_EXISTING)
             self.assertIsNone(safety.protected_reason("com.system.app", "disable", {}, system, sdk))  # a disable is undone by `pm enable`
+        # The reasons that are about the package itself come first, on an old phone too.
+        self.assertEqual(safety.protected_reason("com.launcher", "uninstall", self.IN_USE, {"com.launcher"}, "25"), "In use as the phone's home screen.")
+        self.assertEqual(safety.protected_reason("com.user.app", "uninstall", {}, system, "25"), safety.NOT_SYSTEM_APP)
         # A phone that names no release is not known to be an old one.
         for sdk in ("26", "34", "", "unknown", "Success", "9" * 5000):
             self.assertIsNone(safety.protected_reason("com.system.app", "uninstall", {}, system, sdk), sdk[:10])
