@@ -1157,6 +1157,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     let systemApps: Set<string> | null = null;
     // The one run awaiting confirmation. Set when the dialog opens, cleared whenever it closes.
     let pending: { packages: string[]; action: Action } | null = null;
+    // When the confirmation was opened, on the clock of performance.now() and Event.timeStamp.
+    let confirmOpened = 0;
     const logs: string[] = [];
     // The activity log keeps this many lines, in the array and in the page alike.
     const LOG_LIMIT = 800;
@@ -3007,6 +3009,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }));
       $('confirm-left').textContent = leftOut;
       pending = { packages, action };
+      confirmOpened = performance.now();
       confirmDialog.showModal();
     }
 
@@ -3367,6 +3370,20 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         pending = null;
         confirmDialog.returnValue = '';
         if (run) void runPackages(run.packages, run.action);
+      });
+
+      // The confirm button can come up under the pointer. The second click of a double-click on a
+      // row button would then answer the confirmation before anyone has read it. So a click that
+      // a pointer made in the first half second after the opening is not an answer, and the
+      // dialog stays open. In Chromium the press of that click moved the focus to the confirm
+      // button. The focus goes back to where it starts, on Cancel, so that Enter still answers
+      // Cancel. In Chromium `timeStamp` is the time of the release or of the tap, not of its
+      // handling. A key press has `detail` 0 and is not held back.
+      $('confirm-ok').addEventListener('click', (event) => {
+        if (event.detail > 0 && event.timeStamp - confirmOpened < 500) {
+          event.preventDefault();
+          confirmDialog.querySelector<HTMLElement>('[autofocus]')?.focus();
+        }
       });
 
       // A click outside closes the confirmation and the Snapshots dialog. Both the press and the
