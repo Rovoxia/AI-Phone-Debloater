@@ -1339,7 +1339,8 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         self.adb.answers["shell"] = lambda args: (0, "\n", "") if args[1] == "getprop" else phone(args)  # a phone that names no model
         with tempfile.TemporaryDirectory() as tmp:
             self._apply("disable", ["com.sys.one"], tmp)
-            self.assertRegex(next(Path(tmp).iterdir()).name, r"^snapshot_unknown_\d{8}_\d{6}\.json$")
+            # The model that the CLI gives such a phone: its bare --restore finds the snapshot by it.
+            self.assertEqual(json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"]["model"], "unknown")
 
     def test_package_list_without_a_package_is_a_failed_snapshot(self):
         """Read as "nothing is installed" or "nothing is enabled", such an answer would record every package as absent or disabled."""
