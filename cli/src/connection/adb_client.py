@@ -35,11 +35,6 @@ from .exceptions import (
 
 logger = logging.getLogger("ai_phone_debloater.connection.adb_client")
 
-# Sensitive tokens that should never appear verbatim in logs. When a command
-# contains one of these (e.g. ``adb pair`` with a 6-digit code), the token
-# is replaced with ``[REDACTED]`` before logging.
-SENSITIVE_TOKENS: tuple = ("pair", "connect", "disconnect")
-
 
 def _redact_command(cmd: list[str]) -> str:
     """Return a human-readable command string with sensitive tokens masked.
@@ -110,14 +105,6 @@ class _LoggerAdapter:
         if hasattr(self._target, "warning"):
             try:
                 self._target.warning(formatted)
-            except TypeError:
-                pass
-
-    def error(self, msg: str, *args) -> None:
-        formatted = self._fmt(msg, *args)
-        if hasattr(self._target, "error"):
-            try:
-                self._target.error(formatted)
             except TypeError:
                 pass
 

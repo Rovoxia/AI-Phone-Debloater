@@ -590,9 +590,6 @@ class RuleSet:
         """Package id with the rule's app name beside it, when a rule names it."""
         name = (self.safe.get(pkg) or {}).get("name")
         return f"{pkg} ({name})" if name else pkg
-    def tier_for(self, pkg):
-        info = self.safe.get(pkg)
-        return int(info["tier"]) if info else None
     def classify(self, pkg):
         if self.is_critical(pkg): return 4, self.critical_reason(pkg), "critical"
         info = self.safe.get(pkg)
@@ -1494,8 +1491,8 @@ class DebloatEngine:
         for idx, b in enumerate(backups, 1):
             dev = b["device"]
             print(_safe(f"  [{idx}] {b['name']} — {dev.get('manufacturer', '?')} {dev.get('model', '?')} ({b['package_count']} pkgs, {b['created_at']})"))
-        sel = ask("\nSelect backup number or press Enter for most recent: ").strip()
-        if not sel:  # the newest one that lists a package, as a bare --restore takes it
+        sel = ask("\nSelect backup number, or press Enter for the newest one that lists a package: ").strip()
+        if not sel:
             target = next((b["path"] for b in backups if b["package_count"] != 0), backups[0]["path"])
         elif sel.isdigit():
             i = int(sel) - 1

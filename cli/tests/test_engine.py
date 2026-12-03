@@ -751,7 +751,7 @@ class TestRuleFiles(EngineTestCase):
             engine.device.manufacturer = reported
             with patch("sys.stdout", io.StringIO()) as out:
                 engine.load_rules()
-            self.assertEqual(engine.rules.tier_for(NORULE), 3)
+            self.assertEqual(engine.rules.classify(NORULE)[0], 3)
             self.assertNotIn("[WARN]", out.getvalue())
         self.assertEqual(self.loaded(None), ["motorola.json"])  # the rule set by itself still loads every file when no brand is asked for
 

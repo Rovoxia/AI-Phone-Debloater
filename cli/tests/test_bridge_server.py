@@ -1324,7 +1324,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
                 status, data = self._post("/execute", {"serial": "S1", "mode": "apply", "action": "disable", "packages": ["com.sys.one"]})
                 self.assertEqual((status, data["code"], data["error"]),
-                                 (500, "adb_failed", f"snapshot failed, aborting: pm list packages failed: {said}"))
+                                 (500, "adb_failed", f"snapshot failed, nothing changed: pm list packages failed: {said}"))
                 self.assertEqual(list(Path(tmp).iterdir()), [])
         self.assertFalse([call for call in self.adb.calls if "com.sys.one" in call[-1]])  # no command for the package
 
@@ -1339,7 +1339,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
                 status, data = self._post("/execute", {"serial": "S1", "mode": "apply", "action": action, "packages": ["com.sys.one"]})
                 self.assertEqual((status, data.get("code"), data.get("error")), (
-                    500, "adb_failed", "snapshot failed, aborting: pm list packages failed: the phone's list came back without com.sys.one"))
+                    500, "adb_failed", "snapshot failed, nothing changed: pm list packages failed: the phone's list came back without com.sys.one"))
                 self.assertEqual(list(Path(tmp).iterdir()), [])
             self.assertEqual(self.adb.calls[-1], ["shell", "pm", "list", "packages", *flags, "--user", "0", "com.sys.one"])  # no command after the question
 

@@ -267,16 +267,10 @@ export class WebAdbClient {
     });
   }
 
-  public async runShell(command: string): Promise<string> {
-    return (await this.run(command)).output;
-  }
-
   private async pmList(command: string): Promise<string[]> {
     const { output, exitCode } = await this.run(command);
-    const packages = output
-      .split('\n')
-      .map((l) => l.trim().replace(/^package:/, ''))
-      .filter((pkg) => pkg.length > 0 && /^[a-zA-Z0-9._]+$/.test(pkg));
+    // Only pm's own lines, as the engine and the bridge read them: a line of an error text is no package.
+    const packages = [...output.matchAll(/^\s*package:([a-zA-Z0-9._]+)\s*$/gm)].map((line) => line[1]);
     // A command that failed, or pm's failure text without one package (pm prints some errors with
     // exit code 0): no list of no packages. A warning alone, as an old linker prints, is no failure.
     if (exitCode || (packages.length === 0 && PM_FAILED.test(output))) throw new Error(NO_PACKAGES);
@@ -319,7 +313,8 @@ export class WebAdbClient {
    * for an uninstall, which apps are system apps.
    * `onProgress` is called before each package that is sent to the phone, with its place in
    * `packages`, counted from 1. `leaveOff` names the packages that 'enable' puts back for user 0
-   * without enabling them: the ones that were disabled before the snapshot that is restored.
+   * without enabling them: the ones that were disabled before the snapshot that is restored. A
+   * release without install-existing has no command for such a package: the caller leaves it out.
    */
   public async execute(
     action: 'disable' | 'uninstall' | 'enable',
@@ -333,7 +328,7 @@ export class WebAdbClient {
     const tooOld = action === 'uninstall' && noInstallExisting(this.currentDevice);
     if (action !== 'enable') {
       // A shell call that fails is no answer either.
-      inUse = await this.runShell(IN_USE_SCRIPT).then(parseInUse, () => null);
+      inUse = await this.run(IN_USE_SCRIPT).then((res) => parseInUse(res.output), () => null);
       if (!inUse) {
         throw new Error('Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed.');
       }
@@ -692,10 +687,6 @@ export class LocalBridgeClient {
 
   constructor(port: number = 53123) {
     this.baseUrl = `http://127.0.0.1:${port}`;
-  }
-
-  public setBaseUrl(url: string) {
-    this.baseUrl = url.replace(/\/+$/, '');
   }
 
   public setToken(token: string) {

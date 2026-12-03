@@ -57,7 +57,7 @@ apps are in use, nothing changed: " (502 adb_failed). No answer about the SDK le
 dry run stays offline: it asks no question, so apply may still skip a package that a dry run planned.
 Apply then writes a snapshot of the packages' state (see BACKUPS_DIR). When that fails, or a package
 list comes back cut short, nothing is changed and the answer is 500 with one of the adb codes
-("snapshot failed, aborting: ..."). An enable writes none, and the snapshot of an uninstall that the
+("snapshot failed, nothing changed: ..."). An enable writes none, and the snapshot of an uninstall that the
 phone refused at its first package is removed again.
 
 Every error answer is {"success": false, "error": <text>, "code": <code>} with one of:
@@ -695,18 +695,20 @@ def device_reachable(adb_path: str, serial: str) -> tuple[bool, str]:
     return state == "device", state or "not attached"
 
 
-def run_batch(packages: list[str], step: Callable[[str], tuple[bool, str]], adb_path: str, serial: str,
+def run_batch(packages: list[str], command: str, adb_path: str, serial: str,
               label: str) -> tuple[list[dict[str, str]], str | None]:
-    """Run step(pkg) -> (ok, output) for each package. Returns the results and, when the batch ended early, why.
+    """Run `<command> --user 0 <pkg>` on the phone for each package. Returns the results and, when the batch ended early, why.
 
     A failure ends the batch when going on cannot work: the phone is gone, or it refuses to uninstall
     system apps. The packages after that point are reported as "not_attempted". Their output says so
     too: a page from before that status prints the output of such a result, or "ok" when it is empty.
     """
     def logged(pkg: str) -> tuple[bool, str, None]:
-        """One step, logged as soon as it is done. An adb error is the failure of this package, not of the request."""
+        """One package, logged as soon as it is done. An adb error is the failure of this package, not of the request."""
         try:
-            ok, output = step(pkg)
+            rc, out, err = run_adb(["shell", f"{command} --user 0 {pkg}"], adb_path, serial=serial)
+            ok = pm_succeeded(rc, out, err, pkg)
+            output = (out or err or "").strip() if ok else failure_text(rc, out, err)
         except RuntimeError as exc:
             ok, output = False, str(exc)
         _log(f"{label} {'ok' if ok else 'failed'}: {pkg}{'' if ok else ': ' + output}")
@@ -742,7 +744,7 @@ def write_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[s
     # raise (the caller aborts) instead of recording every package as absent.
     user0_set, enabled_set = (pm_set(adb_path, serial, *flags) for flags in ((), ("-e",)))
     # A restore skips a package recorded as absent and does not enable one recorded as disabled. A list that came
-    # back cut short records both (the CLI refuses a plan that its lists no longer hold), so a package that a list
+    # back cut short records both. The CLI sees that from its plan; the bridge has none, so a package that a list
     # lacks is asked for by name: when the phone lists it then, the list was not whole. One question for a package:
     # what is not installed is not enabled either.
     for name in targeted_pkgs:
@@ -1500,18 +1502,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 snap = write_snapshot(getprop(adb_path, serial, "ro.product.model") or "unknown", adb_path, serial, actionable, action)
                 _log(f"snapshot written: {snap}")
             except (OSError, RuntimeError) as exc:
-                _log(f"snapshot failed, nothing changed: {exc}")
+                message = f"snapshot failed, nothing changed: {exc}"
+                _log(message)
                 # No code of its own exists for this answer: an adb failure keeps its code, and a
                 # snapshot file that cannot be written is reported as adb_failed too.
-                self._send_error(500, failure_code(exc)[1], f"snapshot failed, aborting: {exc}")
+                self._send_error(500, failure_code(exc)[1], message)
                 return
 
-        def change(pkg: str) -> tuple[bool, str]:
-            rc, out, err = run_adb(["shell", f"{command} --user 0 {pkg}"], adb_path, serial=serial)
-            ok = pm_succeeded(rc, out, err, pkg)
-            return ok, (out or err or "").strip() if ok else failure_text(rc, out, err)
-
-        done, stopped = run_batch(actionable, change, adb_path, serial, action)
+        done, stopped = run_batch(actionable, command, adb_path, serial, action)
         if snap and stopped == UNINSTALL_REFUSED and all(result["status"] == "not_attempted" for result in done[1:]):
             # The phone said no to the first package, so nothing was changed. Left in place, this snapshot
             # would be the newest one and undo nothing. Not after a lost phone, and not when a package
@@ -1536,16 +1534,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
         adb_path = discover_adb()
         valid = [pkg for pkg in packages if is_valid_package(pkg)]
-
-        def reinstall(pkg: str) -> tuple[bool, str]:
-            # No critical guard: reinstalling a package for user 0 is recovery.
-            rc, out, err = run_adb(["shell", f"cmd package install-existing --user 0 {pkg}"], adb_path, serial=serial, timeout=30.0)
-            ok = pm_succeeded(rc, out, err, pkg)
-            return ok, (out or err or "").strip() if ok else failure_text(rc, out, err)
-
         if valid:
             wait_for_adb()
-        done, stopped = run_batch(valid, reinstall, adb_path, serial, "restore")
+        # No critical guard: reinstalling a package for user 0 is recovery.
+        done, stopped = run_batch(valid, "cmd package install-existing", adb_path, serial, "restore")
         # In request order: a name that could not be run takes its place between the results of the others.
         ran = iter(done)
         results = [next(ran) if is_valid_package(pkg) else {"package": pkg, "status": "failed", "output": "invalid package name"}
