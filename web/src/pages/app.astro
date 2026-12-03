@@ -774,7 +774,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 
   <!-- Confirmation. method="dialog": either button closes the dialog and its value becomes
        returnValue. The script acts only in the dialog's `close` event. -->
-  <dialog id="modal-confirm" class="dialog" closedby="any" aria-labelledby="confirm-title" aria-describedby="confirm-body confirm-left">
+  <dialog id="modal-confirm" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body confirm-left">
     <form method="dialog">
       <div class="dialog-head">
         <h2 id="confirm-title" class="h3">Confirm change</h2>
@@ -826,7 +826,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     </form>
   </dialog>
 
-  <dialog id="modal-snaps" class="dialog snaps-dialog" closedby="any" aria-labelledby="snaps-title">
+  <dialog id="modal-snaps" class="dialog snaps-dialog" aria-labelledby="snaps-title">
     <div class="dialog-head flex items-center justify-between gap-3 py-2">
       <h2 id="snaps-title" class="h3">Snapshots</h2>
       <button type="button" id="snaps-close" class="icon-btn" aria-label="Close snapshots">
@@ -3366,20 +3366,25 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         if (run) void runPackages(run.packages, run.action);
       });
 
-      // A click outside closes the dialogs with closedby="any". A browser without that attribute
-      // (Safari) gets the same here: a press and a release that are both outside the dialog. The
-      // pointer position is tested and not the target, because the dialog is also the target of a
-      // click on its own padding.
-      if (!('closedBy' in HTMLDialogElement.prototype)) {
-        const outside = (event: PointerEvent, dialog: HTMLDialogElement): boolean => {
+      // A click outside closes the confirmation and the Snapshots dialog. Both the press and the
+      // click must be on the dimmed page: a text selection that ends there has its press inside.
+      // The position is tested as well as the target, because the dialog is also the target of a
+      // click on its own edge. The dialog closes inside `click`, the last event of a tap, so no
+      // event of that tap is left for the page behind. That is why closedby="any" is not used:
+      // Firefox, and Chromium before 154, close at the release of a tap on a touch screen, and
+      // the click of that tap then lands on the page.
+      for (const dialog of [confirmDialog, snapsDialog]) {
+        const outside = (event: MouseEvent): boolean => {
           const box = dialog.getBoundingClientRect();
-          return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+          return event.target === dialog
+            && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom);
         };
-        for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[closedby="any"]')) {
-          let pressedOutside = false;
-          dialog.addEventListener('pointerdown', (event) => { pressedOutside = outside(event, dialog); });
-          dialog.addEventListener('pointerup', (event) => { if (pressedOutside && outside(event, dialog)) dialog.close(); });
-        }
+        let pressedOutside = false;
+        dialog.addEventListener('mousedown', (event) => { pressedOutside = outside(event); });
+        dialog.addEventListener('click', (event) => {
+          if (pressedOutside && outside(event)) dialog.close('cancel');
+          pressedOutside = false;
+        });
       }
 
       // Snapshots dialog. Everything outside an open modal dialog is inert, the live region
