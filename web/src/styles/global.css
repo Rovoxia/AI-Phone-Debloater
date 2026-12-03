@@ -2,7 +2,9 @@
 
 /* Dark theme. The page follows the OS, and the header toggle can pin one scheme: it writes "light"
    or "dark" into <meta name="color-scheme"> (Navbar.astro; SeoHead.astro before first paint).
-   `dark:` and `@variant dark` match in both cases, so no style waits for a script. */
+   `dark:` and `@variant dark` match in both cases, so no style waits for a script.
+   The selectors need :has() (Chrome 105, Firefox 121, Safari 15.4). An older browser keeps the
+   light colours, and the toggle changes nothing there. */
 @custom-variant dark {
   &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]), :root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
     @slot;
@@ -670,7 +672,8 @@
     width: 100%;
   }
 
-  /* Square icon-only button. Always give it an aria-label. */
+  /* Square icon-only button. Give it an aria-label, or labelled icons (<Icon label>) when its name
+     changes with a state: the theme toggle in Navbar.astro is named by the icon that is shown. */
   .icon-btn {
     display: inline-flex;
     align-items: center;

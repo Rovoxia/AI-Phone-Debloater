@@ -89,7 +89,11 @@ export interface IconSvgOptions {
   label?: string;
 }
 
-/** A complete <svg> string. Server-side, prefer <Icon name="..." />; this is for client scripts. */
+/**
+ * A complete <svg> string, for the build only: tierBadgeHtml() in src/data/tiers.ts uses it, and a
+ * component uses <Icon name="..." />. A client script cannot give the string to innerHTML, because
+ * the Content-Security-Policy enforces Trusted Types.
+ */
 export function iconSvg(name: IconName, options: IconSvgOptions = {}): string {
   const classes = options.class ? `icon ${options.class}` : 'icon';
   const a11y = options.label

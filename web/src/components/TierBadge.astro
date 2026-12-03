@@ -1,7 +1,8 @@
 ---
 // Tier badge: icon + "Tier N" + name, coloured by tier. The icon and the text carry the meaning
 // without colour. Names and icons come from src/data/tiers.ts. A client script that builds rows
-// can produce the identical markup with tierBadgeHtml() from the same module.
+// clones a <template> that the build wrote with this component, as app.astro does (tpl-tier-N):
+// the Content-Security-Policy enforces Trusted Types, so a script cannot give markup to innerHTML.
 // Its text is always "Tier N: Name" (the ": " is visually hidden), so it reads correctly to
 // screen readers and in copied text.
 import { tierBadgeHtml } from '../data/tiers';

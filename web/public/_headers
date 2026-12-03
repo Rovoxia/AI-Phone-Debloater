@@ -9,7 +9,8 @@
 #
 # Cross-Origin-Opener-Policy: a page of another site that opens this one keeps no handle to the
 # window, so it cannot send that window to another address later. Permissions-Policy switches off
-# three features that no page uses. Do not list usb there: /app needs WebUSB.
+# three features that no page uses, in the browsers that apply the header (Chromium browsers;
+# Firefox and Safari ignore it). Do not list usb there: /app needs WebUSB.
 /*
   Content-Security-Policy: frame-ancestors 'none'
   X-Frame-Options: DENY

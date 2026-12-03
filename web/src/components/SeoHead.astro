@@ -4,9 +4,10 @@
 // CSP (astro.config.mjs, hashes only):
 // - JSON-LD is written with set:html from a serialised object. Never write it as literal text
 //   under `is:inline`: expressions are not interpolated there and the block ends up invalid.
-// - The theme bootstrap at the bottom is the only inline script. Its opening tag must carry
-//   `is:inline` and nothing else: inlineScriptHashes() in astro.config.mjs hashes exactly that
-//   form, and any other attribute on the tag would drop the hash and block the script.
+// - The theme bootstrap, directly after the color-scheme meta, is the only inline script. Its
+//   opening tag must carry `is:inline` and nothing else: inlineScriptHashes() in astro.config.mjs
+//   hashes exactly that form, and any other attribute on the tag would drop the hash and block
+//   the script.
 // - That function finds the tag with a regex over every .astro file, so never write the opening
 //   tag anywhere else in src/, not even inside a comment.
 import Fonts from './Fonts.astro';
