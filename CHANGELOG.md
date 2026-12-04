@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-04
+
 ### Added
 
 - CLI: package picker. Menu option `p` or `--pick` shows the phone's known bloat as a checklist grouped by tier. On a terminal it is full screen: the arrow keys move, Space toggles a package, `1`-`3` toggle a tier, `a`/`n` select all or none of the rows shown, `/` filters while you type (every package, including those without a rule), Enter confirms and `q` cancels. Keys that tick several packages act only on the rows shown, and a package ticked in a search stays in the list. Where key input is not possible (a pipe, `TERM=dumb`) or when `AI_PHONE_DEBLOATER_PICKER=line` is set, the picker takes typed commands instead: row numbers and ranges (`1,3,5-8`), `g1` for a group, `a`/`n`, `/text`. Critical packages are never listed. `--tier N` limits the list to one tier and `--action` skips the action question. The plan, confirmation, snapshot and `--dry-run` work as for `--package`
