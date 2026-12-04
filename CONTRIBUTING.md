@@ -122,6 +122,7 @@ bash -n cli/bin/debloat.sh
 shellcheck cli/bin/debloat.sh
 
 # 7. Build Web Dashboard (if web files modified)
+npm --prefix web ci   # once: installs the packages that the build needs
 npm --prefix web run build
 
 # 8. Verify web dataset is in sync with cli/rules/*.json (run after changing cli/rules/*)
@@ -131,7 +132,7 @@ git diff --exit-code web/src/data/rules-dataset.json
 
 These checks run automatically in GitHub Actions CI on Ubuntu, Windows, and macOS (Python 3.11 + Node 22), across the `lint`, `validate`, `test`, `web-test`, and `security` jobs.
 
-On Windows, `test_all.bat` in the repository root runs most of these checks in one command: checks 1 to 4, the `--help` call of check 5, and check 7. It does not run the `--dry-run` call, check 6 or check 8, and it skips the lint when `ruff` is not installed and the web build when `npm` is not installed.
+On Windows, start `test_all.bat` from the repository root to run most of these checks in one command: checks 1 to 3, check 4 with the `ruff` that is on the `PATH` (the script does not install version 0.17.6), the `--help` call of check 5, and the build of check 7 (not its `npm ci`). The script does not run the `--dry-run` call, check 6 or check 8: after a change in `cli/rules/`, run check 8 before the script, because the unit tests read the dataset. It skips check 4 when `ruff` is not on the `PATH` and check 7 when `npm` is not: it prints a `[WARN]` line and still reports `ALL CHECKS PASSED` when no other check fails. It also starts the launcher with `cli\bin\debloat.bat --version`, which downloads Android platform-tools into `cli\tools` when it finds no `adb`.
 
 ### Changelog and releases
 
