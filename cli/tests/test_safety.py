@@ -147,6 +147,13 @@ class TestWebAppCopy(unittest.TestCase):
             "return uninstallOff() || (systemApps?.has(pkg) ? '' : NOT_SYSTEM_APP);",
             "if (action !== 'enable' || noInstallExisting(device)) {",
             "const packages = noInstallExisting(device) ? named.filter((pkg) => !before.has(pkg)) : named;",
+            # The page: an answer to the confirmation is for the packages that the dialog showed. A request for a
+            # run is dropped while a confirmation waits for its answer, or for the `close` event that acts on it.
+            "if (busy || pending || phoneTrouble() || !device || chosen.length === 0) return;",
+            # The page: a click that a pointer made in the first half second after the confirmation opened is not
+            # an answer to it. That is the second click of a fast double-click on a row button. The focus goes
+            # back to Cancel, so that Enter does not confirm either.
+            "if (event.detail > 0 && event.timeStamp - confirmOpened < 500) { event.preventDefault(); confirmDialog.querySelector<HTMLElement>('[autofocus]')?.focus(); }",
         ):
             self.assertIn(line, source)
 

@@ -1,7 +1,23 @@
 @import "tailwindcss";
 
-/* `dark:` follows the .dark class that the theme bootstrap in SeoHead.astro puts on <html>. */
-@custom-variant dark (&:where(.dark, .dark *));
+/* Dark theme. The page follows the OS, and the header toggle can pin one scheme: it writes "light"
+   or "dark" into <meta name="color-scheme"> (Navbar.astro; SeoHead.astro before first paint).
+   `dark:` and `@variant dark` match in both cases, so no style waits for a script.
+   The selectors need :has() (Chrome 105, Firefox 121, Safari 15.4). A browser that reads this
+   style sheet without it (Chrome 99 to 104, Firefox 97 to 120) keeps the light colours of the
+   page, and its native UI still follows the OS: `color-scheme: light dark` below needs no :has().
+   The toggle changes no colour of the page there. It stores the choice and writes theme-color,
+   the colour of the browser's toolbar. */
+@custom-variant dark {
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]), :root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"])), :root:not(:has(> head > meta[name="color-scheme"][content="light"])) *) {
+      @slot;
+    }
+  }
+}
 
 /* ==========================================================================
    1. Tokens
@@ -15,7 +31,7 @@
   --font-sans: var(--font-inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   --font-mono: var(--font-jetbrains-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
 
-  /* Colour, light theme. The dark values are in the .dark block below. */
+  /* Colour, light theme. The dark values are in the `@variant dark` block below. */
   --color-canvas: #f8fafc;        /* page background */
   --color-surface: #ffffff;       /* cards, dialogs, inputs */
   --color-band: #ffffff;          /* alternate section band (.section-alt), footer */
@@ -125,55 +141,64 @@
 
 @layer base {
   :root {
-    color-scheme: light;
-  }
+    /* Native UI (canvas, scrollbars, form controls) follows the same scheme as the tokens, in a
+       browser that knows :has(). */
+    color-scheme: light dark;
 
-  .dark {
-    color-scheme: dark;
-    --color-canvas: #0b0f17;
-    --color-surface: #12161f;
-    --color-band: #090d14;
-    --color-subtle: #181c24;
-    --color-inset: #1f2531;
-    --color-header: rgb(11 15 23 / 0.8);
-    --color-line: #1e293b;
-    --color-line-strong: #334155;
-    --color-line-control: #64748b;
-    --color-ink: #f1f5f9;
-    --color-muted: #cbd5e1;
-    --color-faint: #94a3b8;
-    --color-accent: #34d399;
-    --color-accent-hover: #6ee7b7;
-    --color-accent-solid: #047857;
-    --color-accent-solid-hover: #065f46;
-    --color-on-accent: #ffffff;
-    --color-accent-soft: #0e2a24;
-    --color-accent-line: #11473c;
-    --color-focus: #34d399;
-    --color-gradient-from: #10b981;
-    --color-gradient-to: #2dd4bf;
-    --color-ok: #6ee7b7;
-    --color-ok-soft: #0e2a24;
-    --color-ok-line: #11473c;
-    --color-warn: #fcd34d;
-    --color-warn-soft: #2a1c05;
-    --color-warn-line: #78350f;
-    --color-alert: #fdba74;
-    --color-alert-soft: #2b1608;
-    --color-alert-line: #7c2d12;
-    --color-danger: #fca5a5;
-    --color-danger-soft: #2d1215;
-    --color-danger-line: #7f1d1d;
-    --color-info: #7dd3fc;
-    --color-info-soft: #0b2337;
-    --color-info-line: #075985;
-    /* One step below the canvas, so a code block still reads as a panel. */
-    --color-code: #070a10;
-    --shadow-control: 0 1px 2px 0 rgb(0 0 0 / 0.3);
-    --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 0.35), 0 1px 2px -1px rgb(0 0 0 / 0.35);
-    --shadow-lift: 0 4px 6px -1px rgb(0 0 0 / 0.4), 0 2px 4px -2px rgb(0 0 0 / 0.4);
-    --shadow-raised: 0 20px 25px -5px rgb(0 0 0 / 0.45), 0 8px 10px -6px rgb(0 0 0 / 0.4);
-    --shadow-accent: 0 10px 15px -3px rgb(5 150 105 / 0.3), 0 4px 6px -4px rgb(5 150 105 / 0.3);
+    &:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+
+    &:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+    }
+
+    @variant dark {
+      --color-canvas: #0b0f17;
+      --color-surface: #12161f;
+      --color-band: #090d14;
+      --color-subtle: #181c24;
+      --color-inset: #1f2531;
+      --color-header: rgb(11 15 23 / 0.8);
+      --color-line: #1e293b;
+      --color-line-strong: #334155;
+      --color-line-control: #64748b;
+      --color-ink: #f1f5f9;
+      --color-muted: #cbd5e1;
+      --color-faint: #94a3b8;
+      --color-accent: #34d399;
+      --color-accent-hover: #6ee7b7;
+      --color-accent-solid: #047857;
+      --color-accent-solid-hover: #065f46;
+      --color-on-accent: #ffffff;
+      --color-accent-soft: #0e2a24;
+      --color-accent-line: #11473c;
+      --color-focus: #34d399;
+      --color-gradient-from: #10b981;
+      --color-gradient-to: #2dd4bf;
+      --color-ok: #6ee7b7;
+      --color-ok-soft: #0e2a24;
+      --color-ok-line: #11473c;
+      --color-warn: #fcd34d;
+      --color-warn-soft: #2a1c05;
+      --color-warn-line: #78350f;
+      --color-alert: #fdba74;
+      --color-alert-soft: #2b1608;
+      --color-alert-line: #7c2d12;
+      --color-danger: #fca5a5;
+      --color-danger-soft: #2d1215;
+      --color-danger-line: #7f1d1d;
+      --color-info: #7dd3fc;
+      --color-info-soft: #0b2337;
+      --color-info-line: #075985;
+      /* One step below the canvas, so a code block still reads as a panel. */
+      --color-code: #070a10;
+      --shadow-control: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+      --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 0.35), 0 1px 2px -1px rgb(0 0 0 / 0.35);
+      --shadow-lift: 0 4px 6px -1px rgb(0 0 0 / 0.4), 0 2px 4px -2px rgb(0 0 0 / 0.4);
+      --shadow-raised: 0 20px 25px -5px rgb(0 0 0 / 0.45), 0 8px 10px -6px rgb(0 0 0 / 0.4);
+      --shadow-accent: 0 10px 15px -3px rgb(5 150 105 / 0.3), 0 4px 6px -4px rgb(5 150 105 / 0.3);
+    }
   }
 
   html {
@@ -651,7 +676,8 @@
     width: 100%;
   }
 
-  /* Square icon-only button. Always give it an aria-label. */
+  /* Square icon-only button. Give it an aria-label, or labelled icons (<Icon label>) when its name
+     changes with a state: the theme toggle in Navbar.astro is named by the icon that is shown. */
   .icon-btn {
     display: inline-flex;
     align-items: center;
@@ -836,9 +862,13 @@
     font-weight: 500;
   }
 
-  /* Drawn in place of the visually hidden ": " between "Tier 1" and the name. */
+  /* Drawn in place of the visually hidden ": " between "Tier 1" and the name. The second `content`
+     gives the dot an empty text alternative, so a screen reader does not read it; a browser
+     without that syntax keeps the first. The same holds for the other two separators
+     (.table-stack and .breadcrumb). */
   .tier-name::before {
     content: "\00b7";
+    content: "\00b7" / "";
     margin-right: 0.375em;
     opacity: 0.7;
   }
@@ -1032,6 +1062,7 @@
 
     .table-stack td:nth-child(3)::before {
       content: "\00b7";
+      content: "\00b7" / "";
       margin: 0 0.5em 0 0.25em;
     }
 
@@ -1289,6 +1320,7 @@
 
   .breadcrumb li + li::before {
     content: "/";
+    content: "/" / "";
     color: var(--color-line-control);
   }
 
@@ -1472,7 +1504,10 @@
   /* ---- Dialog ---------------------------------------------------------- */
 
   /* <dialog class="dialog" aria-labelledby="t"><div class="dialog-head"><h2 id="t" class="h3">..</h2></div>
-     <div class="dialog-body">..</div><div class="dialog-foot">buttons</div></dialog>, opened with showModal(). */
+     <div class="dialog-body">..</div><div class="dialog-foot">buttons</div></dialog>, opened with showModal().
+     Do not give the dialog or its backdrop `overscroll-behavior: contain` to keep the page behind
+     from scrolling. In Chromium (measured in 153 and 158) a view that is zoomed with two fingers
+     then no longer moves with one finger or the wheel while a dialog is open. */
   .dialog {
     width: min(32rem, calc(100vw - 2 * var(--spacing-gutter)));
     max-height: calc(100dvh - 2rem);
@@ -1762,12 +1797,21 @@ main:focus-visible {
   outline: none;
 }
 
-/* Forced colours (Windows high contrast): gradient text is ordinary text in the system colour. */
+/* Forced colours (Windows high contrast): gradient text is ordinary text in the system colour.
+   The browser repaints author colours and removes shadows there, so a pressed chip would look
+   like the others. It gets a thick border, with less padding so that its size does not change.
+   Its text and fill stay as the browser sets them: readable in every contrast theme. */
 @media (forced-colors: active) {
   .text-gradient {
     background-image: none;
     color: CanvasText;
     -webkit-text-fill-color: currentColor;
+  }
+
+  .chip[aria-pressed="true"],
+  .chip[aria-current] {
+    border-width: 3px;
+    padding-inline: calc(0.75rem - 2px);
   }
 }
 
