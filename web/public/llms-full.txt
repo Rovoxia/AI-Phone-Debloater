@@ -272,7 +272,7 @@ A chat assistant without a shell sends the user to the web app or to the one-lin
 - `web/src/pages/404.astro`: not-found page
 - `web/src/pages/run.ps1.ts`, `run.sh.ts`, `bridge.ps1.ts`, `bridge.sh.ts`, `prompt.md.ts`, `skill.md.ts`: script, prompt and skill endpoints
 - `web/src/data/rules-dataset.json`: generated copy of every rule for the site
-- `web/public/og-image.svg`, `og-image.png`, `og-image.jpg`: 1200x630 social card
+- `web/public/og-image.svg`, `og-image.png`: 1200x630 social card
 - `web/public/robots.txt`, `llms.txt`, `llms-full.txt`, `pricing.md`: machine-readable files
 - `.github/workflows/ci.yml`: CI (lint, rule validation, tests, web build and smoke test, security checks)
 - `.github/workflows/release.yml`: creates GitHub Release `v<VERSION>` when a push to `main` changes `VERSION`, or on manual dispatch

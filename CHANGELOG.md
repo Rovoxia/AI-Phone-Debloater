@@ -8,7 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
+- CI: the workflow no longer defines the variables `REGISTRY` and `IMAGE_NAME`, which no step reads
 - Docs: `AGENTS.md` says who is the author of a commit that a coding agent makes in a session of the maintainer, and how the agent tells that the session is the maintainer's
+- Docs: `CONTRIBUTING.md` names `test_all.bat`, which runs most of the local checks on Windows in one command. It says which checks the script leaves out or runs in another way, and that the script starts the launcher, which can download Android platform-tools
+- Docs: check 7 of `CONTRIBUTING.md` names the `npm ci` call that the web build needs
+
+### Removed
+
+- Site: `og-image.jpg`, a second copy of the share image. No page has named it since 1.3.0: the pages use `og-image.png`. The address `/og-image.jpg` now gives the 404 page
 
 ## [1.4.0] - 2026-12-04
 
