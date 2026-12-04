@@ -1,19 +1,14 @@
 {
   "name": "Huawei & Carrier Debloat Rules",
   "manufacturer": "Huawei",
+  "applies_to": [
+    "huawei",
+    "honor"
+  ],
   "version": "1.0.0",
   "description": "Safe debloat rules for Huawei (EMUI) and telecom preloads.",
   "rule": "oem-rules",
   "rules": [
-    {
-      "package": "com.huawei.sysappcontrol",
-      "name": "Huawei System App Controller",
-      "tier": 2,
-      "category": "bloatware",
-      "safe_to_remove": true,
-      "recommended_action": "disable",
-      "description": "Huawei system app controller and OEM background service."
-    },
     {
       "package": "com.huawei.allshare",
       "name": "Huawei AllShare",
@@ -21,16 +16,18 @@
       "category": "bloatware",
       "safe_to_remove": true,
       "recommended_action": "disable",
-      "description": "Huawei proprietary media and screen sharing."
+      "description": "Huawei proprietary media and screen sharing.",
+      "breaks": "Huawei's media and screen sharing to other devices stops working."
     },
     {
       "package": "com.huawei.pushservice",
       "name": "Huawei Push Service",
       "tier": 2,
-      "category": "telemetry",
+      "category": "optional_feature",
       "safe_to_remove": true,
       "recommended_action": "disable",
-      "description": "Huawei push notification daemon."
+      "description": "Huawei push notification daemon.",
+      "breaks": "Apps that use Huawei Push no longer receive push notifications."
     },
     {
       "package": "com.huawei.assist",
@@ -39,7 +36,8 @@
       "category": "voice_assistant",
       "safe_to_remove": true,
       "recommended_action": "disable",
-      "description": "Voice assistant listener and telemetry service."
+      "description": "Voice assistant listener and telemetry service.",
+      "breaks": "Huawei's voice assistant no longer listens or responds."
     }
   ]
 }

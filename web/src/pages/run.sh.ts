@@ -73,8 +73,9 @@ if [ "$INSTALLED_VERSION" != "$NEW_VERSION" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR"
-# Clean existing install directory except tools (tools only purged if version changed)
-find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 ! -name 'tools' -exec rm -rf {} + 2>/dev/null || true
+# Clean existing install directory except tools (tools only purged if version changed) and
+# backups: an older version saved its snapshots there, and the engine still restores from them
+find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || true
 
 # Copy updated CLI files
 cp -R "\${SOURCE_SUBFOLDER}/"* "$INSTALL_DIR/"

@@ -89,7 +89,7 @@ const stats = [
       <h1 class="h1 mt-3">Android bloatware package list by OEM</h1>
       <p class="lead mt-stack">
         The {SITE_NAME} rule set lists {total} Android packages, each with what it does, a safety tier and a
-        recommended action. Tier 1 is classed as safe on any phone, Tier 2 covers features you may use, Tier 3 is for
+        recommended action. Tier 1 is classed as safe to disable, Tier 2 covers features you may use, Tier 3 is for
         experts and Tier 4 is never changed. The <a class="link" href="/app">web app</a> and the
         <a class="link" href="/#cli">CLI</a> apply these rules.
       </p>
@@ -312,8 +312,9 @@ const stats = [
         <p class="eyebrow">Use it</p>
         <h2 class="h2">How the list is used</h2>
         <p class="lead">
-          Both tools read the same {plural(sourceFiles.length, 'rule file')}, save a snapshot before every change and
-          refuse the {RULE_STATS.critical} critical packages.
+          Both tools read the same {plural(sourceFiles.length, 'rule file')}, save a snapshot before every disable or
+          uninstall and refuse the {RULE_STATS.critical} critical packages. Whatever action a rule recommends, an
+          uninstall is refused for a package that is not a system app.
         </p>
       </div>
 
@@ -333,8 +334,8 @@ const stats = [
             <Icon name="terminal" class="size-6 text-accent" />
             <span class="h4 mt-4 block">Command line</span>
             <span class="mt-1 block text-sm text-muted">
-              Scan a phone, preview one tier with a dry run, then apply it. The rule file of the phone's brand is
-              loaded for you.
+              Scan a phone, preview one tier with a dry run, then apply it. The rule files that name the phone's
+              brand are loaded for you.
             </span>
           </a>
         </li>

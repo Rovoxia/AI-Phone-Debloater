@@ -10,10 +10,11 @@
  *   answer engine quotes it.
  * - Only what the code does. No performance figures, no warranty or banking-app promises, no
  *   claims about other tools.
- * - Counts come from the dataset through tiers.ts.
+ * - Counts come from the dataset through tiers.ts. So does a rule that an answer names: OTA_RULE,
+ *   or namedRule() for another one, which stops the build when that rule changes tier.
  * - Inline tags only: <code>, <strong>, <em>, <a href>. No block elements.
  */
-import { RULE_STATS, TIERS, TIER_3_RULE } from './tiers';
+import { OTA_RULE, RULE_STATS, TIERS, namedRule } from './tiers';
 
 export interface FaqItem {
   /** Stable anchor: the item renders as <details id={id}>, linkable as /#<id>. */
@@ -40,6 +41,9 @@ function item(id: string, question: string, answerHtml: string): FaqItem {
   return { id, question, answerHtml, answer: toText(answerHtml) };
 }
 
+// The Tier 1 rule whose own `breaks` sentence says that update notices stop with it (OTA answer).
+const MOTOROLA_NOTICES = namedRule('com.motorola.ccc.notification', 1);
+
 const tierSentence = TIERS.map((t) =>
   t.removable
     ? `<strong>${t.label} (${t.name})</strong> has ${t.count} ${t.count === 1 ? 'rule' : 'rules'}. ${t.description}`
@@ -50,17 +54,17 @@ export const FAQ: FaqItem[] = [
   item(
     'root',
     'Do I need root access to debloat my phone?',
-    "No. AI Phone Debloater does not need root or an unlocked bootloader. It uses standard ADB package-manager commands (<code>pm disable-user</code> and <code>pm uninstall -k</code>) that change an app's state for one Android user profile, user 0 by default, and it never writes to the system partition.",
+    "No. AI Phone Debloater does not need root or an unlocked bootloader. It uses standard ADB package-manager commands (<code>pm disable-user</code> and <code>pm uninstall -k</code>) that change an app's state for one Android user profile, user 0 by default, and it never writes to the system partition. If a phone refuses to uninstall system apps over ADB, which is reported for Android 17, the run stops and the tool says to disable them instead.",
   ),
   item(
     'backup',
     'What should I back up before debloating, and how do I stay safe?',
-    `AI Phone Debloater saves a snapshot of package states before it changes anything, and it refuses to touch ${RULE_STATS.critical} critical system packages. A snapshot records which packages were installed and enabled, not your files, so back up photos and other important data first. Start with Tier 1, and in the CLI run <code>--dry-run</code> to preview a plan before you apply it.`,
+    `AI Phone Debloater saves a snapshot of package states before it disables or uninstalls anything, and it refuses to touch ${RULE_STATS.critical} critical system packages. It also skips the app in use as the phone's home screen, keyboard, phone app or SMS app; that check is not yet confirmed on a real phone. A snapshot records which packages were installed and enabled, not your files, so back up photos and other important data first. Start with Tier 1, and in the CLI run <code>--dry-run</code> to preview a plan before you apply it.`,
   ),
   item(
     'restore-apps',
     'Can I restore an app after removing it?',
-    'Yes. AI Phone Debloater writes a snapshot before every change, and the CLI restores it with <code>--restore</code>. A single app can also be brought back over ADB: <code>adb shell cmd package install-existing --user 0 &lt;package&gt;</code> for an uninstalled app, or <code>adb shell pm enable --user 0 &lt;package&gt;</code> for a disabled one. System apps stay on the read-only system image; they are only removed for the user profile.',
+    'Yes. AI Phone Debloater writes a snapshot before every disable or uninstall, and the CLI restores it with <code>--restore</code>, or brings one package back with <code>--restore --package &lt;package&gt;</code>. A single app can also be brought back over ADB: <code>adb shell cmd package install-existing --user 0 &lt;package&gt;</code> for an uninstalled app, or <code>adb shell pm enable --user 0 &lt;package&gt;</code> for a disabled one. System apps stay on the read-only system image; they are only removed for the user profile. The tool refuses to uninstall any other package, because it could not be brought back; such a package can still be disabled.',
   ),
   item(
     'benefits',
@@ -70,12 +74,12 @@ export const FAQ: FaqItem[] = [
   item(
     'comparison',
     'What does AI Phone Debloater do that a manual ADB debloat does not?',
-    `AI Phone Debloater checks every package against ${RULE_STATS.total} curated rules: ${RULE_STATS.removable} removal rules in three safety tiers and ${RULE_STATS.critical} critical system packages that it refuses to touch. It saves a restore snapshot before each change, and it runs three ways: a Python CLI, a web app in the browser, and a prompt for AI coding agents. It is free, MIT-licensed and needs no root.`,
+    `AI Phone Debloater looks up every installed package in a curated set of ${RULE_STATS.total} rules: ${RULE_STATS.removable} removal rules in three safety tiers and ${RULE_STATS.critical} critical system packages that it refuses to touch. It saves a restore snapshot before each disable or uninstall, and it runs three ways: a Python CLI, a web app in the browser, and a prompt for AI coding agents. It is free, MIT-licensed and needs no root.`,
   ),
   item(
     'ota',
     'Will debloating affect OTA system updates?',
-    `No, with one exception. AI Phone Debloater changes package state for a user profile and never modifies the read-only system partition, so official over-the-air updates keep downloading and installing. The exception is the single Tier 3 rule, the Transsion OTA updater (<code>${TIER_3_RULE.package}</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again.`,
+    `No, with one exception. AI Phone Debloater changes package state for a user profile and never modifies the read-only system partition, so official over-the-air updates keep downloading and installing. The exception is one Tier 3 rule, the Transsion OTA updater (<code>${OTA_RULE.package}</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again. Notices are another matter: the Tier 1 rule ${MOTOROLA_NOTICES.name} switches off Motorola's own notices, which include its notifications about software updates.`,
   ),
   item(
     'safety-tiers',
@@ -90,6 +94,16 @@ export const FAQ: FaqItem[] = [
   item(
     'oem-rules',
     'How do the OEM debloat rules work across phone brands?',
-    `AI Phone Debloater reads the phone's manufacturer over ADB (<code>ro.product.manufacturer</code>) and loads the universal rules plus the rule files that match that brand; if the manufacturer is unknown, it loads every OEM file. The rules cover Samsung, Xiaomi, Google Pixel, OnePlus, Oppo, Realme, Vivo, Motorola, Huawei and Transsion (Tecno, Infinix, itel). Every rule is listed in the <a href="/oems">package list by OEM</a>.`,
+    `The AI Phone Debloater CLI reads the phone's manufacturer over ADB (<code>ro.product.manufacturer</code>) and loads the universal rules plus the rule files that name that brand. A brand without a rule file gets the universal rules only, and so does a phone that reports no manufacturer. The CLI prints a warning in both cases. Its flag <code>--manufacturer</code> sets the brand by hand, for example <code>--manufacturer samsung</code>. The web app checks each package against the whole rule set instead. The rules cover Samsung, Xiaomi, Google Pixel, OnePlus, Oppo, Realme, Vivo, Motorola, Huawei and Transsion (Tecno, Infinix, itel). Every rule is listed in the <a href="/oems">package list by OEM</a>.`,
+  ),
+  item(
+    'web-app',
+    'Can I debloat my phone from the browser?',
+    'Yes. The AI Phone Debloater <a href="/app">web app</a> connects to the phone over WebUSB in a Chromium browser such as Chrome or Edge, or through the local bridge in any browser. Its table opens on <strong>Bloat found</strong>, the packages with a Tier 1 to 3 rule that are still enabled, or on <strong>All</strong> when the phone cannot say which packages are installed. In the table, <strong>Freeze</strong> (disable), <strong>Uninstall</strong> and <strong>Restore</strong> each open a confirmation dialog first. Over WebUSB the page counts the packages of a run, and <strong>Stop</strong> ends the run after the package in progress. If the USB cable comes out, the page connects again when the same phone is back and reads its package lists again. The page keeps its snapshots in the browser. In the <strong>Snapshots</strong> dialog, <strong>Restore</strong> puts the packages of a snapshot back and opens no confirmation dialog. <strong>Import JSON</strong> reads snapshot files of the web app, the CLI and the bridge.',
+  ),
+  item(
+    'web-app-checks',
+    'What does the web app check before it changes a package?',
+    'Before a Freeze or an Uninstall, the AI Phone Debloater web app makes three checks. It asks the phone for its home screen, keyboard, phone app and SMS app and skips them. Without a full answer, or with an answer that names no app at all, it changes nothing. It uninstalls only system apps; any other package can be frozen. A run stops when the phone is no longer reachable or refuses to uninstall system apps, which is reported for Android 17, and the activity log lists the packages after that point as &quot;Not attempted: the run stopped.&quot; Over WebUSB the page makes these checks itself; through the local bridge the bridge makes them. Through an older bridge that does not make the in-use check, the page switches Freeze and Uninstall off and keeps Restore. Through one that cannot list the system apps, it switches Uninstall off. A note above the table says how to update the bridge. These checks are not yet confirmed on a real phone.',
   ),
 ];

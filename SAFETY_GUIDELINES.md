@@ -1,6 +1,6 @@
 # AI-Phone-Debloater — Safety Guidelines
 
-Read this document in full before running the debloat engine on a real device. It explains the Android package architecture, why personal data is safe, how the blacklist protects critical packages, and exactly how to recover in every scenario.
+Read this document in full before running the debloat engine on a real device. It explains the Android package architecture, why personal data is safe, how the blacklist protects critical packages, and how to recover.
 
 ---
 
@@ -42,7 +42,7 @@ Android supports multiple users. The primary user is `user 0`. When you "uninsta
 1. Unregisters the package for that user (removes it from the launcher, settings, and package list for that user).
 2. Optionally removes the app's private data under `/data/user/0/<package>` — unless you pass `-k` (keep data).
 
-This is why debloating via `pm uninstall -k --user 0` is safe, rootless, and fully reversible: you are only changing **user-level registration state**, never the system image.
+This is why debloating via `pm uninstall -k --user 0` needs no root and can be undone for a system app: you are only changing **user-level registration state**, never the system image.
 
 ---
 
@@ -61,11 +61,13 @@ This is why debloating via `pm uninstall -k --user 0` is safe, rootless, and ful
 - Unregisters the package for `user 0` (apps see it as uninstalled).
 - The `-k` flag means **keep data**: the app's private directory under `/data/user/0/<package>` is preserved.
 - Because `/system` is read-only, the APK itself usually remains on disk; only the user-level registration is dropped.
-- **Reversible.** Reinstall for user 0 and data is still there thanks to `-k`.
+- **Reversible for system apps.** Reinstall for user 0 and data is still there thanks to `-k`.
+- **System apps only.** For a package that `pm list packages -s` does not list, restore could not undo an uninstall. The engine, the bridge and the web app skip such a package and say why: disable it instead, or uninstall it on the phone. If the phone lists no system app at all, they take the answer as failed and uninstall nothing.
+- **Android 8.0 or newer only.** A phone that reports an SDK level below 26 (Android 7.1 or older) has no `install-existing`, so restore could not undo an uninstall there. The engine, the bridge and the web app uninstall nothing on such a phone: disable instead.
 
 ### Why apps can be "uninstalled" without root
 
-On modern Android, pre-installed apps live in `/system` or `/product` (read-only). `pm uninstall --user 0` does not delete those read-only APKs. It removes the package from the **current user's** view. That is why no root is required and why it cannot break the OS the way deleting files from `/system` would.
+On modern Android, system apps live in `/system` or `/product` (read-only). `pm uninstall --user 0` does not delete those read-only APKs. It removes the package from the **current user's** view. That is why no root is required and why it cannot break the OS the way deleting files from `/system` would.
 
 ### Restoration: `cmd package install-existing`
 
@@ -91,54 +93,64 @@ AI-Phone-Debloater **never** runs:
 - `pm uninstall --user 0 --force <package>` — wipes data, no fallback.
 - `rm -rf /data/...` or any direct filesystem deletion.
 
-Your photos, contacts, WhatsApp, and logins stay 100% untouched because the tool only changes **package registration state** for `user 0`, never the files under `/data`.
+The tool only changes **package registration state** for `user 0` and runs no command that deletes files under `/data`, so your photos, contacts, WhatsApp data, and logins are not deleted.
 
 ### What `-k` actually preserves
 
 When you run `pm uninstall -k --user 0 <package>`:
 - Package registration for user 0 is removed.
 - `/data/user/0/<package>` (databases, SharedPreferences, files, login tokens) is **kept**.
-- If you later reinstall the package for user 0, Android re-links it to that same data directory, so the app resumes exactly as before.
+- If you later reinstall the package for user 0, Android re-links it to that same data directory, so the app comes back with its data.
 
 ---
 
 ## 5. Blacklist breakdown: code-level protection of critical packages
 
-Some packages manage fundamental subsystems (status bar, telephony, radio, settings provider, Bluetooth, Wi-Fi, keystore). Touching them can break calls, networking, or boot. AI-Phone-Debloater protects them with **code-level checks** in `cli/rules/critical-do-not-touch.json` and the debloat engine.
+Some packages manage fundamental subsystems (status bar, telephony, radio, settings provider, Bluetooth, Wi-Fi, keystore). Touching them can break calls, networking, or boot. AI-Phone-Debloater protects them with **code-level checks** in `cli/rules/critical-do-not-touch.json` and the debloat engine. The same list holds the stock home screen, phone, SMS and contacts apps and each brand's own keyboard. The table gives examples; the file is the full list.
 
 ### Blacklisted categories (never remove or disable)
 
 | Package / category | System role | Why it must not be touched |
 |---|---|---|
-| `com.android.systemui` | Status bar, notification shade, quick settings, recents | Removes the entire UI shell; notifications and settings become inaccessible |
-| `com.android.server.telecom` | Telecom service: calls, SMS routing, Bluetooth headset | Breaks calling, SMS, MTP over Bluetooth headset |
-| `com.android.providers.telephony` | Cellular provider, SIM card management | Cellular connectivity, calling, carrier profile |
-| `com.android.keychain` | Keystore backend, secure storage | Fingerprint unlock breaks, encryption metadata corrupts |
-| `com.android.phone` / `com.android.server.telephony` | RIL: cellular radio backend | Network, carrier settings, signal bars |
-| `com.android.providers.settings` | Settings provider DB | Persistent settings corruption, boot loop |
-| `com.android.bluetooth` / `com.android.server.bluetooth` | Bluetooth daemon | BT pairing/audio fails, module init failure |
-| `com.android.wifi` / `com.android.wifi.service` / `com.android.server.wifi` | Wi-Fi daemon | Wi-Fi, hotspot, peer discovery fail |
+| `com.android.systemui` | Status bar, navigation bar, notification shade, quick settings, system dialogs | Loss of the whole UI shell; can cause a boot loop |
+| `com.android.server.telecom` | Telecom service: incoming, outgoing and emergency calls, the in-call screen | The dialer and telephony need it |
+| `com.android.telephony` / `com.android.providers.telephony` | Telephony data: SIM, SMS, call state | The mobile network and emergency calls need it |
+| `com.android.keychain` | Access to the credentials and private keys in the keystore | VPN, enterprise Wi-Fi and secure apps need it |
+| `com.android.phone` / `com.android.server.telephony` | Call handling and the cellular radio backend (RIL) | Cellular network connectivity and emergency services need them |
+| `com.android.settings` / `com.android.providers.settings` | The Settings app and the store of system, secure and global settings | The phone cannot be configured; many system services need the stored settings |
+| `com.android.packageinstaller` | Installs, updates and removes apps, handles permissions | Packages can no longer be managed |
+| `com.android.bluetooth` / `com.android.server.bluetooth` | Bluetooth stack and service | Bluetooth devices and features stop working |
+| `com.android.wifi` / `com.android.wifi.service` / `com.android.server.wifi` | Wi-Fi stack: scanning, association, connectivity | Wireless networking stops |
+| `com.google.android.gms` / `com.google.android.gsf` | Google Play services and the Google Services Framework | Removing them can prevent boot or break core functions |
+| Stock home screens, e.g. `com.sec.android.app.launcher`, `com.miui.home`, `com.google.android.apps.nexuslauncher` | Home screen (launcher) | On these brands the recent-apps view or gesture navigation stops working without it |
+| A brand's own keyboard, e.g. `com.samsung.android.honeyboard`, `com.google.android.inputmethod.latin` | Keyboard | Without a keyboard that works before the first unlock, the phone cannot be unlocked after a restart |
+| Stock phone, SMS and contacts apps, e.g. `com.samsung.android.dialer`, `com.google.android.apps.messaging`, `com.samsung.android.app.contacts` | Calls, SMS, contacts | Calls and texts; other services may depend on the SMS app for verification codes |
+
+A third-party keyboard that a brand preloads (SwiftKey, Baidu) is not on the list. The in-use check below covers whatever keyboard is selected.
 
 ### How code-level checks work
 
 The debloat engine loads `cli/rules/critical-do-not-touch.json` before executing anything. Every package in a user's plan is compared against the blacklist:
 
-- If a package **matches** the blacklist, the engine **refuses** the action and logs a hard error, even if an AI agent recommended it.
+- If a package **matches** the blacklist, the engine **refuses** the action, even if an AI agent recommended it.
+- Before each disable or uninstall the engine and the bridge also ask the phone which app is its home screen, keyboard, phone app and SMS app. Over WebUSB the web app asks the phone itself. A package in one of those roles is skipped on every brand, whether or not it is on the list. If the phone gives no full answer, none of them changes anything: the engine ends the run with an error, the bridge answers with an error (HTTP `502`), and the web app shows the error. If the answer names no app for one of the roles, only the list protects that role. An answer that names no app at all counts as no answer.
 - The engine never executes `pm uninstall --force` under any circumstances.
+
+The in-use check, the limit of uninstalls to system apps and the restart check (`--reboot-check`) were tried on a simulated phone only: they are not yet confirmed on a real phone.
 
 If a user insists on a blacklisted package, the answer is still no: critical packages are never disabled, uninstalled, or modified, and the engine has no override.
 
 ---
 
-## 6. Recovery guide: what to do in every scenario
+## 6. Recovery guide
 
 | Scenario | What happened | Recovery |
 |---|---|---|
-| You disabled an app and want it back | `pm disable-user --user 0 <pkg>` | `adb shell pm enable --user 0 <pkg>` (or engine `--restore`) |
-| You uninstalled with `-k` and want data back | `pm uninstall -k --user 0 <pkg>` | Reinstall for user 0; `/data/user/0/<pkg>` is preserved so the app resumes with accounts/settings |
+| You disabled an app and want it back | `pm disable-user --user 0 <pkg>` | `adb shell pm enable --user 0 <pkg>` (or engine `--restore --package <pkg>`) |
+| You uninstalled with `-k` and want data back | `pm uninstall -k --user 0 <pkg>` | Reinstall for user 0 (`--restore --package <pkg>` does it); `/data/user/0/<pkg>` is preserved so the app resumes with accounts/settings |
 | You disabled something and the UI broke | A system UI component was disabled | Boot into safe mode or use `adb shell cmd package enable <pkg>` / `install-existing` |
-| The phone won't boot | Should not happen — `/system` is never touched | If it does, it is unrelated to this tool; use your OEM's recovery / factory image |
-| You want to undo everything | Multiple packages debloated | Restore from a snapshot via `--restore <SNAPSHOT>` (single packages: interactive menu option `9`, Pick packages to restore), or re-apply a saved plan in reverse |
+| The phone does not start properly after a change | A package the phone needs was turned off | While adb still answers: engine `--restore`. Otherwise use your OEM's recovery; a factory reset brings back every system app, because `/system` is never touched. To find this out while the cable is still connected, run the change with `--reboot-check` |
+| You want to undo everything | Multiple packages debloated | Restore each run's snapshot via `--restore <SNAPSHOT>` (`--list-snapshots` lists them). Single packages: `--restore --package <pkg>`, or `--restore --pick` (interactive menu option `9`, Pick packages to restore) for a checklist of what is uninstalled or disabled now |
 
 ### Emergency rollback commands
 
@@ -160,11 +172,19 @@ adb shell pm list packages --user 0
 
 # Full engine snapshot rollback
 python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>
+
+# One package with the engine, no snapshot needed (install for the user, then enable)
+python cli/src/debloat_engine.py --restore --package <package>
+
+# A checklist of the packages that are uninstalled or disabled now
+python cli/src/debloat_engine.py --restore --pick
 ```
 
 ### Rollback command
 
-The engine provides `python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>` to restore any package state from a snapshot on demand without a factory reset. Every debloat action recommended by an AI agent must be reversible using this path.
+The engine provides `python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>` to put each package of a snapshot back, without a factory reset. Every debloat action recommended by an AI agent must be reversible using this path.
+
+If a package broke something, restore it first. Then report it with the form [A package broke something](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_broke_something.yml), so the rule for that package can be corrected. Leave out the phone's serial number.
 
 ---
 
@@ -172,6 +192,6 @@ The engine provides `python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENA
 
 1. **Personal files protected.** Never delete, modify, or move SMS, contacts, photos, app data, call logs, or personal files. Commands target packages and system state only.
 2. **Dry-run first.** Every debloat command is verified with `--dry-run` before executing. If anything looks risky, ask for confirmation instead of proceeding.
-3. **Rollback is always possible.** A rollback can restore any package on demand. No factory reset is ever required.
+3. **Every change has a way back.** The engine writes a snapshot before each disable or uninstall (unless `--no-backup` is passed), `--restore` puts those packages back, and an uninstall is limited to system apps, which restore can bring back.
 4. **User data is sacred.** Data lives under `/data/user/0`; system state lives under `/system`, `/vendor`. You only touch the user partition where specified (`--user 0`).
 5. **Blacklist is absolute.** Critical packages are protected by code-level checks and are never removed, disabled, or modified; the engine has no override.

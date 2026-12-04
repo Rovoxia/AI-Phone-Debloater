@@ -20,7 +20,7 @@ export const CATEGORY_INFO: { name: PostCategory; id: string; description: strin
     name: 'Brand guides',
     id: 'brand-guides',
     description:
-      'One guide per phone maker. Each lists the rules for that brand, by tier, and says what stops working when a group of them is turned off.',
+      'Guides by phone maker. Each lists the rules for the phones it covers, by tier, and says what stops working when a group of them is turned off.',
   },
   {
     name: 'Setup',

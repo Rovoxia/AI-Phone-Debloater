@@ -1,5 +1,11 @@
 {
   "manufacturer": "BBK (Oppo, Vivo, Realme)",
+  "applies_to": [
+    "oppo",
+    "realme",
+    "vivo",
+    "oneplus"
+  ],
   "version": "1.0.0",
   "description": "Comprehensive debloat rules for BBK Electronics smartphone brands: Oppo (ColorOS), Vivo (FuntouchOS/OriginOS), and Realme (Realme UI).",
   "rule": "bbk-oppo-vivo-realme",
@@ -10,6 +16,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "Secondary app market with aggressive ad notifications, recommended app popups, and auto-downloading bloatware.",
+      "breaks": "Apps you installed from the App Market no longer update there.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -19,6 +26,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "Vivo proprietary app store. Safe to disable when using Google Play Store.",
+      "breaks": "Apps you installed from V-Appstore no longer update there.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -46,6 +54,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Storefront for purchasing wallpapers, lockscreens, and system fonts.",
+      "breaks": "You can no longer get themes, wallpapers, lock screens or fonts from the Theme Store.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -55,6 +64,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Vivo theme marketplace client.",
+      "breaks": "You can no longer change the theme or add new themes, fonts and wallpapers.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -114,10 +124,11 @@
     },
     {
       "package": "com.vivo.imanager",
-      "name": "Vivo iManager Telemetry",
-      "tier": 2,
-      "category": "telemetry",
-      "description": "Background system manager known for aggressive RAM killing, security scanning, and battery stats logging.",
+      "name": "Vivo iManager",
+      "tier": 3,
+      "category": "optional_feature",
+      "description": "Vivo's phone manager. With it off, its tools stop working: space cleanup, security scan, data usage management, app encryption, battery management and App Clone.",
+      "breaks": "iManager's tools stop: space cleanup, security scan, data usage management, app encryption, battery management and App Clone.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -125,8 +136,9 @@
       "package": "com.coloros.phonemanager",
       "name": "ColorOS Phone Manager",
       "tier": 2,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "System cleaner and storage scanner bundled on ColorOS and Realme UI.",
+      "breaks": "Phone Manager's cleanup, storage scan and security scan tools stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -142,27 +154,30 @@
     {
       "package": "com.vivo.game",
       "name": "Vivo Game Center",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
-      "description": "Game store and floating in-game overlay from Vivo.",
+      "description": "Vivo's Game Center, also labelled Game Space: a game store with a floating overlay in games. With it off, it no longer opens and the overlay stops.",
+      "breaks": "Vivo's Game Center (Game Space) no longer opens, and its floating in-game overlay stops.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
     {
       "package": "com.coloros.assistantscreen",
       "name": "Smart Assistant (Breeno Feed)",
-      "tier": 1,
-      "category": "adware",
+      "tier": 2,
+      "category": "optional_feature",
       "description": "ColorOS leftmost smart widget screen displaying sponsored cards and quick apps.",
+      "breaks": "The Smart Assistant (Shelf) screen goes away, and the Now Playing notification on the lock screen can stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
     {
       "package": "com.coloros.pictorial",
       "name": "ColorOS Lockscreen Magazine",
-      "tier": 1,
+      "tier": 3,
       "category": "adware",
-      "description": "Lockscreen wallpaper carousel displaying promotional commercial images.",
+      "description": "Lock screen magazine of ColorOS: a wallpaper carousel that shows promotional images. With it off, the Lock screen settings are reported to become unreachable.",
+      "breaks": "The Lock screen settings are reported to become unreachable.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },

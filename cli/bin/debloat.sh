@@ -6,12 +6,12 @@ CLI_DIR="$(cd "$BIN_DIR/.." && pwd)"
 ROOT_DIR="$(cd "$BIN_DIR/../.." && pwd)"
 
 # Installed flat layout (VERSION beside bin/) first, then the repo root.
+# No "cd" outside the subshells above: the engine starts in the folder the user called from, so a relative
+# path in an argument (--packages-from, --report-json, --export-ai) means the file there.
 if [ -f "$CLI_DIR/VERSION" ]; then
     APP_VERSION=$(tr -d '\r\n' < "$CLI_DIR/VERSION")
-    cd "$CLI_DIR"
 elif [ -f "$ROOT_DIR/VERSION" ]; then
     APP_VERSION=$(tr -d '\r\n' < "$ROOT_DIR/VERSION")
-    cd "$ROOT_DIR"
 else
     echo "[ERROR] VERSION file not found at $CLI_DIR/VERSION or $ROOT_DIR/VERSION" >&2
     exit 1
@@ -80,7 +80,8 @@ if ! command -v adb >/dev/null 2>&1; then
         PLATFORM_URL="https://dl.google.com/android/repository/platform-tools-latest-linux.zip"
     fi
     mkdir -p "$CLI_DIR/tools"
-    "$PY" -c "
+    # -P: "python -c" would otherwise look for these modules in the user's current folder first.
+    "$PY" -P -c "
 import urllib.request, zipfile, io, sys
 url = sys.argv[1]; out_dir = sys.argv[2]
 print('[INFO] Fetching platform-tools...')
@@ -98,8 +99,6 @@ print('[OK] Download complete.')
         echo "[WARNING] ADB download failed. Install Android platform-tools and put adb on PATH, or pass --adb-path." >&2
     fi
 fi
-
-echo "AI-Phone-Debloater v$APP_VERSION"
 
 echo "Launching AI-Phone-Debloater v$APP_VERSION..."
 if [ "$#" -eq 0 ] && [ ! -t 0 ]; then

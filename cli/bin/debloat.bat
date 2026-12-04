@@ -7,12 +7,14 @@ set "ROOT_DIR=%BIN_DIR%..\.."
 
 :: Installed flat layout (VERSION beside bin\) first, then the repo root.
 :: Paths stay quoted inside ( ) blocks: an unquoted ")" from a folder like "name (1)" ends the block.
+:: pushd, not cd: the checks below run in the tool's folder, because cmd, "where" and "python -c" all look in
+:: the current folder first. popd returns to the user's folder before the engine starts.
 if exist "%CLI_DIR%\VERSION" (
     set /p APP_VERSION=<"%CLI_DIR%\VERSION"
-    cd /d "%CLI_DIR%"
+    pushd "%CLI_DIR%"
 ) else if exist "%ROOT_DIR%\VERSION" (
     set /p APP_VERSION=<"%ROOT_DIR%\VERSION"
-    cd /d "%ROOT_DIR%"
+    pushd "%ROOT_DIR%"
 ) else (
     echo [ERROR] VERSION file not found at "%CLI_DIR%\VERSION" or "%ROOT_DIR%\VERSION"
     exit /b 1
@@ -85,11 +87,16 @@ where adb >nul 2>&1 || (
 
 :: Launch debloat engine: all arguments pass straight through, none means --interactive.
 :: The call stays outside ( ) blocks so an argument containing ")" cannot end one.
+:: The engine starts in the folder the user called from, so a relative path in an argument (--packages-from,
+:: --report-json, --export-ai) means the file there. NoDefaultCurrentDirectoryInExePath: cmd must not take a
+:: "python" that lies in that folder when PY is a bare name.
 echo Launching debloat engine...
 echo.
 set "ENGINE_ARGS=%*"
 set "DEFAULT_ARG="
 if not defined ENGINE_ARGS set "DEFAULT_ARG=--interactive"
+popd
+set "NoDefaultCurrentDirectoryInExePath=1"
 "%PY%" "%CLI_DIR%\src\debloat_engine.py" %* %DEFAULT_ARG%
 set "RC=%ERRORLEVEL%"
 echo.

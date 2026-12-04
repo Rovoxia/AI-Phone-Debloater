@@ -1,5 +1,10 @@
 {
   "manufacturer": "OnePlus",
+  "applies_to": [
+    "oneplus",
+    "oppo",
+    "realme"
+  ],
   "version": "1.0.0",
   "description": "Safe debloat rules for OnePlus smartphones running OxygenOS and ColorOS unified base, targeting background diagnostic loggers, HeyTap analytics, and promotional apps.",
   "rule": "oneplus-oxygenos",
@@ -79,9 +84,10 @@
     {
       "package": "com.heytap.mcs",
       "name": "HeyTap Mobile Cloud Push Service",
-      "tier": 1,
-      "category": "telemetry",
+      "tier": 2,
+      "category": "optional_feature",
       "description": "BBK / HeyTap background push notification channel for cloud services.",
+      "breaks": "HeyTap Cloud, the App Market, screencasting, PC Connect and Quick device connect can stop working without this push service.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -91,6 +97,7 @@
       "tier": 2,
       "category": "bloatware",
       "description": "Secondary cloud backup engine. Safe to remove if using Google Drive/Photos.",
+      "breaks": "HeyTap Cloud no longer backs up your data.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -100,6 +107,7 @@
       "tier": 2,
       "category": "bloatware",
       "description": "HeyTap account registration and login manager.",
+      "breaks": "HeyTap account sign-in stops, so HeyTap Cloud and early-access system testing no longer work.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -107,8 +115,9 @@
       "package": "com.heytap.openid",
       "name": "HeyTap OpenID",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "HeyTap cross-app advertising tracking identifier.",
+      "breaks": "Cloud drive features are reported to misbehave once this is off.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -151,18 +160,19 @@
     {
       "package": "com.oplus.cosa",
       "name": "COSA Game Acceleration",
-      "tier": 1,
-      "category": "telemetry",
-      "description": "Proprietary gaming telemetry and GPU frequency scaling daemon.",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "App Enhancement Services: a gaming telemetry and performance tuning service. With it off, the Games app no longer detects games and games can drop from 120 Hz to 60 Hz or lower.",
+      "breaks": "The Games app no longer detects games, and games can drop from 120 Hz to 60 Hz or lower.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
     {
       "package": "com.oplus.postmanservice",
-      "name": "OPlus Postman Service",
+      "name": "OPlus Diagnostics (Postman Service)",
       "tier": 1,
       "category": "telemetry",
-      "description": "Internal push notification router for Oppo/OnePlus bundled apps.",
+      "description": "Diagnostics service, used for the calibration of hardware.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -172,6 +182,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Digital wellbeing mindfulness app that locks device for designated intervals.",
+      "breaks": "Zen Mode is no longer available.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     }

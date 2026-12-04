@@ -804,6 +804,483 @@
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
+    },
+    {
+      "package": "com.android.inputmethod.latin",
+      "name": "Android Keyboard (AOSP)",
+      "category": "framework_core",
+      "description": "Stock keyboard of AOSP-based Android builds.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.mms",
+      "name": "Messaging (SMS/MMS)",
+      "category": "telephony_radio_emergency",
+      "description": "Stock SMS/MMS app. Huawei, Xiaomi, Vivo and Oppo also ship their own SMS app under this package name.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.apps.nexuslauncher",
+      "name": "Pixel Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on Google Pixel phones. Without it, neither gesture navigation nor the three navigation buttons work.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.dialer",
+      "name": "Google Phone (Dialer)",
+      "category": "telephony_radio_emergency",
+      "description": "Google's phone (dialer) app, the default phone app on some phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.apps.messaging",
+      "name": "Google Messages",
+      "category": "telephony_radio_emergency",
+      "description": "Google's SMS and RCS app. Other services may depend on it for SMS, MMS and verification codes.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.contacts",
+      "name": "Google Contacts",
+      "category": "framework_core",
+      "description": "Google's contacts app.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.sec.android.app.launcher",
+      "name": "Samsung One UI Home",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on Samsung phones. Turning it off also breaks the recent-apps button on newer One UI versions.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.honeyboard",
+      "name": "Samsung Keyboard",
+      "category": "framework_core",
+      "description": "Stock keyboard on Samsung phones. Without a keyboard that works before the first unlock, the phone cannot be unlocked after a restart.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.sec.android.inputmethod",
+      "name": "Samsung Keyboard (older phones)",
+      "category": "framework_core",
+      "description": "Stock keyboard on older Samsung phones, later replaced by com.samsung.android.honeyboard.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.dialer",
+      "name": "Samsung Phone",
+      "category": "telephony_radio_emergency",
+      "description": "Stock phone (dialer) app on Samsung phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.incallui",
+      "name": "Samsung In-Call UI",
+      "category": "telephony_radio_emergency",
+      "description": "The screen for incoming and ongoing calls on Samsung phones, with the answer, hang-up and speaker controls.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.app.telephonyui",
+      "name": "Samsung Telephony UI",
+      "category": "telephony_radio_emergency",
+      "description": "Call settings and SIM screens of the Samsung Phone app. Without it the Phone app's settings and the SIM manager stop working.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.messaging",
+      "name": "Samsung Messages",
+      "category": "telephony_radio_emergency",
+      "description": "Stock SMS/MMS app on Samsung phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.app.contacts",
+      "name": "Samsung Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on Samsung phones. The Phone app opens contacts through it, and the medical info and emergency contacts in Settings need it.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.miui.home",
+      "name": "MIUI System Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen of Xiaomi's MIUI. On MIUI 12 and later with Android 11 or later, gesture navigation and the recent-apps view stop working without it, even when another launcher is installed.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.mi.android.globallauncher",
+      "name": "POCO Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on POCO phones. Gesture navigation and the recent-apps view stop working without it.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "net.oneplus.launcher",
+      "name": "OnePlus Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on OnePlus phones. It also provides the recent-apps screen and the home and recents gestures.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oneplus.dialer",
+      "name": "OnePlus Dialer",
+      "category": "telephony_radio_emergency",
+      "description": "Stock phone (dialer) app on OnePlus phones running OxygenOS 11 or older.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oneplus.mms",
+      "name": "OnePlus Messages",
+      "category": "telephony_radio_emergency",
+      "description": "OnePlus's SMS app, the stock SMS app on some OnePlus phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oneplus.contacts",
+      "name": "OnePlus Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on OnePlus phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.oppo.launcher",
+      "name": "OPPO Home",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Oppo phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.bbk.launcher2",
+      "name": "Vivo Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Vivo phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.motorola.launcher3",
+      "name": "Motorola Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen on Motorola phones. The recent-apps button stops working without it, even when another launcher is in use.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.huawei.android.launcher",
+      "name": "Huawei Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Huawei phones. The recent-apps screen may need it even with another launcher installed.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.hihonor.android.launcher",
+      "name": "Honor Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen (launcher) on Honor phones. The recent-apps screen and gesture navigation need it.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.huawei.ohos.inputmethod",
+      "name": "Huawei Celia Keyboard",
+      "category": "framework_core",
+      "description": "Default keyboard on Huawei phones.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.huawei.contacts",
+      "name": "Huawei Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on Huawei phones. The phone (dialer) screen is part of this package.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.hihonor.contacts",
+      "name": "Honor Contacts",
+      "category": "framework_core",
+      "description": "Stock contacts app on Honor phones. The phone (dialer) screen is part of this package.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.transsion.hilauncher",
+      "name": "HiOS Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen of HiOS on Tecno phones. Removing it also breaks the recent-apps button.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.transsion.XOSLauncher",
+      "name": "XOS Launcher",
+      "category": "systemui_navigation",
+      "description": "Stock home screen of XOS on Infinix phones. Removing it also breaks the recent-apps screen.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.facemoji.lite.transsion",
+      "name": "Emoji Keyboard (Facemoji for Transsion)",
+      "category": "framework_core",
+      "description": "Preinstalled keyboard on Transsion phones. Infinix phones need it to show any keyboard after a restart, even with another keyboard installed.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.sh.smart.caller",
+      "name": "SmartCaller Phone",
+      "category": "telephony_radio_emergency",
+      "description": "Stock phone (dialer) app on Transsion phones (Tecno, Infinix, itel).",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.transsion.smartmessage",
+      "name": "Transsion Messages",
+      "category": "telephony_radio_emergency",
+      "description": "Stock messaging (SMS) app on Transsion phones (Tecno, Infinix, itel).",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.vzw.apnlib",
+      "name": "Verizon APN Library",
+      "category": "telephony_radio_emergency",
+      "description": "Verizon network settings (APN) library. Removing it is reported to stop calls and texts and to break Wi-Fi calling.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.packageinstaller",
+      "name": "Google Package Installer",
+      "category": "package_management_permissions",
+      "description": "Google's package installer, which seems to replace com.android.packageinstaller on newer phones. Since Android 9 it also handles app permissions, and removing it could cause a boot loop.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.permissioncontroller",
+      "name": "Google Permission Controller",
+      "category": "package_management_permissions",
+      "description": "Permission controller, which controls app permissions.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.permissioncontroller",
+      "name": "Permission Controller",
+      "category": "package_management_permissions",
+      "description": "Lets the user choose which permissions an app has. Removing it is reported to stop the app settings from opening and to cause a boot loop at the next restart.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.networkstack",
+      "name": "Google Network Stack",
+      "category": "wifi_bluetooth_network",
+      "description": "Network stack components: common IP services, network connectivity monitoring and captive login portal detection.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.documentsui",
+      "name": "Google Documents UI",
+      "category": "media_storage_core",
+      "description": "File selector that other apps use. The Storage Access Framework breaks when it is disabled.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.cellbroadcastreceiver",
+      "name": "Google Cell Broadcast Receiver",
+      "category": "telephony_radio_emergency",
+      "description": "Wireless emergency alerts. Cell broadcast delivers messages to many users in an area, and providers use it to send emergency and government alerts.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.providers.media.module",
+      "name": "Google Media Provider",
+      "category": "media_storage_core",
+      "description": "Media storage. On Android 11 and later it provides file access to apps that do not hold the Manage All Files permission; disabling it breaks file browsers and other forms of file access.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.timezone.updater",
+      "name": "Time Zone Updater",
+      "category": "framework_core",
+      "description": "Updates the clock automatically to match the current time zone. Removing it may cause a boot loop, as time zone packages often do.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.kgclient",
+      "name": "Samsung Payment Services",
+      "category": "security_keystore",
+      "description": "Removing it locks you out of the phone: a full-screen message says that Device Services was uninstalled in an unauthorised manner, and it stays after every restart until a factory data reset.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.timezone.data_R",
+      "name": "Samsung Time Zone Data (data_R)",
+      "category": "framework_core",
+      "description": "Time zone data on Samsung phones. Removing it is reported to cause a boot loop on the Galaxy A50: the package manager fails to start and the phone can no longer boot.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.timezone.data_Q",
+      "name": "Samsung Time Zone Data (data_Q)",
+      "category": "framework_core",
+      "description": "Appears to store time zone data on Samsung phones. Removing the similar package com.samsung.android.timezone.data_R is reported to leave a phone unable to boot.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.timezone.data.P",
+      "name": "Samsung Time Zone Data (data.P)",
+      "category": "framework_core",
+      "description": "Appears to hold Samsung's time zone data. Removing the similar package com.samsung.android.timezone.data_R is reported to leave a phone unable to boot.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.timezone.data.updater",
+      "name": "Samsung Time Zone Updater (data.updater)",
+      "category": "framework_core",
+      "description": "Samsung's time zone updater, used to detect the right time zone automatically. A similar Samsung package is reported to cause a boot loop when removed.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.timezone.autoupdate_O",
+      "name": "Samsung Time Zone Updater (autoupdate_O)",
+      "category": "framework_core",
+      "description": "Samsung's time zone updater, used to detect the right time zone automatically. Removing it is reported to cause a boot loop.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.motorola.timezonedata",
+      "name": "Motorola Time Zone Data",
+      "category": "framework_core",
+      "description": "Time zone data on Motorola phones, which updates the time zone when you travel to another country. Removing it is reported to cause a boot loop on the Moto G7 Power (Android 9 and 10).",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.miui.securitycenter",
+      "name": "MIUI Security",
+      "category": "security_keystore",
+      "description": "The MIUI Security app: app lock, data usage, security scan, cleaner, battery saver and blocklist. Removing it is reported to most likely cause a boot loop; on the Redmi Pad and on MIUI 13 and later it instead takes away the battery usage page and the app usage and removal page.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.miui.securitycore",
+      "name": "MIUI Security Core",
+      "category": "security_keystore",
+      "description": "Core features of the MIUI Security app: Enterprise Mode, Dual App, Second Space, adding fingerprints and gesture settings. Removing it may cause a boot loop, depending on the MIUI version and the phone.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.lbe.security.miui",
+      "name": "MIUI Permission Manager",
+      "category": "package_management_permissions",
+      "description": "Permission manager of MIUI, which lets you monitor the permission requests of apps.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.xiaomi.finddevice",
+      "name": "Xiaomi Find Device",
+      "category": "security_keystore",
+      "description": "Find My Device feature in the Settings of Xiaomi phones: it locates a lost phone and wipes it remotely. Removing it breaks the factory reset from Settings, the Security status page and Mi Account sign-in, and may cause a boot loop on some MIUI versions.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
     }
   ]
 }

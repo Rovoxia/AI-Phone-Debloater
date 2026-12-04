@@ -5,10 +5,10 @@ description: Most Pixel rules are optional Google features, not junk. See what T
 answer: >-
   A Pixel has little bloatware, so most of its rules in AI Phone Debloater are Tier 2: optional Google
   features such as Android Auto, Digital Wellbeing, Google Wallet and Now Playing. Run Tier 1 for the
-  few preloaded apps, then pick Tier 2 packages one at a time. Everything is done over ADB without root
-  and can be restored.
+  few preloaded apps, then pick Tier 2 packages one at a time. Everything is done over ADB without root,
+  and changes can be undone.
 pubDate: 2026-11-01
-updatedDate: 2026-11-23
+updatedDate: 2026-12-02
 category: Brand guides
 tags: [Google Pixel, Pixel, Android, Digital Wellbeing]
 oemIds: [pixel]
@@ -20,7 +20,7 @@ Less than on most phones. The table at the top of this page shows the split: the
 
 So the plan for a Pixel is different from the plan for other brands:
 
-1. Apply Tier 1. It also covers the [universal rules](/oems/universal) for carrier and partner apps.
+1. Apply Tier 1. It also covers the Tier 1 [universal rules](/oems/universal) for carrier and partner apps.
 2. Read the Tier 2 list and turn off single packages you know you do not use.
 
 ## What does Tier 1 turn off on a Pixel?
@@ -35,28 +35,29 @@ Go through the [full list](#rules) at the end of this page. These need the most 
 
 - **Personal Safety.** Car crash detection, safety check and emergency sharing. Keep it if you rely on any of them.
 - **Android Accessibility Suite (TalkBack) and Live Transcribe.** The screen reader and live speech-to-text. Keep them if you or anyone who uses the phone needs them.
-- **Device Health Services.** The rule file says it works out the battery estimates and the adaptive brightness models. Expect those to stop.
 - **Google Wallet.** Contactless payment and passes from the lock screen and quick settings.
 - **Android Auto.** Projection to a car display.
 
 The rest is easier to decide:
 
-- **Digital Wellbeing.** It logs app usage, notification counts and unlocks. That logging stops once it is off.
+- **Digital Wellbeing.** It logs app usage, notification counts and unlocks. That logging stops once it is off, and so do usage limits and the Wellbeing dashboard.
 - **Pixel Ambient Services.** This is Now Playing, the song identification on the lock screen.
-- **Pixel Recorder, Files by Google, Google Drive, Google Meet and YouTube Music.** Ordinary apps. Check that you have another file manager before you turn off Files by Google.
-- **Google Wallpapers, Pixel Live Wallpapers and Cinematic Wallpaper Effects.** Wallpaper pickers and effects.
+- **Pixel Recorder, Files by Google, Google Drive, Google One, Google Meet and YouTube Music.** Ordinary apps. Check that you have another file manager before you turn off Files by Google.
+- **Google Wallpapers, Pixel Live Wallpapers and Cinematic Wallpaper Effects.** Wallpaper pickers and effects. With Google Wallpapers off, the wallpaper section in Settings goes away.
+
+Device Health Services is Tier 3 (Extreme). It works out the battery time estimates and the adaptive brightness models. With it off those stop, and the Battery screen in Settings is reported to break. `--tier 2` does not select it. Leave it on unless you accept that loss.
 
 ## What stays protected on a Pixel?
 
-Google Play services, the Play Store, Google Services Framework, Gboard and Android System WebView are Tier 4 (Critical), along with the Android framework, System UI, telephony and Settings. The tool refuses to disable or uninstall them, whatever tier or flag you use. The [protected package list](/oems/critical) has all of them.
+Google Play services, the Play Store, Google Services Framework, Gboard and Android System WebView are Tier 4 (Critical), along with the Android framework, System UI, telephony and Settings. So are the Pixel Launcher and Google's Phone, Messages and Contacts apps. The tool refuses to disable or uninstall them, whatever tier or flag you use. The [protected package list](/oems/critical) has all of them.
 
-Apps with no rule, such as the Pixel Launcher, are listed as Unknown in a scan. No tier selects them.
+Apps with no rule are counted as Unknown in a scan. No tier selects them.
 
 ## How do you debloat a Pixel step by step?
 
 1. **Turn on USB debugging.** Settings > About phone, tap Build number seven times, then Developer options > USB debugging. The bootloader stays locked and nothing else in Developer options has to change.
 2. **Connect the phone** with a USB data cable and accept the "Allow USB debugging" prompt.
-3. **Scan.** This lists every package with its tier and changes nothing.
+3. **Scan.** This prints a count for each tier and lists the Tier 1 to Tier 3 packages. It changes nothing.
 
    ```bash
    python cli/src/debloat_engine.py --scan
@@ -89,7 +90,7 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 
 ## Is the web app easier for picking single packages?
 
-For a Pixel, often yes. The [web app](/app) shows every package with its tier and lets you act on the ones you choose. It works over WebUSB in Chrome, Edge and other Chromium browsers, asks you to confirm before every change and saves a snapshot in the browser first. It has no dry run.
+For a Pixel, often yes. The [web app](/app) opens on the filter "Bloat found": the packages with a Tier 1 to Tier 3 rule that are still enabled, each with its tier. If the phone cannot say which packages are installed, it opens on "All". You act on the ones you choose. It works over WebUSB in Chrome, Edge and other Chromium browsers. It asks you to confirm before every Freeze (its name for disable) and every Uninstall, and it saves a snapshot in the browser first. It has no dry run.
 
 ## How do you get a feature back?
 

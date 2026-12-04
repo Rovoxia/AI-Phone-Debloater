@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="og-title og-desc">
   <title id="og-title">AI Phone Debloater</title>
-  <desc id="og-desc">Remove Android bloatware over ADB. No root. 352 curated rules, 89 protected system packages, snapshot before every change. debloater.rovoxia.com</desc>
+  <desc id="og-desc">Remove Android bloatware over ADB. No root. Curated rules in three safety tiers, protected system packages, snapshot before every change. debloater.rovoxia.com</desc>
 
   <rect width="1200" height="630" fill="#0f172a" />
   <rect width="1200" height="8" fill="#10b981" />
@@ -20,13 +20,13 @@
 
     <g>
       <rect x="80" y="372" width="333" height="120" rx="14" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
-      <text x="108" y="428" font-size="40" font-weight="700" fill="#34d399">352</text>
-      <text x="108" y="465" font-size="20" fill="#cbd5e1">curated rules</text>
+      <text x="108" y="428" font-size="40" font-weight="700" fill="#34d399">Curated</text>
+      <text x="108" y="465" font-size="20" fill="#cbd5e1">rules in three safety tiers</text>
     </g>
     <g>
       <rect x="433" y="372" width="334" height="120" rx="14" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
-      <text x="461" y="428" font-size="40" font-weight="700" fill="#34d399">89</text>
-      <text x="461" y="465" font-size="20" fill="#cbd5e1">protected system packages</text>
+      <text x="461" y="428" font-size="40" font-weight="700" fill="#34d399">Protected</text>
+      <text x="461" y="465" font-size="20" fill="#cbd5e1">core system packages</text>
     </g>
     <g>
       <rect x="787" y="372" width="333" height="120" rx="14" fill="#1e293b" stroke="#334155" stroke-width="1.5" />

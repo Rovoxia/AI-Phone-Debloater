@@ -52,7 +52,7 @@ class WirelessConnectionHandler:
             return True, f"Connected to {endpoint}"
 
         error_msg = out.strip() or err.strip() or f"Connection failed (exit code {rc})"
-        logger.warning(f"Wireless connection to {endpoint} failed: {error_msg}")
+        logger.info(f"Wireless connection to {endpoint} failed: {error_msg}")  # the caller reports it
         return False, error_msg
 
     def disconnect(self, address: str | None = None, timeout: float = 10.0) -> bool:
@@ -87,7 +87,7 @@ class WirelessConnectionHandler:
             return True, f"Successfully paired with {endpoint}"
 
         error_msg = out.strip() or err.strip() or f"Pairing failed (exit code {rc})"
-        logger.warning(f"Pairing with {endpoint} failed: {error_msg}")
+        logger.info(f"Pairing with {endpoint} failed: {error_msg}")  # the caller reports it
         return False, error_msg
 
     def enable_tcpip(self, port: int = 5555, serial: str | None = None) -> bool:

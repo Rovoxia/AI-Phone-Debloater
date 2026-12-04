@@ -206,7 +206,7 @@ const actionLabel = (action: string) => (action === 'uninstall' ? 'Uninstall' : 
                 <section id="summary" aria-labelledby="summary-title" class="post-summary">
                   <h2 id="summary-title" class="h3">{summaryTitle}</h2>
                   <p class="mt-2 text-sm text-muted">
-                    The CLI loads the rule file that matches the phone's manufacturer, plus the universal file of
+                    The CLI loads every rule file that names the phone's manufacturer, plus the universal file of
                     carrier and partner apps found on many brands. A rule does something only if its package is
                     installed on your phone.
                   </p>
@@ -325,8 +325,9 @@ const actionLabel = (action: string) => (action === 'uninstall' ? 'Uninstall' : 
               </h2>
               <p class="lead">
                 These tables are generated from the same rule files the CLI and the web app use, so they match what the
-                tool does. "Suggested action" is the rule file's note. The CLI disables by default and uninstalls only
-                when you pass <code class="code">--action uninstall</code>.
+                tool does. "Suggested action" is the rule file's note. The CLI disables by default. It uninstalls only
+                when you ask for that, with <code class="code">--action uninstall</code> or at the menu's action
+                question, and then only system apps.
               </p>
             </div>
 
@@ -556,7 +557,7 @@ const actionLabel = (action: string) => (action === 'uninstall' ? 'Uninstall' : 
         <p class="eyebrow">Next step</p>
         <h2 id="cta-title" class="h2">Check your own phone</h2>
         <p class="lead">
-          The web app lists the packages on your phone with their tiers and asks before every change. The command-line
+          The web app lists the packages on your phone with their tiers and asks before every Freeze or Uninstall. The command-line
           tool does the same from a terminal and adds a dry run. Both are free and open source, and neither needs root.
         </p>
       </div>

@@ -145,6 +145,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Preloaded Link to Windows companion service for PC synchronization.",
+      "breaks": "Link to Windows no longer syncs the phone with your Windows PC.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -250,9 +251,10 @@
     {
       "package": "com.amazon.venezia",
       "name": "Amazon Appstore",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Preloaded Amazon Appstore marketplace client.",
+      "breaks": "On Amazon Fire TV devices the app drawer is reported to break without it.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -377,7 +379,7 @@
       "package": "com.google.android.partnersetup",
       "name": "Google Partner Setup",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "OEM partner customization configuration for Google suite preloads.",
       "safe_to_remove": true,
       "recommended_action": "disable"
@@ -386,7 +388,7 @@
       "package": "com.google.android.apps.carrier.carrierwifi",
       "name": "Google Carrier Wi-Fi Provisioner",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "Auto-connects device to carrier-sponsored public Wi-Fi hotspots and logs network telemetry.",
       "safe_to_remove": true,
       "recommended_action": "disable"
@@ -439,9 +441,10 @@
     {
       "package": "com.android.bookmarkprovider",
       "name": "Bookmark Provider",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Obsolete bookmark sync provider for legacy stock AOSP browser.",
+      "breaks": "Apps that still read the old browser bookmarks can crash without it.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -510,46 +513,39 @@
     },
     {
       "package": "com.telecomsys.directedsms.android.SCG",
-      "name": "Verizon Cloud",
+      "name": "Verizon Location Agent",
       "tier": 1,
       "category": "carrier",
-      "description": "Verizon cloud storage backup and subscription prompt client.",
+      "description": "Verizon's location tracking agent.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
     {
-      "package": "com.vzw.apnlib",
-      "name": "Verizon APN Library",
-      "tier": 1,
-      "category": "carrier",
-      "description": "Carrier profile updater for Verizon network services.",
-      "safe_to_remove": true,
-      "recommended_action": "disable"
-    },
-    {
       "package": "com.verizon.mips.services",
-      "name": "Verizon Location Agent",
-      "tier": 1,
+      "name": "My Verizon Services",
+      "tier": 2,
       "category": "carrier",
-      "description": "Carrier location tracking telemetry daemon.",
+      "description": "Services that belong to the My Verizon app. With it off, the mobile hotspot is reported to stop working.",
+      "breaks": "The mobile hotspot is reported to stop working on Verizon phones.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
     {
       "package": "com.vcast.mediamanager",
-      "name": "Verizon Media Manager",
+      "name": "Verizon Cloud",
       "tier": 1,
       "category": "carrier",
-      "description": "Carrier multimedia cloud sync and storage assistant.",
+      "description": "Verizon Cloud app: carrier media sync and cloud storage.",
+      "breaks": "You lose the Verizon Cloud app, so its media sync and storage stop.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
     {
       "package": "com.customermobile.preload.vzw",
-      "name": "Verizon App Selector",
+      "name": "Verizon Store / Retail Demo Mode",
       "tier": 1,
       "category": "carrier",
-      "description": "Silent carrier app downloader that pushes sponsored games and apps after setup.",
+      "description": "Verizon's store and retail demo mode. It requires many permissions and downloads a remote configuration file over plain-text HTTP, which leaves the phone vulnerable.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -573,10 +569,10 @@
     },
     {
       "package": "com.tmobile.pr.adapt",
-      "name": "T-Mobile Play (AppEdge)",
+      "name": "T-Mobile Diagnostic Tool",
       "tier": 1,
       "category": "carrier",
-      "description": "Promotional news feed, game recommendations, and sponsored app installer.",
+      "description": "Diagnostic tool that constantly runs in the background. It can see all your installed apps, whether unknown sources are allowed and whether the phone is rooted.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -600,10 +596,10 @@
     },
     {
       "package": "com.sprint.ms.cdm",
-      "name": "Sprint Zone",
+      "name": "Sprint Device Manager",
       "tier": 1,
       "category": "carrier",
-      "description": "Legacy Sprint carrier account and app portal.",
+      "description": "Sprint's mobile device management (MDM) tool. MDM lets a company's IT department check in the background that the phone is secure, know where it is and erase its data remotely.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -618,10 +614,11 @@
     },
     {
       "package": "com.sprint.ms.smf.services",
-      "name": "Sprint Framework Services",
-      "tier": 1,
+      "name": "Sprint Hub",
+      "tier": 2,
       "category": "carrier",
-      "description": "Carrier analytics, network performance daemon, and diagnostic reporter.",
+      "description": "Enables Sprint features and products on the Sprint network, Wi-Fi calling among them. With it off, those features stop working.",
+      "breaks": "Sprint network features, including Wi-Fi calling, stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -708,10 +705,10 @@
     },
     {
       "package": "com.bsb.hike",
-      "name": "Airtel Xstream",
+      "name": "Hike Messenger",
       "tier": 1,
-      "category": "carrier",
-      "description": "Carrier OTT video aggregator preloaded on Airtel carrier handsets.",
+      "category": "bloatware",
+      "description": "Hike Messenger chat app.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },

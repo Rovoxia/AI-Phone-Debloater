@@ -248,31 +248,6 @@ export function faqNode(items: FaqEntry[], path = '/'): JsonLdNode {
   };
 }
 
-export interface HowToStep {
-  name: string;
-  /** Plain text, identical to the visible step. */
-  text: string;
-}
-
-/**
- * HowTo for a step list that is visible on `path` as an <ol>. Do not emit it for steps the page
- * does not show, and do not add totalTime unless it was measured.
- */
-export function howToNode(name: string, steps: HowToStep[], path = '/'): JsonLdNode {
-  return {
-    '@type': 'HowTo',
-    '@id': `${abs(path)}#howto`,
-    name,
-    isPartOf: { '@id': pageId(path) },
-    step: steps.map((step, index) => ({
-      '@type': 'HowToStep',
-      position: index + 1,
-      name: step.name,
-      text: step.text,
-    })),
-  };
-}
-
 export interface BlogPostingInput {
   /** "/blog/<slug>" */
   path: string;

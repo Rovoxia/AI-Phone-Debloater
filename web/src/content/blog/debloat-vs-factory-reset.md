@@ -8,7 +8,7 @@ answer: >-
   reset erases your data and switches every preinstalled app back on, so it does not remove bloatware at
   all.
 pubDate: 2026-11-01
-updatedDate: 2026-11-23
+updatedDate: 2026-12-02
 category: Comparisons
 tags: [Factory reset, Bloatware, Android, Restore]
 ---
@@ -41,7 +41,7 @@ AI Phone Debloater runs one of two Android package-manager commands for each app
 
 It does not root the phone, unlock the bootloader or write to the system partition. Before the first change it saves a snapshot of the package states, and it stops without changing anything if the snapshot cannot be saved.
 
-Which apps it offers depends on its rules. Every rule has a [safety tier](/blog/adb-debloat-safety-tiers-explained), and a fixed list of core system packages is never touched. The [package list](/oems) shows every rule.
+Which apps it offers depends on its rules. Every rule has a [safety tier](/blog/adb-debloat-safety-tiers-explained), and a fixed list of core system packages and stock apps is never disabled or uninstalled. The [package list](/oems) shows every rule.
 
 ## Does debloating delete your data?
 
@@ -70,7 +70,7 @@ A reset is not a way to get rid of the apps that came with the phone.
 
 - The phone works and you want it to keep your apps, accounts and settings.
 - You want the manufacturer's ad services, telemetry and unused preloads switched off.
-- You want to be able to change your mind. Every change can be reversed.
+- You want to be able to change your mind. A snapshot is saved before the first change, and a restore puts each package back.
 
 ## Should you do both, and in what order?
 
@@ -99,7 +99,7 @@ irm https://debloater.rovoxia.com/run.ps1 | iex
 curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 ```
 
-Or open the [web app](/app) in Chrome or Edge with the phone on a USB cable. It asks you to confirm before every change. It has no dry run.
+Or open the [web app](/app) in Chrome or Edge with the phone on a USB cable. It asks you to confirm before every Freeze (its name for disable) and every Uninstall. It has no dry run.
 
 ## How do you undo a debloat?
 
@@ -107,7 +107,7 @@ Or open the [web app](/app) in Chrome or Edge with the phone on a USB cable. It 
 2. To use an older snapshot, run `--list-snapshots` and pass the name you want to `--restore`.
 3. To bring back one app by hand, run `adb shell pm enable --user 0` followed by the package name. For an app that was uninstalled for your user, the command is `adb shell cmd package install-existing --user 0` followed by the package name.
 
-A restore puts each package back in the state it had before the change. There is no such step for a factory reset.
+A restore puts each package of the snapshot back. There is no such step for a factory reset.
 
 ## Where to go next
 

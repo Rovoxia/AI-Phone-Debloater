@@ -6,9 +6,9 @@ answer: >-
   Turn on USB debugging, including the two extra Xiaomi switches, connect the phone to a computer and run
   AI Phone Debloater. Its Tier 1 rules disable the MIUI System Ads service, analytics and logging
   services, GetApps and Xiaomi's bundled browser, video, music and payment apps. Nothing is rooted, and a
-  snapshot taken first restores every app.
+  snapshot taken first lets you restore the apps.
 pubDate: 2026-11-01
-updatedDate: 2026-12-01
+updatedDate: 2026-12-02
 category: Brand guides
 tags: [Xiaomi, Redmi, POCO, HyperOS, MIUI]
 oemIds: [xiaomi]
@@ -22,12 +22,12 @@ Phones that report Xiaomi, Redmi or POCO as their manufacturer. AI Phone Debloat
 
 Most Xiaomi rules are Tier 1 (Safe). The table at the top of this page has the counts, and the [full list](#rules) at the end has every package. They fall into four groups:
 
-- **Ads.** MIUI System Ads (`com.miui.msa.global`), which the rule file describes as the service that shows popups and banners inside system apps such as Themes, Security and File Manager. Also Wallpaper Carousel on the lock screen, Mi Credit, the Yellow Pages directory and Mi Weather.
-- **Analytics and logging.** MIUI Analytics, the MIUI background daemon, Mi Bug Report, Services and Feedback, and Joyose.
-- **Bundled apps.** GetApps, Mi Browser, Mi Video, Mi Music, Mi Pay, Mi Scanner, ShareMe, Mi Compass, Quick Apps and the Clean Master engine.
+- **Ads.** MIUI System Ads (`com.miui.msa.global`), which the rule file describes as the service that shows popups and banners inside system apps such as Themes, Security and File Manager. Also Wallpaper Carousel on the lock screen, Mi Credit and the Yellow Pages directory.
+- **Analytics and logging.** MIUI Analytics, the MIUI background daemon, Mi Bug Report, and Services and Feedback.
+- **Bundled apps.** GetApps, Mi Browser, Mi Video, Mi Music, Mi Pay, Mi Weather, Mi Scanner, ShareMe, Mi Compass, Quick Apps and the Clean Master engine.
 - **Xiaomi Cloud.** Cloud backup, the cloud service and its system package, and Mi Cloud Sync.
 
-Mi Notes is in Tier 2 (Advanced), because some people keep their notes in it. Tier 3 does not apply: its only rule is for Tecno, Infinix and itel phones.
+Mi Notes is in Tier 2 (Advanced), because some people keep their notes in it. So is Joyose, Xiaomi's performance service: with it off, its game tuning and app throttling stop, so games can run differently. Tier 3 selects nothing here: neither the Xiaomi file nor the universal file has a Tier 3 rule.
 
 The tool also loads the [universal rules](/oems/universal) for partner and carrier apps that ship on many brands.
 
@@ -44,7 +44,7 @@ adb shell pm enable --user 0 com.miui.cloudservice.syspack
 adb shell pm enable --user 0 com.miui.micloudsync
 ```
 
-The menu's "Pick packages to restore" option does the same for the packages you tick in a list. In the [web app](/app) you choose packages one by one, so you can leave these four out from the start.
+The menu's "Pick packages to restore" option does the same for the packages you tick in a list. In the [web app](/app) you choose the packages yourself, so you can leave these four out from the start.
 
 ## What else will you notice?
 
@@ -57,7 +57,7 @@ The menu's "Pick packages to restore" option does the same for the packages you 
 - **Mi Weather, Mi Compass, Mi Scanner and ShareMe are off.**
 - **Quick Apps no longer open.**
 
-Anything without a rule, which includes the system launcher and the Security app, shows up as Unknown in the scan. No tier selects it. Core Android and Google Play services are on the [protected list](/oems/critical), which the tool refuses to touch.
+Anything without a rule is counted as Unknown in the scan. No tier selects it. Core Android, Google Play services and the stock home screens, the MIUI System Launcher and the POCO Launcher, are on the [protected list](/oems/critical), which the tool refuses to touch. The Security app (MIUI Security), MIUI Security Core, MIUI Permission Manager and Xiaomi Find Device are on it too.
 
 ## How do you set up a Xiaomi phone for ADB?
 
@@ -86,7 +86,7 @@ Then work through these in order. The commands are for a copy of the repository;
 
 | Step | Command | Menu |
 |---|---|---|
-| See what is installed, with tiers | `python cli/src/debloat_engine.py --scan` | 1 |
+| Count each tier and list the Tier 1 to Tier 3 packages | `python cli/src/debloat_engine.py --scan` | 1 |
 | Preview Tier 1 without changing anything | `python cli/src/debloat_engine.py --tier 1 --dry-run` | 2 |
 | Apply Tier 1 after you confirm | `python cli/src/debloat_engine.py --tier 1` | 3 |
 | Preview one package | `python cli/src/debloat_engine.py --package com.miui.notes --dry-run` | none |
@@ -101,7 +101,7 @@ By default every package in the plan is disabled with `pm disable-user`, which i
 python cli/src/debloat_engine.py --restore
 ```
 
-With no file name, `--restore` uses the newest snapshot for the connected phone. `--list-snapshots` shows the others, and you can pass one by name. A restore puts each package back in its recorded state.
+With no file name, `--restore` uses the newest snapshot for the connected phone. `--list-snapshots` shows the others, and you can pass one by name. A restore puts each package of the snapshot back.
 
 A system update can switch some packages back on. If that happens, run the dry run again and see what it lists.
 

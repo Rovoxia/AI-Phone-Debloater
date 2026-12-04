@@ -35,11 +35,6 @@ from .exceptions import (
 
 logger = logging.getLogger("ai_phone_debloater.connection.adb_client")
 
-# Sensitive tokens that should never appear verbatim in logs. When a command
-# contains one of these (e.g. ``adb pair`` with a 6-digit code), the token
-# is replaced with ``[REDACTED]`` before logging.
-SENSITIVE_TOKENS: tuple = ("pair", "connect", "disconnect")
-
 
 def _redact_command(cmd: list[str]) -> str:
     """Return a human-readable command string with sensitive tokens masked.
@@ -107,22 +102,9 @@ class _LoggerAdapter:
 
     def warning(self, msg: str, *args) -> None:
         formatted = self._fmt(msg, *args)
-        if hasattr(self._target, "warn"):
-            try:
-                self._target.warn(formatted)
-            except TypeError:
-                pass
-        elif hasattr(self._target, "warning"):
+        if hasattr(self._target, "warning"):
             try:
                 self._target.warning(formatted)
-            except TypeError:
-                pass
-
-    def error(self, msg: str, *args) -> None:
-        formatted = self._fmt(msg, *args)
-        if hasattr(self._target, "error"):
-            try:
-                self._target.error(formatted)
             except TypeError:
                 pass
 
@@ -454,12 +436,16 @@ class AdbClient:
         raise DeviceNotFoundError(f"device not found: {serial}")
 
     def getprop(self, prop: str, serial: str | None = None, timeout: float | None = None) -> str:
-        """Query an Android system property via `getprop <prop>`."""
+        """Query an Android system property via `getprop <prop>`.
+
+        A character that is not printable comes back as "?": the value is the phone's own word, and it is
+        printed in menus and messages, where an escape sequence would drive the terminal.
+        """
         if not re.match(r"^[A-Za-z0-9._-]+$", prop):
             return ""
         try:
             rc, out, _ = self.run_shell(f"getprop {prop}", timeout=timeout or 10.0, serial=serial)
-            return out.strip() if rc == 0 else ""
+            return "".join(ch if ch.isprintable() else "?" for ch in out.strip()) if rc == 0 else ""
         except (OSError, AdbServerError):
             return ""
 

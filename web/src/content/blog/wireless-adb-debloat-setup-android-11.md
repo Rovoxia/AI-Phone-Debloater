@@ -8,7 +8,7 @@ answer: >-
   Debloater then scans, previews and applies changes over Wi-Fi with the same commands, snapshot and
   restore as over a USB cable.
 pubDate: 2026-11-01
-updatedDate: 2026-11-27
+updatedDate: 2026-12-02
 category: Setup
 tags: [Wireless ADB, Wireless debugging, QR pairing, Android 11]
 ---
@@ -18,7 +18,7 @@ tags: [Wireless ADB, Wireless debugging, QR pairing, Android 11]
 - A phone with Android 11 or newer. Wireless debugging with a pairing code or a QR code starts with that version.
 - The phone and the computer on the same Wi-Fi network.
 - Developer options switched on: Settings > About phone, tap Build number seven times.
-- AI Phone Debloater on the computer. The command-line tool needs Python 3.11 or newer and ADB. The one-line installers look for both and install them if they are missing.
+- AI Phone Debloater on the computer. The command-line tool needs Python 3.11 or newer and ADB. The one-line installers look for both and try to install them if they are missing.
 
 You do not need a USB cable, root or an unlocked bootloader.
 
@@ -117,6 +117,8 @@ Yes, through the local bridge. The web app's direct mode uses WebUSB, which is U
    curl -fsSL https://debloater.rovoxia.com/bridge.sh | bash
    ```
 
+   If the browser asks whether the page may access other apps and services on this device, choose Allow. The bridge is that app.
+
 2. In the web app choose **Pair over Wi-Fi with a QR code**, in the "Local bridge" box.
 3. On the phone tap **Pair device with QR code** and scan the code on the computer screen.
 
@@ -130,7 +132,7 @@ The "Connect over Wi-Fi" section of the bridge panel has three more ways in:
 
 If pairing works but the phone does not announce the port to connect to, the page asks for that port, which is on the main Wireless debugging screen, and finishes the connection.
 
-The page keeps the device list up to date by itself, so a phone that connects later appears without reloading the page. If the phone or the bridge drops out, the page says so, switches off changes until the same phone is back, and keeps your selection. The app asks you to confirm before every change. It has no dry run.
+The page keeps the device list up to date by itself, so a phone that connects later appears without reloading the page. If the phone or the bridge drops out, the page says so, switches off changes until the same phone is back, and keeps your selection. The app asks you to confirm before every Freeze (its name for disable) and every Uninstall. It has no dry run.
 
 The bridge listens only on your own computer (127.0.0.1), and it runs device requests only when they carry the session token that the start script gives to the web app.
 

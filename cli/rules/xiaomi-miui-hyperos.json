@@ -1,5 +1,10 @@
 {
   "manufacturer": "Xiaomi",
+  "setup": [
+    "In Settings > About phone, tap MIUI version or OS version seven times to unlock Developer options.",
+    "In Developer options, turn on Install via USB.",
+    "In Developer options, turn on USB debugging (Security settings)."
+  ],
   "version": "1.0.0",
   "description": "Exhaustive debloat rules for Xiaomi, Redmi, and POCO smartphones running MIUI or HyperOS, targeting ad daemons, tracking telemetry, and duplicate OEM services.",
   "rule": "xiaomi-miui-hyperos",
@@ -34,9 +39,10 @@
     {
       "package": "com.xiaomi.joyose",
       "name": "Joyose Performance Service",
-      "tier": 1,
+      "tier": 2,
       "category": "telemetry",
-      "description": "Background performance throttling engine. Disabling stops its app throttling and its telemetry reports.",
+      "description": "Xiaomi's performance service: it tunes the GPU for games, throttles apps and reports telemetry. With it off, that tuning and throttling stop, so games may run differently.",
+      "breaks": "Xiaomi's game tuning and app throttling stop, so games can run differently.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -73,6 +79,7 @@
       "tier": 1,
       "category": "adware",
       "description": "Caller ID service and local vendor ad directory that displays sponsored merchant listings.",
+      "breaks": "Caller ID for companies and services from Yellow Pages stops.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -82,6 +89,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "Xiaomi secondary app marketplace with aggressive daily app recommendations and auto-update prompts.",
+      "breaks": "Apps you installed from GetApps no longer update there.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -118,6 +126,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "Xiaomi proprietary cloud storage backup. Safe to remove if using Google Drive/Photos.",
+      "breaks": "Xiaomi Cloud stops syncing photos, contacts, messages, notes and bookmarks.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -127,6 +136,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "System service package supporting Xiaomi Cloud synchronization.",
+      "breaks": "Xiaomi Cloud sync stops, because it needs this system package.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -136,6 +146,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "Scheduled cloud backup agent for photos, contacts, and messages to Mi Cloud.",
+      "breaks": "Scheduled backups of photos, contacts and messages to Xiaomi Cloud stop.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -145,6 +156,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "Sync adapter for gallery, notes, and browser bookmarks to Xiaomi servers.",
+      "breaks": "Photos, contacts, messages and other data no longer sync to Xiaomi Cloud.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -163,6 +175,7 @@
       "tier": 1,
       "category": "bloatware",
       "description": "Third-party Cheetah Mobile cleaner engine bundled inside MIUI Security with ads and background memory scanning.",
+      "breaks": "The cleaner inside the Security app can stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -215,8 +228,9 @@
       "package": "com.miui.weather2",
       "name": "Mi Weather",
       "tier": 1,
-      "category": "adware",
+      "category": "optional_feature",
       "description": "Pre-installed weather app displaying promotional articles and ads at the bottom of forecasts.",
+      "breaks": "You lose the preinstalled Mi Weather app.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -244,6 +258,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Default note-taking app. Safe to remove if using Google Keep, Notion, or Obsidian.",
+      "breaks": "You lose the Mi Notes app, and notes kept in it cannot be opened until you restore it.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     }

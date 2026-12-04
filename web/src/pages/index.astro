@@ -2,8 +2,6 @@
 // Home page. Every count on it is read from rules-dataset.json (through tiers.ts where a tier is
 // involved) and the version from version.ts; nothing is typed. The FAQ and its FAQPage JSON-LD
 // both come from src/data/faq.ts.
-import fs from 'node:fs';
-import path from 'node:path';
 import Base from '../layouts/Base.astro';
 import CopyButton from '../components/CopyButton.astro';
 import Icon from '../components/Icon.astro';
@@ -12,31 +10,25 @@ import type { IconName } from '../lib/icons';
 import rulesData from '../data/rules-dataset.json';
 import { BRANDS, type Brand } from '../data/brands';
 import { FAQ } from '../data/faq';
-import { REMOVABLE_TIERS, RULE_STATS, TIERS, TIER_3_RULE, tierFor, type TierId } from '../data/tiers';
+import { OTA_RULE, REMOVABLE_TIERS, RULE_STATS, TIERS, tierFor, type TierId } from '../data/tiers';
 import { SITE_VERSION } from '../lib/version';
 import { GITHUB_REPO, SITE_URL, faqNode, softwareApplicationNode } from '../lib/seo';
+import { readMasterPrompt } from './prompt.md.ts';
 
 const { rules } = rulesData;
 
 /* ---- Head ---------------------------------------------------------------- */
 
 const TITLE = 'Android Debloater Without Root (ADB) | AI Phone Debloater';
-const DESCRIPTION = `Open-source Android debloater that removes bloatware over ADB without root. ${RULE_STATS.total} curated rules, ${RULE_STATS.critical} protected system packages and a snapshot before every change.`;
+const DESCRIPTION = `Open-source Android debloater that removes bloatware over ADB without root. ${RULE_STATS.total} curated rules, ${RULE_STATS.critical} protected system packages and a snapshot before each removal.`;
 
 // The definition under the <h1>. It names the product, so it stands alone when quoted, and it is
 // also the SoftwareApplication description.
-const DEFINITION = `AI Phone Debloater is a free, open-source Android debloater. It disables or uninstalls preinstalled apps over ADB for one user profile, without root, an unlocked bootloader or any write to the system partition. It matches installed packages against ${RULE_STATS.removable} removal rules in three safety tiers, refuses to touch ${RULE_STATS.critical} critical system packages, and saves a restore snapshot before every change.`;
+const DEFINITION = `AI Phone Debloater is a free, open-source Android debloater. It disables or uninstalls preinstalled apps over ADB for one user profile, without root, an unlocked bootloader or any write to the system partition. It matches installed packages against a set of ${RULE_STATS.removable} removal rules in three safety tiers, refuses to touch ${RULE_STATS.critical} critical system packages, and saves a restore snapshot before every disable or uninstall.`;
 
 /* ---- Master prompt (read at build time, embedded once) ------------------- */
 
-const promptPath = [
-  path.resolve(process.cwd(), '..', 'prompt', 'master-prompt.md'),
-  path.resolve(process.cwd(), 'prompt', 'master-prompt.md'),
-].find((candidate) => fs.existsSync(candidate));
-if (!promptPath) {
-  throw new Error('src/pages/index.astro: prompt/master-prompt.md was not found, so the copy buttons would have nothing to copy.');
-}
-const masterPrompt = fs.readFileSync(promptPath, 'utf8').trim();
+const masterPrompt = readMasterPrompt().trim();
 // The prompt's own step headings ("## Step 1: Set up and connect"), shown as its outline.
 const promptSteps = [...masterPrompt.matchAll(/^## Step \d+: (.+)$/gm)].map((match) => match[1].trim());
 
@@ -64,9 +56,13 @@ const cliFlags: { flag: string; text: string }[] = [
   { flag: '--scan', text: 'Scan the phone and classify the installed packages.' },
   { flag: '--tier 1|2|3', text: 'Plan that tier only. Tier 2 does not include Tier 1.' },
   { flag: '--package NAME', text: 'Limit the plan to one package. Repeat it for more. Critical packages are refused.' },
-  { flag: '--action disable|uninstall', text: 'What to do with the planned packages. The default is disable.' },
+  {
+    flag: '--action disable|uninstall',
+    text: 'What to do with the planned packages. The default is disable. An uninstall leaves out packages that are not system apps.',
+  },
   { flag: '--dry-run', text: 'Print the plan and change nothing.' },
   { flag: '--restore [SNAPSHOT]', text: 'Restore a snapshot: the newest one if no name is given.' },
+  { flag: '--restore --package NAME', text: 'Bring one package back. No snapshot is needed. Repeat --package for more.' },
   { flag: '--list-snapshots', text: 'List snapshots, newest first. No phone needed.' },
 ];
 
@@ -81,6 +77,8 @@ const restoreCliLines: CodeLine[] = [
   { text: '# List snapshots, then restore one by name', comment: true },
   { text: 'python cli/src/debloat_engine.py --list-snapshots' },
   { text: 'python cli/src/debloat_engine.py --restore <snapshot>' },
+  { text: '# Bring back one package, without a snapshot', comment: true },
+  { text: 'python cli/src/debloat_engine.py --restore --package <package>' },
 ];
 
 const restoreAdbLines: CodeLine[] = [
@@ -95,7 +93,7 @@ const restoreAdbLines: CodeLine[] = [
 const SAMPLE_PACKAGES: Record<TierId, string> = {
   1: 'com.miui.msa.global',
   2: 'com.samsung.android.spay',
-  3: TIER_3_RULE.package,
+  3: OTA_RULE.package,
   4: 'com.android.systemui',
 };
 
@@ -141,17 +139,27 @@ const facts: { icon: IconName; title: string; html: string }[] = [
   {
     icon: 'terminal',
     title: 'Two package-manager commands',
-    html: 'It disables a package with <code class="code">pm disable-user</code>, or uninstalls it for one Android user with <code class="code">pm uninstall -k</code>, which keeps the app&#39;s data. That user is user 0 unless you choose another.',
+    html: 'It disables a package with <code class="code">pm disable-user</code> (Freeze in the web app), or uninstalls it for one Android user with <code class="code">pm uninstall -k</code>, which keeps the app&#39;s data. That user is user 0 unless you choose another.',
   },
   {
     icon: 'rotate-ccw',
-    title: 'A snapshot before every change',
-    html: 'Before it changes anything, it records which packages are installed and enabled. If the snapshot cannot be saved, it stops without touching the phone.',
+    title: 'A snapshot before every disable or uninstall',
+    html: 'Before it disables or uninstalls anything, it records which packages are installed and enabled. If the snapshot cannot be saved, it stops without touching the phone.',
   },
   {
     icon: 'lock',
     title: `${RULE_STATS.critical} critical packages refused`,
-    html: 'Core Android packages such as the framework, System UI, telephony and Google Play services are on a critical list. No tier, flag or prompt makes the tool disable or uninstall them.',
+    html: 'Core Android packages such as the framework, System UI, telephony and Google Play services are on a critical list, and so are stock home screen, keyboard, phone, SMS and contacts apps of several brands. No tier, flag or prompt makes the tool disable or uninstall them.',
+  },
+  {
+    icon: 'smartphone',
+    title: 'Apps in use are skipped',
+    html: 'Before a run it asks the phone which app is its home screen, keyboard, phone app and SMS app. It leaves those alone, whatever was selected. If the phone does not answer, it changes nothing.',
+  },
+  {
+    icon: 'trash-2',
+    title: 'Only system apps are uninstalled',
+    html: 'A system app stays on the system image, so restore can bring it back. The uninstall of any other package is refused; such a package can still be disabled. This check and the one for apps in use are not yet confirmed on a real phone.',
   },
 ];
 
@@ -169,7 +177,7 @@ const comparison: { label: string; cells: [string, string, string] }[] = [
   },
   {
     label: 'Undo',
-    cells: ['A snapshot is saved before every change', 'You keep your own record of what you changed', 'Depends on what was changed'],
+    cells: ['A snapshot is saved before every disable or uninstall', 'You keep your own record of what you changed', 'Depends on what was changed'],
   },
 ];
 
@@ -301,12 +309,12 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
         <p class="eyebrow">What it does</p>
         <h2 class="h2">What AI Phone Debloater does to a phone</h2>
         <p class="lead">
-          It changes whether a preinstalled app is enabled or installed for one Android user. It does nothing else: no
-          flashing, no root shell, no change to the system partition.
+          It changes whether an app is enabled or installed for one Android user. There is no flashing, no root shell
+          and no change to the system partition.
         </p>
       </div>
 
-      <ul class="grid-auto">
+      <ul class="grid-auto-lg">
         {
           facts.map((fact) => (
             <li class="card">
@@ -325,7 +333,8 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
           <p>
             It does not back up your photos, chats or files: a snapshot holds package states only. It does not measure
             memory or battery use, so this site publishes no performance figures. And turning off an app can take a
-            feature you use with it, which is why every change can be restored.
+            feature you use with it, which is why the tool saves a snapshot before every disable or uninstall and can
+            restore from it.
           </p>
         </div>
       </div>
@@ -384,16 +393,17 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
         <li>
           <h3 class="h4">Scan</h3>
           <p class="mt-1 text-muted">
-            The tool lists the packages installed for the Android user, reads the phone's manufacturer and loads the
-            universal rules plus that brand's rule file. Each package it recognises gets a tier; the rest stay
-            unclassified.
+            The tool lists the packages installed for the Android user and looks each one up in the rule set. The CLI
+            reads the phone's manufacturer and loads the universal rules plus the rule files of that brand; the web app
+            checks against every rule. A package with a rule gets its tier; the rest stay unclassified.
           </p>
         </li>
         <li>
           <h3 class="h4">Review the plan</h3>
           <p class="mt-1 text-muted">
             Choose a tier or individual packages. In the CLI, <code class="code">--dry-run</code> prints the plan and
-            changes nothing. The web app has no dry run: it lists the packages in a confirmation dialog instead.
+            changes nothing. The web app has no dry run: it lists the packages in a confirmation dialog instead. Under
+            a package, the plan says what stops working when its rule has such a note.
           </p>
         </li>
         <li>
@@ -402,7 +412,9 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
             Nothing changes until you confirm. The tool saves a snapshot of package states first and stops if it
             cannot. Then it disables each package with <code class="code">pm disable-user</code>, or uninstalls it for
             that user with <code class="code">pm uninstall -k</code>, which keeps the app's data. Critical packages are
-            refused even if they were selected.
+            refused even if they were selected. The apps in use as home screen, keyboard, phone app or SMS app are
+            skipped, and so is the uninstall of a package that is not a system app. If the phone disconnects or refuses
+            to uninstall system apps, the run stops there and reports the rest as not attempted.
           </p>
         </li>
         <li>
@@ -480,6 +492,10 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
               <Icon name="file-text" />
               Read the full prompt
             </a>
+            <a href="/skill.md" class="btn btn-ghost">
+              <Icon name="file-text" />
+              Get the prompt as an agent skill
+            </a>
           </div>
         </div>
       </article>
@@ -502,11 +518,11 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
             </li>
             <li class="flex gap-3">
               <Icon name="check" class="mt-[0.3em] size-4 text-accent" />
-              <span>Every change opens a confirmation dialog that lists the packages. There is no dry run.</span>
+              <span>Every Freeze and Uninstall opens a confirmation dialog that lists the packages. There is no dry run.</span>
             </li>
             <li class="flex gap-3">
               <Icon name="check" class="mt-[0.3em] size-4 text-accent" />
-              <span>A snapshot is saved in the browser before each change and can be restored from there.</span>
+              <span>A snapshot is saved in the browser before each Freeze or Uninstall and can be restored from there.</span>
             </li>
           </ul>
           <p class="mt-stack-lg">
@@ -626,8 +642,9 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
         <p class="eyebrow">Coverage</p>
         <h2 class="h2">Phone brands the rules cover</h2>
         <p class="lead">
-          The tool reads the phone's manufacturer and loads the universal rules plus the matching brand file. If it does
-          not recognise the manufacturer, it loads every brand file.
+          The CLI reads the phone's manufacturer and loads the universal rules plus every brand file that names it.
+          That can be more than one file: each brand's page says which phones load its list. A phone of a brand
+          without a file gets the universal rules only. The web app checks each package against the whole rule set.
         </p>
       </div>
 
@@ -727,21 +744,22 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
         <p class="eyebrow">Restore</p>
         <h2 class="h2">How to undo a change</h2>
         <p class="lead">
-          Both actions can be reversed, because a system app stays on the read-only system image: it is only disabled or
-          removed for one user.
+          Both actions can be undone. A disabled package is switched on again. An uninstalled system app is still on
+          the read-only system image, so it is installed again for the user from there; that is why the tool uninstalls
+          system apps only.
         </p>
       </div>
 
       <ul class="grid gap-stack lg:grid-cols-2">
         <li class="card min-w-0">
-          <h3 class="h4">Restore a snapshot with the CLI</h3>
+          <h3 class="h4">Restore with the CLI</h3>
           <p class="mt-2 text-sm text-muted">
             Snapshots are saved in <code class="code">~/AiPhoneDebloater/backups/</code>. From a clone of the repository:
           </p>
           <pre class="code-block mt-stack" tabindex="0"><code>{restoreCliLines.map((line, index) => (<Fragment>{index > 0 ? '\n' : ''}{line.comment ? <span class="c">{line.text}</span> : line.text}</Fragment>))}</code></pre>
           <p class="mt-stack text-sm text-muted">
             After a one-command install, the interactive menu has the same options: list backups, restore from a backup
-            and restore a single package.
+            and pick packages to restore.
           </p>
         </li>
         <li class="card min-w-0">
@@ -753,8 +771,11 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
           <h3 class="h4">Restore in the web app</h3>
           <p class="mt-2 max-w-measure text-sm text-muted">
             The web app keeps its snapshots in the browser you used. Open Snapshots and choose Restore, or use Restore on
-            a single package's row. Clearing that browser's site data removes its snapshots; the ADB commands above
-            still work without them.
+            a single package's row. Restore in the Snapshots dialog starts at once, without a confirmation dialog.
+            Clearing that browser's site data removes its snapshots; the ADB commands above still work without them. A
+            snapshot saved from there with Download JSON can also be restored by the CLI: pass the file to
+            <code class="code">--restore</code>. Import JSON in that dialog reads a snapshot file of the web app, the
+            CLI or the bridge.
           </p>
           <p class="mt-2">
             <a href="/app" class="link inline-flex min-h-11 items-center">Open the web app</a>

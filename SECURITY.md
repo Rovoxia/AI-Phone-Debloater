@@ -6,8 +6,8 @@ AI-Phone-Debloater is an open-source Android debloating utility. Security update
 
 | Version | Supported |
 |---------|-----------|
-| 1.3.x   | :white_check_mark: |
-| < 1.3   | :x: |
+| 1.4.x   | :white_check_mark: |
+| < 1.4   | :x: |
 
 ## Reporting a Vulnerability
 
@@ -26,11 +26,17 @@ We will acknowledge receipt within 3 business days and provide an initial assess
 ## Safety Architecture (Defense in Depth)
 
 - **Rootless execution only** — operates on Android User 0 via `pm disable-user` / `pm uninstall -k`. Never modifies `/system`, never requires root or an unlocked bootloader.
-- **Critical blacklist** — 89 core system packages (SystemUI, Telephony, Keystore, package installer, etc.), loaded from `cli/rules/critical-do-not-touch.json`, are permanently blocked in code and cannot be removed by any flag, argument, or AI prompt.
-- **Automatic JSON snapshots** — timestamped backup of package state before any mutation (unless `--no-backup` is passed); 1-click rollback via `--restore`.
+- **Critical blacklist** — the core system packages (SystemUI, Telephony, Keystore, package installer, etc.) and the stock home screen, phone and SMS apps and each brand's own keyboard, all listed in `cli/rules/critical-do-not-touch.json`, are permanently blocked in code and cannot be disabled or uninstalled by any flag, argument, or AI prompt.
+- **In-use check** — before a disable or an uninstall the engine and the bridge ask the phone which app is its home screen, keyboard, phone app and SMS app, and skip those. Over WebUSB the web app asks the phone itself. If the phone gives no full answer, none of them changes anything.
+- **Uninstall limited to system apps** — a package that `pm list packages -s` does not list is not uninstalled, because restore could not bring it back.
+- **Early stop** — a run stops when the phone is no longer reachable or refuses to uninstall system apps; the remaining packages are reported as not attempted.
+- **Restart check** — with `--reboot-check` the engine restarts the phone after a change and waits until it has started; if it does not, it prints how to restore.
+- **Automatic JSON snapshots** — timestamped backup of package state before every disable or uninstall (unless `--no-backup` is passed); 1-click rollback via `--restore`.
 - **Tiered rules** — 4 safety tiers (Tier 1 safe → Tier 4 critical), never exceeded without explicit user confirmation.
 - **Bridge gate** — loopback `Host` check, web-origin allowlist and per-session token on the local bridge.
 - **No pip dependencies** — Python standard library only, reducing supply-chain surface.
+
+The in-use check, the uninstall limit, the early stop and the restart check were tried on a simulated phone only: they are not yet confirmed on a real phone.
 
 ## Disclaimer
 

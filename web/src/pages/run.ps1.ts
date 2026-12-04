@@ -62,9 +62,10 @@ try {
         }
     }
 
-    # Clean existing install directory except tools (tools only purged if version changed)
+    # Clean existing install directory except tools (tools only purged if version changed) and
+    # backups: an older version saved its snapshots there, and the engine still restores from them
     if (Test-Path $InstallDir) {
-        Get-ChildItem -Path $InstallDir | Where-Object { $_.Name -ne "tools" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -Path $InstallDir | Where-Object { $_.Name -notin "tools", "backups" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     } else {
         New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     }

@@ -47,7 +47,7 @@ const columns: { id: string; title: string; links: FooterLink[] }[] = [
       { name: 'Report an issue', href: `${GITHUB_REPO}/issues`, external: true },
       {
         name: 'Request a rule',
-        href: `${GITHUB_REPO}/issues/new?template=package_rule_request.md`,
+        href: `${GITHUB_REPO}/issues/new?template=package_rule_request.yml`,
         external: true,
       },
       { name: 'Changelog', href: `${GITHUB_REPO}/blob/main/CHANGELOG.md`, external: true },
@@ -61,6 +61,7 @@ const columns: { id: string; title: string; links: FooterLink[] }[] = [
       { name: 'llms.txt', href: '/llms.txt' },
       { name: 'llms-full.txt', href: '/llms-full.txt' },
       { name: 'Master prompt', href: '/prompt.md' },
+      { name: 'Agent skill', href: '/skill.md' },
       { name: 'pricing.md', href: '/pricing.md' },
     ],
   },
@@ -74,7 +75,7 @@ const columns: { id: string; title: string; links: FooterLink[] }[] = [
         <p class="name">{SITE_NAME}</p>
         <p class="blurb">
           Free, open-source Android debloater. It removes preinstalled apps over ADB without root and saves a
-          restore snapshot before every change.
+          restore snapshot before every disable or uninstall.
         </p>
         <p class="tags">
           <span class="badge badge-mono">v{SITE_VERSION}</span>

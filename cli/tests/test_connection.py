@@ -17,11 +17,14 @@ isolated temporary environments:
 - Centralized ConnectionManager lifecycle and safety checks
 """
 
+import io
+import logging
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -31,7 +34,7 @@ CLI_SRC = TEST_DIR.parent / "src"
 if str(CLI_SRC) not in sys.path:
     sys.path.insert(0, str(CLI_SRC))
 
-from connection.adb_client import AdbClient, _redact_command
+from connection.adb_client import AdbClient, _LoggerAdapter, _redact_command
 from connection.device_identity import DeviceIdentityManager
 from connection.device_registry import DeviceRegistry
 from connection.diagnostics import ConnectionDiagnostics
@@ -72,6 +75,7 @@ from connection.qr_generator import (
     render_qr_for_terminal,
 )
 from connection.qr_pairing import QrPairingManager
+from connection.ui import ConnectionUI
 from connection.usb import UsbConnectionHandler
 from connection.wireless import WirelessConnectionHandler
 
@@ -287,6 +291,19 @@ class TestAdbClient(unittest.TestCase):
         os.chmod(temp_adb, 0o755)  # POSIX: adb candidates must be executable
         return AdbClient(adb_path=temp_adb)
 
+    def test_getprop_holds_no_control_character_from_the_phone(self):
+        # Its value is printed in menus, messages and titles, where an escape sequence would drive the terminal.
+        client = self._temp_client()
+        with patch.object(client, "run_shell", return_value=(0, "SM\x1b]0;owned\x07-S911B \u00e9\n", "")):
+            self.assertEqual(client.getprop("ro.product.model"), "SM?]0;owned?-S911B \u00e9")  # a letter of another alphabet stays
+
+    def test_adapter_warning_reaches_a_standard_logger_without_its_deprecated_alias(self):
+        # On a logger of the standard library, warn() is the deprecated alias of warning().
+        with self.assertLogs("test.adapter", "WARNING") as logs, warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            _LoggerAdapter(logging.getLogger("test.adapter")).warning("mdns check failed: %s", "boom")
+        self.assertEqual(logs.output, ["WARNING:test.adapter:mdns check failed: boom"])
+
     @patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["adb"], 1))
     def test_run_cmd_timeout_raises_server_error(self, _mock_run):
         with self.assertRaises(AdbServerError):
@@ -356,6 +373,13 @@ class TestAdbClient(unittest.TestCase):
 
 class TestDeviceIdentity(unittest.TestCase):
     """Test device hardware identification and multi-transport correlation."""
+
+    def test_populate_reads_the_sdk_level(self):
+        # The engine's uninstall guard reads it: an old phone that came out as a new one would not be refused.
+        client = MagicMock()
+        client.getprop.side_effect = lambda prop, serial=None: {"ro.build.version.sdk": "25", "ro.build.version.release": "7.1.2"}.get(prop, "")
+        info = DeviceIdentityManager(client).populate("S1")
+        self.assertEqual((info.sdk_int, info.release), ("25", "7.1.2"))
 
     def test_same_physical_device_correlation(self):
         mock_client = MagicMock()
@@ -789,6 +813,15 @@ class TestConnectionDiagnostics(unittest.TestCase):
         report_text = report.to_text()
         self.assertIn("ADB Installation", report_text)
         self.assertIn("1.0.41", report_text)
+
+    def test_report_asks_nothing_without_a_terminal(self):
+        # A script or an agent has no terminal: an open pipe on stdin would hold a question forever.
+        mgr = MagicMock()
+        mgr.run_diagnostics.return_value = DiagnosticReport()
+        with patch("sys.stdin") as stdin, patch("sys.stdout", io.StringIO()), \
+                patch("builtins.input", side_effect=AssertionError("asked without a terminal")):
+            stdin.isatty.return_value = False
+            ConnectionUI(mgr).handle_diagnostics_flow()
 
 
 class TestConnectionManager(unittest.TestCase):

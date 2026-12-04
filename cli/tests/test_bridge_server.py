@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "cli" / "src"))
 
 import bridge_server
+import safety
 from connection.adb_client import AdbClient
 from connection.exceptions import (
     OperationCancelledError,
@@ -46,6 +47,8 @@ MDNS_HEADER = "List of discovered mdns services\n"
 PAIRED = (0, "Successfully paired to 192.168.1.20:37123 [guid=adb-R58M12ABCDE-a1b2c3]\n", "")
 PAIR_BODY = {"host": "192.168.1.20", "port": 37123, "code": "123456"}
 CONNECT_BODY = {"host": "192.168.1.20", "port": 41234}
+# A phone's answer to the in-use question that touches no test: it names its keyboard only, an app that no test changes.
+OTHER_APP_IN_USE = "@0\n@1\ncom.other.keyboard/.Ime\n@2\n@3\n@4\n"
 
 # Every wait in the bridge, shrunk so that no test sleeps for long.
 FAST = {
@@ -68,11 +71,13 @@ class FakeAdb:
         self.devices = devices
         self.answers = {}
         self.calls = []
+        self.serials = []  # the phone each call named, in the order of `calls`
         self._lock = threading.Lock()
 
     def __call__(self, args, adb_path, serial=None, timeout=30.0):
         with self._lock:
             self.calls.append(list(args))
+            self.serials.append(serial)
             if args == ["devices", "-l"]:
                 answer = self.devices
                 if isinstance(answer, list):
@@ -91,6 +96,17 @@ class FakeAdb:
         """How many calls started with these arguments."""
         with self._lock:
             return sum(1 for call in self.calls if call[:len(prefix)] == list(prefix))
+
+
+def in_use_then(answer):
+    """A run_adb for a phone that answers the in-use question and gives `answer`, a result or an exception, to everything else."""
+    def run_adb(args, *_args, **_kwargs):
+        if "resolve-activity" in args[-1]:
+            return 0, OTHER_APP_IN_USE, ""
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    return run_adb
 
 
 class FakePairingManager:
@@ -369,6 +385,19 @@ class TestRunAdbAndValidation(unittest.TestCase):
         self.assertIsNone(ctx.exception.__cause__)
         self.assertTrue(ctx.exception.__suppress_context__)
         self.assertIn("adb-test -s s pair 192.168.1.20:37123 ******", str(ctx.exception))
+
+    def test_long_command_is_cut_in_an_error(self):
+        """The user reads the error: it quotes the start of a long command line, not a whole script."""
+        script = "echo @0; " + "x" * 400
+        with mock.patch.object(bridge_server.subprocess, "run", side_effect=subprocess.TimeoutExpired(["adb-test"], 15)), \
+                self.assertRaises(bridge_server.AdbTimeoutError) as ctx:
+            bridge_server.run_adb(["shell", script], "adb-test", serial="s", timeout=15)
+        quoted = ("adb-test -s s shell " + script)[:bridge_server.COMMAND_TEXT_MAX - 3] + "..."
+        self.assertEqual(str(ctx.exception), f"command timed out after 15s: {quoted}")
+        self.assertEqual(len(quoted), bridge_server.COMMAND_TEXT_MAX)
+        # A command line of exactly that length is quoted whole.
+        whole = ["adb-test", "x" * (bridge_server.COMMAND_TEXT_MAX - len("adb-test "))]
+        self.assertEqual(bridge_server._command_text(whole, whole[1:]), " ".join(whole))
 
     def test_valid_host(self):
         for good in ("192.168.1.20", "10.0.0.7", "127.0.0.1", "172.16.254.1"):
@@ -861,11 +890,17 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             self.assertEqual(ctx.exception.headers.get("Vary"), "Origin")
 
     def test_url_encoded_serial_decoded(self):
-        """A Wi-Fi serial sent as ip%3Aport reaches adb as ip:port."""
-        with mock.patch.object(bridge_server, "run_adb", return_value=(0, "Pixel\n", "")) as run_adb, \
+        """A Wi-Fi serial sent as ip%3Aport reaches adb as ip:port, and each field holds the phone's answer for its own property."""
+        answers = {"ro.product.manufacturer": "Google", "ro.product.model": "Pixel", "ro.build.version.release": "7.1.1",
+                   "ro.build.version.sdk": "25"}
+        props = lambda args, *_rest, **_named: (0, answers[args[-1]] + "\n", "")
+        with mock.patch.object(bridge_server, "run_adb", side_effect=props) as run_adb, \
                 urllib.request.urlopen(urllib.request.Request(
                     f"http://127.0.0.1:{self.port}/device?serial=192.168.1.5%3A5555", headers=self.auth)) as resp:
-            self.assertEqual(json.loads(resp.read())["serial"], "192.168.1.5:5555")
+            data = json.loads(resp.read())
+            # The page loads the rules of the manufacturer, and its Android 7.1 rule reads the SDK level.
+            self.assertEqual([data[field] for field in ("serial", "manufacturer", "model", "androidVersion", "sdkVersion")],
+                             ["192.168.1.5:5555", "Google", "Pixel", "7.1.1", "25"])
         self.assertEqual(run_adb.call_args.kwargs["serial"], "192.168.1.5:5555")
 
     def test_non_dict_body_rejected(self):
@@ -887,7 +922,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         """If the pre-apply snapshot cannot read the device, no pm command is run."""
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)), \
-                mock.patch.object(bridge_server, "run_adb", return_value=(1, "", "device offline")) as run_adb:
+                mock.patch.object(bridge_server, "run_adb", side_effect=in_use_then((1, "", "device offline"))) as run_adb:
             status, data = self._post("/execute", {"serial": "test-device", "mode": "apply",
                                                    "action": "disable", "packages": ["com.example.app"]})
         self.assertEqual(status, 500)
@@ -978,6 +1013,376 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 self.assertEqual(r["status"], "skipped_protected")
                 self.assertIn("protected", r["output"])
 
+
+    # -- guards shared with the CLI: system apps only, apps in use, early stop -------------------
+
+    def _apply(self, action, packages, tmp):
+        with mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
+            status, data = self._post("/execute", {"serial": "S1", "mode": "apply", "action": action, "packages": packages})
+        self.assertEqual(status, 200, data)
+        return data
+
+    def _phone(self, in_use=OTHER_APP_IN_USE, change=None):
+        """A phone with two system apps and one the user installed; `change` answers disable/uninstall."""
+        system = ("com.sys.one", "com.sys.two")
+        installed = (*system, "com.user.app")
+
+        def pm(args):
+            if args[1] == "pm" and args[2:4] == ["list", "packages"]:
+                return 0, "".join(f"package:{p}\n" for p in (system if "-s" in args else installed)), ""
+            if "resolve-activity" in args[1]:
+                return 0, in_use, ""
+            return change(args[1]) if change else (0, "Success", "")
+        self.adb.answers["shell"] = pm
+        self.adb.devices = "S1\tdevice product:p model:M device:d transport_id:1"
+
+    def test_package_list_that_the_phone_could_not_give_is_no_list(self):
+        """`pm` prints some errors with exit code 0: without one package, such an answer is a failed read."""
+        self._phone()
+        refused = "Error: java.lang.SecurityException: Shell does not have permission to access user 0\n"
+        for answer, listed in (((0, "WARNING: linker: error: unused DT entry\npackage:com.sys.one\n", ""), ["com.sys.one"]),  # a warning, then the list
+                               ((0, refused, ""), None), ((0, "", refused), None),
+                               ((1, "package:com.sys.one\n", ""), None)):  # a command that failed, whatever it printed
+            self.adb.answers["shell"] = answer
+            status, data = self._get("/packages?serial=S1&view=disabled")
+            self.assertEqual((status, data.get("packages")), (502, None) if listed is None else (200, listed), answer)
+
+    def test_system_view_lists_the_system_apps(self):
+        self._phone()
+        self.assertEqual(self._get("/packages?serial=S1&view=system")[1], {"view": "system", "packages": ["com.sys.one", "com.sys.two"]})
+        for view, flags in (("all", ["-u"]), ("installed", []), ("disabled", ["-d"]), ("system", ["-s", "-u"])):
+            self.assertEqual(self._get(f"/packages?serial=S1&view={view}")[1]["view"], view)
+            self.assertEqual(self.adb.calls[-1], ["shell", "pm", "list", "packages", *flags, "--user", "0"])
+        self.assertEqual(self._get("/packages?serial=S1&view=bogus")[1]["view"], "all")
+
+    def test_commands_sent_to_the_phone(self):
+        self._phone()
+        with tempfile.TemporaryDirectory() as tmp:
+            for action, command in (("disable", "pm disable-user"), ("uninstall", "pm uninstall -k"), ("enable", "pm enable")):
+                self.assertEqual(self._apply(action, ["com.sys.one"], tmp)["results"][0]["status"], "success")
+                self.assertEqual(self.adb.calls[-1], ["shell", f"{command} --user 0 com.sys.one"])
+        # /restore: one command for a package, also after a failure, and what the phone printed as the output.
+        # A failure word in the package's own name is no failure.
+        self.adb.answers["shell"] = lambda args: ((1, "", "Error: Package com.gone.app doesn't exist\n") if "com.gone.app" in args[1]
+                                                  else (0, f"Package {args[1].split()[-1]} installed for user: 0\n", ""))
+        self.adb.calls.clear()
+        status, data = self._post("/restore", {"serial": "S1", "packages": ["com.gone.app", "com.failure.app"]})
+        self.assertEqual((status, data["results"][1]), (200, {
+            "package": "com.failure.app", "status": "success", "output": "Package com.failure.app installed for user: 0"}))
+        self.assertEqual((data["results"][0]["status"], "stopped" in data), ("failed", False))
+        self.assertIn("doesn't exist", data["results"][0]["output"])
+        self.assertEqual([call for call in self.adb.calls if call[0] == "shell"],
+                         [["shell", f"cmd package install-existing --user 0 {pkg}"] for pkg in ("com.gone.app", "com.failure.app")])
+
+    def test_every_shell_command_names_the_phone_of_the_request(self):
+        self._phone()
+        self._get("/packages?serial=S1")
+        with tempfile.TemporaryDirectory() as tmp:
+            self._apply("uninstall", ["com.sys.one"], tmp)
+        self._post("/restore", {"serial": "S1", "packages": ["com.sys.one"]})
+        self.assertEqual({serial for call, serial in zip(self.adb.calls, self.adb.serials) if call[0] == "shell"}, {"S1"})
+
+    def test_dry_run_asks_the_phone_nothing_and_says_that_apply_may_still_skip(self):
+        self._phone(in_use="@0\ncom.sys.one/.Home\n@4\n")
+        packages = ["com.sys.one", "com.user.app"]  # the home screen, and an app that is not a system app
+        status, data = self._post("/execute", {"serial": "S1", "mode": "dry-run", "action": "uninstall", "packages": packages})
+        said = "dry-run (planned; apply asks the phone and may still skip it)"
+        self.assertEqual((status, data), (200, {
+            "success": True, "mode": "dry-run", "action": "uninstall",
+            "planned": ["adb -s S1 shell pm uninstall -k --user 0 com.sys.one",
+                        "adb -s S1 shell pm uninstall -k --user 0 com.user.app"],
+            "results": [{"package": "com.sys.one", "status": "success", "output": said},
+                        {"package": "com.user.app", "status": "success", "output": said}],
+        }))
+        self.assertEqual(self.adb.calls, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual([r["status"] for r in self._apply("uninstall", packages, tmp)["results"]], ["skipped_protected"] * 2)
+
+    def test_uninstall_leaves_an_app_the_user_installed(self):
+        self._phone()
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("uninstall", ["com.sys.one", "com.user.app"], tmp)
+            self.assertEqual({r["package"]: r["status"] for r in data["results"]},
+                             {"com.user.app": "skipped_protected", "com.sys.one": "success"})
+            self.assertEqual(data["results"][0]["output"], safety.NOT_SYSTEM_APP)
+            self.assertFalse(any("uninstall" in " ".join(c) and "com.user.app" in " ".join(c) for c in self.adb.calls))
+            snapshot = json.loads(next(Path(tmp).glob("snapshot_*.json")).read_text(encoding="utf-8"))
+            self.assertEqual((snapshot["action"], [p["name"] for p in snapshot["packages"]]), ("uninstall", ["com.sys.one"]))
+            # A freeze of the same app can be undone, so it is allowed.
+            self.assertEqual(self._apply("disable", ["com.user.app"], tmp)["results"][0]["status"], "success")
+
+    def test_no_uninstall_on_a_release_before_android_8(self):
+        """Android 7.1 and older have no install-existing: restore could not bring an uninstalled app back there."""
+        self._phone()
+        phone = self.adb.answers["shell"]
+        self.adb.answers["shell"] = lambda args: (0, "25\n", "") if args[1:] == ["getprop", "ro.build.version.sdk"] else phone(args)
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("uninstall", ["com.sys.one", "com.sys.two"], tmp)
+            self.assertEqual([(r["status"], r["output"]) for r in data["results"]], [("skipped_protected", safety.NO_INSTALL_EXISTING)] * 2)
+            self.assertEqual(list(Path(tmp).iterdir()), [])  # no snapshot
+            self.assertFalse([call for call in self.adb.calls if "pm uninstall" in call[-1]])
+            # A freeze can be undone on every release, and it does not ask for the release.
+            self.assertEqual(self._apply("disable", ["com.sys.one"], tmp)["results"][0]["status"], "success")
+            self.assertEqual(self.adb.count("shell", "getprop", "ro.build.version.sdk"), 1)
+            # A phone that does not answer the question is not known to be an old one.
+            self.adb.answers["shell"] = lambda args: (
+                bridge_server.AdbTimeoutError("command timed out after 10s") if args[1:] == ["getprop", "ro.build.version.sdk"] else phone(args))
+            self.assertEqual(self._apply("uninstall", ["com.sys.two"], tmp)["results"][0]["status"], "success")
+
+    def test_app_in_use_is_left_alone_and_nothing_is_written_when_nothing_remains(self):
+        self._phone(in_use="@0\ncom.sys.one/.Home\n@1\ncom.sys.two/.Keyboard\n@4\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            for action in ("disable", "uninstall"):
+                data = self._apply(action, ["com.sys.one", "com.sys.two"], tmp)
+                self.assertEqual([(r["status"], r["output"]) for r in data["results"]],
+                                 [("skipped_protected", "In use as the phone's home screen."),
+                                  ("skipped_protected", "In use as the phone's keyboard.")])
+            self.assertEqual(list(Path(tmp).iterdir()), [])  # no empty snapshot
+            self.assertEqual(self._apply("enable", ["com.sys.one"], tmp)["results"][0]["status"], "success")  # recovery is never blocked
+
+    def test_nothing_left_to_act_on_asks_the_phone_nothing(self):
+        """Only names the bridge refuses by itself: their results are the answer, whatever the phone would say."""
+        self.adb.answers["shell"] = (1, "", "adb: device 'S1' not found")
+        with tempfile.TemporaryDirectory() as tmp:
+            for action in ("disable", "uninstall"):
+                data = self._apply(action, ["com.android.systemui", "bad name"], tmp)
+                self.assertEqual([(r["package"], r["status"]) for r in data["results"]],
+                                 [("com.android.systemui", "skipped_protected"), ("bad name", "failed")])
+                self.assertEqual(self._apply(action, [], tmp)["results"], [])
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertEqual(self.adb.calls, [])
+
+    def test_no_change_when_the_phone_does_not_say_which_apps_are_in_use(self):
+        self._phone()
+        phone = self.adb.answers["shell"]
+        # adb's own words when it has some. The phone's partial answer is never quoted: it means nothing to the user.
+        for answer, said in (((1, "", "error: closed\n"), "error: closed"),
+                             (bridge_server.AdbTimeoutError("command timed out after 15s"), "command timed out after 15s"),
+                             ((0, "@0\ncom.sys.one/.Home\n@1\n", ""), "the phone gave no full answer"),  # cut off
+                             ((0, "@0\nerror\n@1\nerror\n@2\nerror\n@3\nerror\n@4\n", ""), "the phone gave no full answer")):  # no app at all
+            self.adb.answers["shell"] = lambda args, answer=answer: answer if "resolve-activity" in args[1] else phone(args)
+            for action in ("disable", "uninstall"):
+                with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
+                    status, data = self._post("/execute", {"serial": "S1", "mode": "apply", "action": action, "packages": ["com.sys.one"]})
+                    self.assertEqual((status, data["code"], data["error"]),
+                                     (502, "adb_failed", f"cannot tell which apps are in use, nothing changed: {said}"))
+                    self.assertEqual(list(Path(tmp).iterdir()), [])  # no snapshot
+        self.assertFalse([call for call in self.adb.calls if "com.sys.one" in call[-1]])  # and no command for the package
+
+    def test_refused_uninstall_stops_the_batch(self):
+        self._phone(change=lambda cmd: (1, "Failure [only root can delete system app for a particular user]", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("uninstall", ["com.sys.one", "com.sys.two"], tmp)
+        self.assertEqual([r["status"] for r in data["results"]], ["failed", "not_attempted"])
+        self.assertIn("does not let adb uninstall system apps", data["stopped"])
+
+    def test_snapshot_of_a_run_that_changed_nothing_is_removed(self):
+        """The phone said no to the first uninstall. Its snapshot could undo nothing, and `--restore` would take it as the newest."""
+        refused = (1, "Failure [only root can delete system app for a particular user]", "")
+        packages = ["com.sys.one", "com.sys.two"]
+        with tempfile.TemporaryDirectory() as tmp:
+            self._phone(change=lambda cmd: refused)
+            with mock.patch.object(bridge_server, "_log") as log:
+                self._apply("uninstall", packages, tmp)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(sum("snapshot removed" in call.args[0] for call in log.call_args_list), 1)
+            # A file that cannot be removed stays, the console says so, and the answer is the same.
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "Permission denied")), \
+                    mock.patch.object(bridge_server, "_log") as log:
+                self.assertEqual(self._apply("uninstall", packages, tmp)["stopped"], safety.UNINSTALL_REFUSED)
+            self.assertEqual(len(list(Path(tmp).iterdir())), 1)
+            self.assertIn("snapshot of a run that changed nothing could not be removed: [Errno 13] Permission denied",
+                          [call.args[0] for call in log.call_args_list])
+            # One package was changed before the phone said no: this snapshot is what undoes it.
+            self._phone(change=lambda cmd: refused if "com.sys.two" in cmd else (0, "Success", ""))
+            data = self._apply("uninstall", packages, tmp)
+            self.assertEqual(([r["status"] for r in data["results"]], data["stopped"]), (["success", "failed"], safety.UNINSTALL_REFUSED))
+            self.assertEqual(len(list(Path(tmp).iterdir())), 2)
+
+            # The package before the refusal got no answer, so it may have been changed: this snapshot stays as well.
+            def no_answer_then_refused(cmd):
+                if "com.sys.one" in cmd:
+                    raise bridge_server.AdbTimeoutError("command timed out after 30s")
+                return refused
+            self._phone(change=no_answer_then_refused)
+            data = self._apply("uninstall", packages, tmp)
+            self.assertEqual(([r["status"] for r in data["results"]], data["stopped"]), (["failed", "failed"], safety.UNINSTALL_REFUSED))
+            self.assertEqual(len(list(Path(tmp).iterdir())), 3)
+            # The phone vanished at the first package, which may have been changed all the same: this snapshot stays too.
+            self._phone(change=lambda cmd: (1, "", "adb: device 'S1' not found"))
+            self.adb.devices = ""
+            self.assertEqual([r["status"] for r in self._apply("uninstall", packages, tmp)["results"]], ["failed", "not_attempted"])
+            kept = sorted(Path(tmp).iterdir())
+            self.assertEqual(len(kept), 4)
+            # A refused run removes its own snapshot and no other: the four of the runs before it stay.
+            self._phone(change=lambda cmd: refused)
+            self._apply("uninstall", packages, tmp)
+            self.assertEqual(sorted(Path(tmp).iterdir()), kept)
+
+    def test_refusal_on_stdout_is_seen_also_when_stderr_holds_a_warning(self):
+        refusal, warning = "Failure [only root can delete system app for a particular user]", "WARNING: linker: libfoo.so has text relocations"
+        self._phone(change=lambda cmd: (1, refusal + "\n", warning + "\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("uninstall", ["com.sys.one", "com.sys.two"], tmp)
+        self.assertEqual([r["status"] for r in data["results"]], ["failed", "not_attempted"])
+        self.assertEqual((data["results"][0]["output"], data["stopped"]), (f"{warning}\n{refusal}", safety.UNINSTALL_REFUSED))
+        self._phone(change=lambda cmd: (1, "Failure [x]\n", warning + "\n"))
+        status, data = self._post("/restore", {"serial": "S1", "packages": ["com.sys.one"]})
+        self.assertEqual((status, data["results"]), (200, [{"package": "com.sys.one", "status": "failed", "output": f"{warning}\nFailure [x]"}]))
+
+    def test_change_that_worked_answers_with_what_the_phone_said_not_with_a_warning(self):
+        said = "Package com.sys.one new state: disabled-user"
+        self._phone(change=lambda cmd: (0, said + "\n", "WARNING: linker: libfoo.so has text relocations\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("disable", ["com.sys.one"], tmp)
+        self.assertEqual(data["results"], [{"package": "com.sys.one", "status": "success", "output": said}])
+
+    def test_lost_phone_stops_execute_and_restore(self):
+        self._phone(change=lambda cmd: (1, "", "adb: device 'S1' not found"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.adb.devices = ""  # asked after the first failure: the phone is not in the list any more
+            data = self._apply("disable", ["com.sys.one", "com.sys.two"], tmp)
+        # The text of a package that was not tried is a true line also on a page that does not know its status.
+        self.assertEqual([(r["status"], r["output"]) for r in data["results"]],
+                         [("failed", "adb: device 'S1' not found"), ("not_attempted", "Not attempted: the run stopped.")])
+        self.assertEqual(data["stopped"], "The phone is no longer reachable (not attached).")
+        status, data = self._post("/restore", {"serial": "S1", "packages": ["com.sys.one", "bad name", "com.sys.two"]})
+        self.assertEqual((status, [(r["package"], r["status"], r["output"]) for r in data["results"]]),
+                         (200, [("com.sys.one", "failed", "adb: device 'S1' not found"), ("bad name", "failed", "invalid package name"),
+                                ("com.sys.two", "not_attempted", "Not attempted: the run stopped.")]))
+        self.assertIn("stopped", data)
+
+    def test_phone_that_adb_can_no_longer_use_stops_the_batch(self):
+        """Listed as offline, or not listed because adb itself fails. What adb said then is for the console, not for the user's sentence."""
+        timeout = bridge_server.AdbTimeoutError("command timed out after 15s: /opt/platform-tools/adb devices -l")
+        for devices, why in (("S1\toffline transport_id:1", "offline"), (timeout, "adb could not list the devices")):
+            self._phone(change=lambda cmd: (1, "", "error: closed"))
+            self.adb.devices = devices
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "_log") as log:
+                data = self._apply("disable", ["com.sys.one", "com.sys.two"], tmp)
+            self.assertEqual([r["status"] for r in data["results"]], ["failed", "not_attempted"])
+            self.assertEqual(data["stopped"], f"The phone is no longer reachable ({why}).")
+        # The console of the last run: the package as soon as it is done, what adb said, why the run stopped.
+        self.assertEqual([call.args[0] for call in log.call_args_list][-3:], [
+            "disable failed: com.sys.one: error: closed",
+            f"adb could not list the devices: {timeout}",
+            "disable stopped: The phone is no longer reachable (adb could not list the devices)."])
+
+    def test_failure_printed_with_exit_code_0_is_a_failed_result(self):
+        self._phone(change=lambda cmd: (0, "Failure [DELETE_FAILED_INTERNAL_ERROR]", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._apply("disable", ["com.sys.one"], tmp)["results"][0]["status"], "failed")
+        self.assertEqual(self._post("/restore", {"serial": "S1", "packages": ["com.sys.one"]})[1]["results"][0]["status"], "failed")
+
+    def test_restore_answers_in_request_order(self):
+        self._phone()
+        status, data = self._post("/restore", {"serial": "S1", "packages": ["com.sys.two", "bad name", "com.sys.one", "x;y", "com.sys.two"]})
+        self.assertEqual((status, [(r["package"], r["status"]) for r in data["results"]]),
+                         (200, [("com.sys.two", "success"), ("bad name", "failed"), ("com.sys.one", "success"), ("x;y", "failed"),
+                                ("com.sys.two", "success")]))
+
+    def test_one_failed_package_does_not_stop_the_batch(self):
+        self._phone(change=lambda cmd: (1, "Failure [x]", "") if "com.sys.one" in cmd else (0, "Success", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("disable", ["com.sys.one", "com.sys.two"], tmp)
+        self.assertEqual([r["status"] for r in data["results"]], ["failed", "success"])
+        self.assertNotIn("stopped", data)
+
+    def test_adb_error_for_one_package_is_a_failed_result_and_the_run_goes_on(self):
+        def change(cmd):
+            if "com.sys.one" in cmd:
+                raise bridge_server.AdbTimeoutError("command timed out after 30s")
+            return 0, "Success", ""
+        self._phone(change=change)
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("disable", ["com.sys.one", "com.sys.two"], tmp)
+        self.assertEqual([(r["status"], r["output"]) for r in data["results"]],
+                         [("failed", "command timed out after 30s"), ("success", "Success")])
+        self.assertNotIn("stopped", data)
+
+    def test_no_change_when_the_system_app_list_cannot_be_read(self):
+        """The command fails, or it names no system app at all: pm prints some errors with exit code 0, and every phone has system apps."""
+        self._phone()
+        phone = self.adb.answers["shell"]
+        denied = "Error: java.lang.SecurityException: Shell does not have permission to access user 0"
+        for answer, said in (((1, "", "error: closed"), "error: closed"), ((0, f"{denied}\n", ""), denied),
+                             ((0, "", ""), "the phone listed no package")):
+            self.adb.answers["shell"] = lambda args, answer=answer: answer if "-s" in args else phone(args)
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
+                status, data = self._post("/execute", {"serial": "S1", "mode": "apply", "action": "uninstall", "packages": ["com.sys.one"]})
+                self.assertEqual((status, data["code"], data["error"]), (
+                    502, "adb_failed", f"cannot tell which packages are system apps, nothing changed: pm list packages failed: {said}"))
+                self.assertEqual(list(Path(tmp).iterdir()), [])  # no snapshot
+        self.assertFalse([call for call in self.adb.calls if "com.sys.one" in call[-1]])  # and no command for the package
+
+    def test_enable_asks_the_phone_nothing_and_writes_no_snapshot(self):
+        """Turning a package on is the undo. A snapshot of it could bring nothing back, and `--restore` would take it as the newest."""
+        self._phone()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._apply("enable", ["com.sys.one"], tmp)["results"][0]["status"], "success")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertEqual(self.adb.calls, [["shell", "pm enable --user 0 com.sys.one"]])
+
+    def test_snapshot_records_each_package_as_it_was(self):
+        self._phone()
+        phone = self.adb.answers["shell"]
+
+        def pm(args):
+            if args[1] == "getprop":
+                return 0, "Pixel 8\n", ""
+            if "-e" in args:  # the enabled packages: com.sys.two is disabled already
+                return 0, "package:com.sys.one\npackage:com.user.app\n", ""
+            return phone(args)
+        self.adb.answers["shell"] = pm
+        with tempfile.TemporaryDirectory() as tmp:
+            self._apply("disable", ["com.sys.one", "com.sys.two", "com.gone.app"], tmp)
+            path = next(Path(tmp).iterdir())
+            snapshot = json.loads(path.read_text(encoding="utf-8"))
+        self.assertRegex(path.name, r"^snapshot_Pixel_8_\d{8}_\d{6}\.json$")
+        self.assertEqual(sorted(snapshot), ["action", "created_at", "device", "package_count", "packages", "timestamp"])
+        self.assertEqual((snapshot["device"], snapshot["action"], snapshot["package_count"]),
+                         ({"serial": "S1", "model": "Pixel 8"}, "disable", 3))
+        self.assertEqual(snapshot["packages"], [
+            {"name": "com.sys.one", "enabled": True, "installed_user0": True, "tier": 0, "reason": "", "source": ""},
+            {"name": "com.sys.two", "enabled": False, "installed_user0": True, "tier": 0, "reason": "", "source": ""},
+            {"name": "com.gone.app", "enabled": False, "installed_user0": False, "tier": 0, "reason": "", "source": ""},
+        ])
+        self.adb.answers["shell"] = lambda args: (0, "\n", "") if args[1] == "getprop" else phone(args)  # a phone that names no model
+        with tempfile.TemporaryDirectory() as tmp:
+            self._apply("disable", ["com.sys.one"], tmp)
+            # The model that the CLI gives such a phone: its bare --restore finds the snapshot by it.
+            self.assertEqual(json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"]["model"], "unknown")
+
+    def test_package_list_without_a_package_is_a_failed_snapshot(self):
+        """Read as "nothing is installed" or "nothing is enabled", such an answer would record every package as absent or disabled."""
+        self._phone()
+        phone = self.adb.answers["shell"]
+        for flags, answer, said in (((), (0, "", ""), "the phone listed no package"),
+                                    (("-e",), (0, "Error: java.lang.SecurityException\n", ""), "Error: java.lang.SecurityException"),
+                                    (("-e",), (1, "", ""), "exit 1")):
+            self.adb.answers["shell"] = lambda args, flags=flags, answer=answer: (
+                answer if args[1:] == ["pm", "list", "packages", *flags, "--user", "0"] else phone(args))
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
+                status, data = self._post("/execute", {"serial": "S1", "mode": "apply", "action": "disable", "packages": ["com.sys.one"]})
+                self.assertEqual((status, data["code"], data["error"]),
+                                 (500, "adb_failed", f"snapshot failed, nothing changed: pm list packages failed: {said}"))
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertFalse([call for call in self.adb.calls if "com.sys.one" in call[-1]])  # no command for the package
+
+    def test_package_list_cut_short_is_a_failed_snapshot(self):
+        """A list that lost a package of the run on its way would record it as absent, or as disabled before a disable: restore would skip it."""
+        self._phone()
+        phone = self.adb.answers["shell"]
+        for flags, action in (((), "disable"), ((), "uninstall"), (("-e",), "disable"), (("-e",), "uninstall")):
+            # The whole list arrives without com.sys.one, the second package of the run. Asked for by name, the phone lists it.
+            self.adb.answers["shell"] = lambda args, flags=flags: (
+                (0, "package:com.sys.two\npackage:com.user.app\n", "") if args[1:] == ["pm", "list", "packages", *flags, "--user", "0"] else phone(args))
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)):
+                status, data = self._post("/execute", {"serial": "S1", "mode": "apply", "action": action, "packages": ["com.sys.two", "com.sys.one"]})
+                self.assertEqual((status, data.get("code"), data.get("error")), (
+                    500, "adb_failed", "snapshot failed, nothing changed: pm list packages failed: the phone's list came back without com.sys.one"))
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(self.adb.calls[-1], ["shell", "pm", "list", "packages", *flags, "--user", "0", "com.sys.one"])  # no command after the question
 
     # -- Wi-Fi QR pairing ---------------------------------------------------
 
@@ -1173,7 +1578,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(bridge_server, "BACKUPS_DIR", Path(tmp)), \
                 mock.patch.object(bridge_server, "run_adb",
-                                  side_effect=bridge_server.AdbTimeoutError("command timed out")):
+                                  side_effect=in_use_then(bridge_server.AdbTimeoutError("command timed out"))):
             status, data = self._post("/execute", {"serial": "test-device", "mode": "apply",
                                                    "action": "disable", "packages": ["com.example.app"]})
         self.assertEqual((status, data["code"]), (500, "adb_timeout"))
@@ -1207,8 +1612,8 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health") as resp:
             data = json.loads(resp.read())
         self.assertEqual(data["api"], 2)
-        self.assertEqual(data["capabilities"],
-                         ["devices.wait", "pair.code", "connect", "reconnect", "mdns", "pair.qr"])
+        self.assertEqual(data["capabilities"], ["devices.wait", "pair.code", "connect", "reconnect", "mdns", "pair.qr",
+                                                "packages.system", "execute.guards"])
         self.assertEqual((data["status"], data["token_required"], data["adb_available"]), ("ok", True, True))
 
     def test_health_does_not_wait_for_the_adb_warm_up(self):
@@ -1278,6 +1683,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 lambda: self._post("/connect", CONNECT_BODY),
                 lambda: self._post("/restore", {"serial": "s", "packages": ["com.example.app"]}),
                 lambda: self._post("/execute", apply_body("apply")),
+                lambda: self._post("/execute", {**apply_body("apply"), "action": "enable"}),  # its first adb command is the change itself
             ):
                 self.adb.calls.clear()
                 waits.clear()
@@ -1313,11 +1719,12 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 self._post("/execute", apply_body("nope"))[0],
                 self._post("/restore", {"serial": "", "packages": []})[0],
                 self._post("/restore", {"serial": "s", "packages": ["not a package"]})[0],  # nothing to run
+                self._post("/execute", {**apply_body("apply"), "packages": ["com.android.systemui"]})[0],  # nothing left to run
                 self._post("/execute", apply_body("dry-run"))[0],
                 self._get("/devices", headers={})[0],                      # 401
             ]
             self.assertEqual(answers, [409, 409, 200, 200, 200, 404, 404, 400, 400, 400, 400, 400, 400, 400,
-                                       200, 200, 401])
+                                       200, 200, 200, 401])
             self.assertEqual(waits, [])
             self.assertEqual(self.adb.count("devices") + self.adb.count("shell"), 0)
 

@@ -32,7 +32,7 @@ Clear and concise description of the bug.
 - Bootloader unlocked: yes/no
 
 ### Logs / output
-Paste the command output or attach a log. Run `python cli/src/debloat_engine.py --scan --verbose` and include its output.
+Paste the command output or attach a log. Run `python cli/src/debloat_engine.py --scan` and include its output: the phone model, the number of rule files loaded, the tier counts and the packages that have a Tier 1-3 rule. Leave out `--verbose`: it adds the phone's serial number and every app on the phone. Remove the serial number from anything else you paste.
 
 ```
 <output here>

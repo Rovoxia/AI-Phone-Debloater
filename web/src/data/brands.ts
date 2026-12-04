@@ -8,6 +8,11 @@
  * links). An `oemId` with no entry in COPY still gets a page, built from the dataset's own
  * `brand` and `oemGroup` strings.
  *
+ * The dataset does not say which phones the engine loads a rule file for, so `manufacturers` and
+ * the "also loaded for" part of `summary` and `scope` are typed from the engine
+ * (`RuleSet._matches_manufacturer` in cli/src/debloat_engine.py). Check them against it when a
+ * rule file's name, `manufacturer` field or `applies_to` list changes.
+ *
  * Server-side only: it imports the whole dataset. Do not import it from a client <script>.
  */
 import rulesData from './rules-dataset.json';
@@ -28,7 +33,7 @@ interface BrandCopy {
   listName: string;
   /** Subject of <title>; kept short so the full title fits 60 characters. */
   titleName: string;
-  /** One line for the brand card on /oems: which phones the rule file is written for. */
+  /** For the brand card on /oems: which phones the rule file is written for and loaded for. */
   summary: string;
   /** The same as a full sentence, for the brand page. */
   scope: string;
@@ -41,8 +46,11 @@ interface BrandCopy {
   /** Other old /oems#... anchors that meant this brand. The page script maps them to the filter. */
   legacyAnchors: string[];
   /**
-   * Words `--manufacturer` accepts for this rule file (the engine matches the word against the
-   * file name and its `manufacturer` field). The first one is used in the example command.
+   * Every word `--manufacturer` accepts for this rule file, which is also every first word of the
+   * phone's `ro.product.manufacturer` the engine loads it for. A file with an `applies_to` list
+   * is loaded for the words on that list; any other file for the words of its file name and of
+   * its `manufacturer` and `name` fields. The engine reads redmi and poco as xiaomi, and iqoo as
+   * vivo. Manufacturer names come first; the first one is used in the example command.
    */
   manufacturers: string[];
   /** The brand's own guide(s). The safety-tiers guide is added for every brand. */
@@ -70,7 +78,7 @@ const COPY: Record<string, BrandCopy> = {
     metaNames: ['Samsung'],
     anchor: 'samsung-oneui',
     legacyAnchors: ['samsung'],
-    manufacturers: ['samsung'],
+    manufacturers: ['samsung', 'oneui'],
     guides: [{ path: '/blog/samsung-galaxy-debloat-guide-one-ui-6', title: 'Samsung Galaxy debloat guide' }],
   },
   xiaomi: {
@@ -83,7 +91,7 @@ const COPY: Record<string, BrandCopy> = {
     metaNames: ['Xiaomi'],
     anchor: 'xiaomi-miui-hyperos',
     legacyAnchors: ['xiaomi', 'hyperos-debloat', 'hyperos-miui'],
-    manufacturers: ['xiaomi', 'redmi', 'poco'],
+    manufacturers: ['xiaomi', 'redmi', 'poco', 'miui', 'hyperos'],
     guides: [{ path: '/blog/xiaomi-hyperos-debloat-guide', title: 'Xiaomi HyperOS debloat guide' }],
   },
   pixel: {
@@ -96,33 +104,35 @@ const COPY: Record<string, BrandCopy> = {
     metaNames: ['Pixel'],
     anchor: 'google-pixel',
     legacyAnchors: ['pixel', 'google', 'pixel-nothing', 'vivo-pixel-stock'],
-    manufacturers: ['google'],
+    manufacturers: ['google', 'pixel'],
     guides: [{ path: '/blog/pixel-debloat-guide-stock-android', title: 'Google Pixel debloat guide' }],
   },
   oneplus: {
     name: 'OnePlus',
     listName: 'OnePlus OxygenOS',
     titleName: 'OnePlus OxygenOS',
-    summary: 'OnePlus phones running OxygenOS.',
-    scope: 'It is written for OnePlus phones running OxygenOS.',
+    summary: 'OnePlus phones running OxygenOS. Also loaded for Oppo and Realme phones.',
+    scope:
+      'It is written for OnePlus phones running OxygenOS, and the CLI also loads it for Oppo and Realme phones. On all three it loads the Oppo, Vivo and Realme list as well.',
     shortName: 'OnePlus',
     metaNames: ['OnePlus'],
     anchor: 'oneplus-oxygenos',
     legacyAnchors: ['oneplus'],
-    manufacturers: ['oneplus'],
+    manufacturers: ['oneplus', 'oppo', 'realme'],
     guides: [COLOROS_GUIDE],
   },
   bbk: {
     name: 'Oppo, Vivo and Realme',
     listName: 'Oppo, Vivo and Realme',
     titleName: 'Oppo, Vivo, Realme',
-    summary: 'Oppo (ColorOS), Vivo (Funtouch OS, OriginOS) and Realme (Realme UI) phones.',
-    scope: 'It is written for Oppo phones running ColorOS, Vivo phones running Funtouch OS or OriginOS, and Realme phones running Realme UI.',
+    summary: 'Oppo (ColorOS), Vivo (Funtouch OS, OriginOS) and Realme (Realme UI) phones. Also loaded for OnePlus phones.',
+    scope:
+      'It is written for Oppo phones running ColorOS, Vivo phones running Funtouch OS or OriginOS, and Realme phones running Realme UI, and the CLI also loads it for OnePlus phones. On Oppo, Realme and OnePlus phones it loads the OnePlus list as well.',
     shortName: 'Oppo / Vivo / Realme',
     metaNames: ['Oppo', 'Vivo'],
     anchor: 'coloros-oxygenos',
     legacyAnchors: ['bbk', 'oppo', 'realme', 'vivo', 'iqoo', 'vivo-funtouch'],
-    manufacturers: ['oppo', 'vivo', 'realme', 'iqoo'],
+    manufacturers: ['oppo', 'vivo', 'realme', 'oneplus', 'iqoo'],
     guides: [
       COLOROS_GUIDE,
       { path: '/blog/vivo-iqoo-debloat-guide-funtouchos', title: 'Vivo and iQOO debloat guide' },
@@ -151,20 +161,20 @@ const COPY: Record<string, BrandCopy> = {
     metaNames: ['Transsion'],
     anchor: 'transsion',
     legacyAnchors: ['tecno', 'infinix', 'itel'],
-    manufacturers: ['tecno', 'infinix', 'itel'],
+    manufacturers: ['tecno', 'infinix', 'itel', 'transsion'],
     guides: [{ path: '/blog/transsion-debloat-guide-hios-xos', title: 'Tecno and Infinix debloat guide' }],
   },
   huawei: {
     name: 'Huawei',
     listName: 'Huawei EMUI',
     titleName: 'Huawei EMUI',
-    summary: 'Huawei phones running EMUI.',
-    scope: 'It is written for Huawei phones running EMUI.',
+    summary: 'Huawei phones running EMUI. Also loaded for Honor phones.',
+    scope: 'It is written for Huawei phones running EMUI, and the CLI also loads it for Honor phones.',
     shortName: 'Huawei',
     metaNames: ['Huawei'],
     anchor: 'huawei-emui',
     legacyAnchors: ['huawei'],
-    manufacturers: ['huawei'],
+    manufacturers: ['huawei', 'honor'],
     guides: [],
   },
   universal: {
@@ -184,9 +194,10 @@ const COPY: Record<string, BrandCopy> = {
     name: 'Critical system packages',
     listName: 'Critical Android packages',
     titleName: 'Critical Android Packages',
-    summary: 'Core Android packages. Never disabled or uninstalled.',
-    scope: 'It applies to every Android phone.',
-    shortName: 'Core system',
+    summary:
+      'Core Android packages, plus stock home screen, keyboard, phone, SMS and contacts apps of several brands, time zone packages, and Samsung and Xiaomi security packages. Never disabled or uninstalled.',
+    scope: 'The CLI, the local bridge and the web app check it on every phone, whatever the brand.',
+    shortName: 'Critical list',
     metaNames: [],
     anchor: 'critical',
     legacyAnchors: [],
@@ -215,7 +226,11 @@ const CATEGORY: Record<string, CategoryCopy> = {
   telemetry: { label: 'Telemetry', one: 'telemetry service', many: 'telemetry services' },
   optional_feature: { label: 'Optional feature', one: 'optional feature', many: 'optional features' },
   voice_assistant: { label: 'Voice assistant', one: 'voice assistant', many: 'voice assistants' },
-  framework_core: { label: 'Android framework', one: 'Android framework package', many: 'Android framework packages' },
+  framework_core: {
+    label: 'Framework and stock apps',
+    one: 'framework or stock app package',
+    many: 'framework and stock app packages',
+  },
   telephony_radio_emergency: {
     label: 'Telephony and emergency',
     one: 'telephony, radio or emergency package',
@@ -232,9 +247,9 @@ const CATEGORY: Record<string, CategoryCopy> = {
     many: 'Wi-Fi, Bluetooth and network packages',
   },
   google_play_services: {
-    label: 'Google Play services',
-    one: 'Google Play services package',
-    many: 'Google Play services packages',
+    label: 'Google apps and services',
+    one: 'Google app or service package',
+    many: 'Google app and service packages',
   },
   security_keystore: {
     label: 'Security and keystore',
@@ -247,9 +262,9 @@ const CATEGORY: Record<string, CategoryCopy> = {
     many: 'media and storage packages',
   },
   systemui_navigation: {
-    label: 'System UI and navigation',
-    one: 'System UI or navigation package',
-    many: 'System UI and navigation packages',
+    label: 'System UI and home screen',
+    one: 'System UI or home screen package',
+    many: 'System UI and home screen packages',
   },
   package_management_permissions: {
     label: 'Package management',

@@ -10,6 +10,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Background lockscreen music identification and contextual song recognition. Disabling prevents continuous low-power DSP microphone polling.",
+      "breaks": "Now Playing no longer identifies songs on the lock screen.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -25,9 +26,10 @@
     {
       "package": "com.google.android.apps.turbo",
       "name": "Device Health Services",
-      "tier": 2,
-      "category": "telemetry",
-      "description": "Calculates personalized battery percentage estimates and adaptive screen brightness machine learning models.",
+      "tier": 3,
+      "category": "optional_feature",
+      "description": "Works out the battery time estimates and the adaptive brightness models. With it off those stop, and the Battery screen in Settings is reported to break.",
+      "breaks": "Battery time estimates and adaptive brightness learning stop, and the Battery screen in Settings is reported to break.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -46,6 +48,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Animated live wallpaper backgrounds. Not needed if you use a static wallpaper.",
+      "breaks": "Pixel live wallpapers are no longer available.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -55,6 +58,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "On-device 3D parallax depth effect generator for static home screen wallpapers.",
+      "breaks": "The cinematic 3D depth effect for wallpapers stops working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -64,6 +68,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Wallpaper picker app with daily wallpaper downloads and curated photo collections.",
+      "breaks": "The wallpaper section in Settings goes away.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -73,6 +78,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "In-car infotainment display projection for navigation, calls, and audio. Safe to disable if you do not use your phone with a car dashboard.",
+      "breaks": "Android Auto stops: no navigation, calls or audio on your car's display.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -96,10 +102,11 @@
     },
     {
       "package": "com.google.android.apps.subscriptions.red",
-      "name": "YouTube Music Stub",
+      "name": "Google One",
       "tier": 2,
       "category": "optional_feature",
-      "description": "System preload registration stub for YouTube Music streaming client.",
+      "description": "Google One app for managing your Google cloud storage. Available on the Play Store.",
+      "breaks": "You lose the Google One app for managing your Google cloud storage.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -109,6 +116,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Official YouTube Music streaming app. Reinstallable from Google Play Store if desired.",
+      "breaks": "You lose the YouTube Music app.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -118,6 +126,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Logs app foreground usage, notification counts, and unlock frequency for Digital Wellbeing. Disabling stops that logging and the Wellbeing dashboard.",
+      "breaks": "App usage tracking, usage limits and the Digital Wellbeing dashboard stop, and Settings can show an empty entry.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -127,6 +136,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "NFC payment pass and loyalty card hub accessible from lockscreen and quick settings. Safe to disable if not using mobile contactless pay.",
+      "breaks": "Google Wallet stops: no contactless payments, passes or loyalty cards from it.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -136,6 +146,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Pixel car crash detection, safety check countdown, and emergency sharing. Keep enabled if relying on vehicle crash dispatch.",
+      "breaks": "Car crash detection, Safety Check and emergency sharing stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -145,6 +156,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Real-time speech-to-text accessibility transcription service.",
+      "breaks": "Live Transcribe speech-to-text and Sound Notifications stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -154,6 +166,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Screen reader for visually impaired users. Safe to disable if you do not use screen reader spoken feedback.",
+      "breaks": "The TalkBack screen reader and the rest of the Android Accessibility Suite stop working.",
       "safe_to_remove": true,
       "recommended_action": "disable"
     },
@@ -163,6 +176,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Audio voice recorder with on-device speech transcription and speaker labeling.",
+      "breaks": "You lose the Pixel Recorder app and its on-device transcription.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -172,6 +186,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Default Google file manager and junk cleaner. Reinstallable from Play Store.",
+      "breaks": "You lose Files by Google, the default file manager and junk cleaner.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -190,6 +205,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Google Drive cloud document viewer and backup client.",
+      "breaks": "You lose the Google Drive app for viewing and backing up files.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -199,6 +215,7 @@
       "tier": 2,
       "category": "optional_feature",
       "description": "Video conferencing and calling app. Safe to remove if using WhatsApp, Telegram, or Zoom.",
+      "breaks": "You lose Google Meet video calls.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },

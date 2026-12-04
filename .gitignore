@@ -18,6 +18,12 @@ scans/
 *device-profile*.md
 debloat-plan.json
 my-plan.json
+# File names the documents use in their examples; scan exports and run reports hold the phone's serial number
+scan.json
+plan.json
+run.json
+run-report.json
+device_inventory.csv
 
 # Local ADB platform-tools binaries & embeddable Python
 cli/tools/
