@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Changed
 
 - Docs: `AGENTS.md` says who is the author of a commit that a coding agent makes in a session of the maintainer, and how the agent tells that the session is the maintainer's
+- CI: the workflow no longer defines the variables `REGISTRY` and `IMAGE_NAME`, which no step reads
+
+### Removed
+
+- Site: `og-image.jpg`, a second copy of the share image. No page has named it since 1.3.0: the pages use `og-image.png`. The address `/og-image.jpg` now gives the 404 page
 
 ## [1.4.0] - 2026-12-04
 
