@@ -131,6 +131,8 @@ git diff --exit-code web/src/data/rules-dataset.json
 
 These checks run automatically in GitHub Actions CI on Ubuntu, Windows, and macOS (Python 3.11 + Node 22), across the `lint`, `validate`, `test`, `web-test`, and `security` jobs.
 
+On Windows, `test_all.bat` in the repository root runs most of these checks in one command: checks 1 to 4, the `--help` call of check 5, and check 7. It does not run the `--dry-run` call, check 6 or check 8, and it skips the lint when `ruff` is not installed and the web build when `npm` is not installed.
+
 ### Changelog and releases
 
 The release workflow (`.github/workflows/release.yml`) creates a GitHub release `v<VERSION>` with generated notes when a push to `main` changes the root `VERSION` file, or on manual dispatch. It does not edit `CHANGELOG.md`: add your entry under `## [Unreleased]` in `CHANGELOG.md` by hand in the same pull request.
