@@ -202,7 +202,8 @@ def check_all(version: str | None = None) -> list[str]:
 
     try:
         if not release_notes(version):
-            errors.append(f"{CHANGELOG_FILE.relative_to(REPO_ROOT)} lists no entry under '## [{version}]': the release notes are that section")
+            errors.append(f"{CHANGELOG_FILE.relative_to(REPO_ROOT)} lists no entry under '## [{version}]': the release notes are that section. "
+                          "Write it by hand: the sync does not")
     except OSError as e:
         errors.append(f"Failed to read {CHANGELOG_FILE.relative_to(REPO_ROOT)}: {e}")
 

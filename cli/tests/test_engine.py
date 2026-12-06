@@ -1942,7 +1942,7 @@ class TestRebootCheck(EngineTestCase):
 
     def test_flag_is_refused_when_the_run_changes_nothing(self):
         for argv in (("--scan",), ("--export-csv",), ("--export-ai",)):
-            self.assertIn("--reboot-check requires --tier, --package or --pick", self.usage_error(*argv, "--reboot-check"))
+            self.assertIn("--reboot-check requires --tier, --package, --packages-from or --pick", self.usage_error(*argv, "--reboot-check"))
         for argv in (("--tier", "1"), ("--package", NORULE), ("--pick",)):
             self.assertEqual(self.main(*argv, "--dry-run", "--reboot-check", engine=self.make_engine(dry_run=True, exclude=[BLOAT])), 0, argv)
         with patch("builtins.input", side_effect=["0"]), patch("sys.stdout", io.StringIO()):
@@ -2019,12 +2019,12 @@ class TestPickFlows(EngineTestCase):
         for argv in (("--package", BLOAT), ("--packages-from", str(names))):  # a checklist and a list of names: which one is meant?
             self.assertIn("--pick cannot be combined with --package or --packages-from", self.usage_error("--pick", *argv))
         for argv in ((), ("--scan",), ("--export-ai",)):  # nothing in these runs takes an action
-            self.assertIn("--action requires --tier, --package or --pick", self.usage_error("--action", "uninstall", *argv))
+            self.assertIn("--action requires --tier, --package, --packages-from or --pick", self.usage_error("--action", "uninstall", *argv))
 
     def test_no_backup_flag_is_refused_where_no_run_takes_it(self):
         # The menu saves a snapshot before every change, and a scan changes nothing: both would drop the flag without a word.
         for argv in ((), ("--interactive",), ("--scan",), ("--export-ai",), ("--list-snapshots",)):
-            self.assertIn("--no-backup requires --tier, --package or --pick", self.usage_error("--no-backup", *argv))
+            self.assertIn("--no-backup requires --tier, --package, --packages-from or --pick", self.usage_error("--no-backup", *argv))
         # A run that takes it changes the phone and writes no snapshot.
         names = self.tmp / "names.txt"
         names.write_text(f"{BLOAT}\n", encoding="utf-8")

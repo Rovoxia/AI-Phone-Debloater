@@ -1855,9 +1855,9 @@ def main(argv=None):
     if args.pick and isinstance(args.restore, str):
         parser.error("--restore --pick takes no snapshot; menu option 8 picks from a snapshot")
     if args.action and not (args.tier or names or args.pick):
-        parser.error("--action requires --tier, --package or --pick")
+        parser.error("--action requires --tier, --package, --packages-from or --pick")
     if args.no_backup and not (args.tier or names or args.pick):  # the menu saves its snapshot whatever the flags: it would drop this one without a word
-        parser.error("--no-backup requires --tier, --package or --pick")
+        parser.error("--no-backup requires --tier, --package, --packages-from or --pick")
     if args.category and names:  # a named package is planned whatever its category: the filter would be dropped without a word
         parser.error("--category cannot be combined with --package or --packages-from")
     if args.category and not (args.scan or args.tier or args.pick):
@@ -1870,7 +1870,7 @@ def main(argv=None):
         parser.error("--allow-origin requires --bridge")
     has_action = bool(given)
     if args.reboot_check and has_action and not (args.tier or names or args.pick):  # no action at all is the menu, which makes changes
-        parser.error("--reboot-check requires --tier, --package or --pick")
+        parser.error("--reboot-check requires --tier, --package, --packages-from or --pick")
     if not has_action and not args.interactive and not DebloatEngine._tty():
         parser.error("no action given and stdin is not a terminal; use --scan, --tier N, --package NAME, --diagnostics, --qr-pair, --bridge, "
                      "--list-snapshots or --restore [SNAPSHOT]")
