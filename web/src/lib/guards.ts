@@ -83,3 +83,7 @@ export function stopReason(output: string, reachable: boolean): string {
   if (/only root can delete system app/i.test(output)) return UNINSTALL_REFUSED;
   return reachable ? '' : 'The phone is no longer reachable.';
 }
+
+// Neither client takes an empty package list for an answer: see WebAdbClient.listPackages(). The
+// sentence is here because both show it: the WebUSB client and the bridge's (./bridge-client.ts).
+export const NO_PACKAGES = 'The phone did not list its packages. If it was just restarted, wait until it has started.';
