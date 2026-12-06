@@ -19,6 +19,11 @@ LOCK_FILE = REPO_ROOT / "web" / "package-lock.json"
 VERSION_JSON_FILE = REPO_ROOT / "web" / "src" / "data" / "version.json"
 LLMS_FILE = REPO_ROOT / "web" / "public" / "llms-full.txt"
 CHANGELOG_FILE = REPO_ROOT / "CHANGELOG.md"
+SECURITY_FILE = REPO_ROOT / "SECURITY.md"
+# The two rows of the "Supported Versions" table: the release line that gets fixes, and every line before it.
+# They must be the whole table, directly under its line of dashes and with no row after them. Beside a third row
+# the sync would name one release line twice, so such a table is not written and --check reports it.
+SUPPORTED_ROWS = re.compile(r"(?<=-\|\n)\| (\d+\.\d+\.x) +\| :white_check_mark: \|\n\| (< \d+\.\d+) +\| :x: \|$(?!\n\|)", re.MULTILINE)
 
 
 def read_version() -> str:
@@ -49,7 +54,7 @@ def sync_package_json(version: str) -> bool:
         data = json.loads(PKG_FILE.read_text(encoding="utf-8"))
         if data.get("version") != version:
             data["version"] = version
-            PKG_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            PKG_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"[sync] Updated {PKG_FILE.relative_to(REPO_ROOT)} -> {version}")
             return True
     except (OSError, json.JSONDecodeError):
@@ -72,7 +77,7 @@ def sync_package_lock(version: str) -> bool:
         if any(t.get("version") != version for t in targets):
             for t in targets:
                 t["version"] = version
-            LOCK_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            LOCK_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
             print(f"[sync] Updated {LOCK_FILE.relative_to(REPO_ROOT)} -> {version}")
             return True
     except (OSError, json.JSONDecodeError):
@@ -84,7 +89,7 @@ def sync_version_json(version: str) -> bool:
     try:
         VERSION_JSON_FILE.parent.mkdir(parents=True, exist_ok=True)
         if not VERSION_JSON_FILE.is_file() or json.loads(VERSION_JSON_FILE.read_text(encoding="utf-8")).get("version") != version:
-            VERSION_JSON_FILE.write_text(json.dumps({"version": version}, indent=2) + "\n", encoding="utf-8")
+            VERSION_JSON_FILE.write_text(json.dumps({"version": version}, indent=2) + "\n", encoding="utf-8", newline="\n")
             print(f"[sync] Updated {VERSION_JSON_FILE.relative_to(REPO_ROOT)} -> {version}")
             return True
     except (OSError, json.JSONDecodeError):
@@ -104,11 +109,33 @@ def sync_llms_full(version: str) -> bool:
             flags=re.MULTILINE,
         )
         if updated != content:
-            LLMS_FILE.write_text(updated, encoding="utf-8")
+            LLMS_FILE.write_text(updated, encoding="utf-8", newline="\n")
             print(f"[sync] Updated {LLMS_FILE.relative_to(REPO_ROOT)} -> {version}")
             return True
     except OSError:
         print(f"[sync] Error updating {LLMS_FILE}", file=sys.stderr)
+    return False
+
+
+def supported_rows(version: str) -> list[str]:
+    """What the two rows of the table in SECURITY.md name for `version`: its release line, and every line before it."""
+    line = ".".join(version.split(".")[:2])
+    return [f"{line}.x", f"< {line}"]
+
+
+def sync_security_md(version: str) -> bool:
+    if not SECURITY_FILE.is_file():
+        return False
+    try:
+        content = SECURITY_FILE.read_text(encoding="utf-8")
+        supported, older = supported_rows(version)
+        updated = SUPPORTED_ROWS.sub(f"| {supported:<7} | :white_check_mark: |\n| {older:<7} | :x: |", content)
+        if updated != content:
+            SECURITY_FILE.write_text(updated, encoding="utf-8", newline="\n")
+            print(f"[sync] Updated {SECURITY_FILE.relative_to(REPO_ROOT)} -> {version}")
+            return True
+    except OSError:
+        print(f"[sync] Error updating {SECURITY_FILE}", file=sys.stderr)
     return False
 
 
@@ -118,6 +145,7 @@ def sync_all() -> str:
     sync_package_lock(version)
     sync_version_json(version)
     sync_llms_full(version)
+    sync_security_md(version)
     return version
 
 
@@ -162,6 +190,15 @@ def check_all(version: str | None = None) -> list[str]:
                 errors.append(f"{LLMS_FILE.relative_to(REPO_ROOT)} has version '{current_v}', expected '{expected_prefix}'")
         except OSError as e:
             errors.append(f"Failed to read {LLMS_FILE.relative_to(REPO_ROOT)}: {e}")
+
+    if SECURITY_FILE.is_file():
+        try:
+            match = SUPPORTED_ROWS.search(SECURITY_FILE.read_text(encoding="utf-8"))
+            rows = list(match.groups()) if match else "missing"
+            if rows != supported_rows(version):
+                errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)} has version rows {rows!r}, expected {supported_rows(version)}")
+        except OSError as e:
+            errors.append(f"Failed to read {SECURITY_FILE.relative_to(REPO_ROOT)}: {e}")
 
     try:
         if not release_notes(version):

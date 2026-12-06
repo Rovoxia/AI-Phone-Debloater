@@ -54,8 +54,8 @@ set /a STEP+=1
 echo.
 
 :: --- Step 4: Web Dataset (same check as CI; the unit tests read this file) ---
-:: --quiet: git must not open its pager in the middle of the run. core.safecrlf: on Windows the generator
-:: writes CRLF, which git compares as LF and would warn about on every run.
+:: --quiet: git must not open its pager in the middle of the run. core.safecrlf=false: no warning of git about
+:: line endings in the middle of the run (the generator writes LF on every system).
 echo [%STEP%] Checking that the web dataset matches the rule files...
 git rev-parse --is-inside-work-tree >nul 2>&1
 if %ERRORLEVEL% neq 0 (
@@ -75,7 +75,7 @@ echo.
 
 :: --- Step 5: Python Test Suites (same as CI) ---
 echo [%STEP%] Running unit tests...
-python -m unittest discover -s cli\tests
+python -m unittest discover -s cli\tests -b
 if %ERRORLEVEL% neq 0 (
     echo [FAIL] Unit tests failed!
     set /a FAIL_COUNT+=1

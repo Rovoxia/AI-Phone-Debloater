@@ -110,7 +110,7 @@ def main():
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     rules, setup = load_rules()
     dataset = {"totalCount": len(rules), "stats": build_stats(rules), "setup": setup, "rules": rules}
-    with open(DATASET_PATH, "w", encoding="utf-8") as fh:
+    with open(DATASET_PATH, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(dataset, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
     print(f"Wrote {len(rules)} rules to {DATASET_PATH}")

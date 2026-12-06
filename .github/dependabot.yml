@@ -1,7 +1,9 @@
 version: 2
 updates:
   # Workflows pin actions to commit SHAs; this opens PRs when a pinned action has a new release.
+  # The PRs go to QA like every other change: QA is merged to main.
   - package-ecosystem: github-actions
     directory: /
+    target-branch: QA
     schedule:
       interval: monthly

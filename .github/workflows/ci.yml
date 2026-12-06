@@ -25,6 +25,9 @@ jobs:
   lint:
     name: Lint & Static Analysis
     runs-on: ubuntu-latest
+    # Every job has a limit: without one, a step that hangs holds a runner for 360 minutes.
+    # A whole run takes about 3 minutes.
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -34,14 +37,13 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
-
+      # shellcheck comes with the runner image. If an image ever drops it, this step ends with "command not found".
       - name: Lint the shell launcher and the served shell scripts
         run: shellcheck cli/bin/debloat.sh web/public/run.sh web/public/bridge.sh
 
-      # Nothing else in CI reads these two files, and a syntax error stops "irm ... | iex" for every user.
+      # A syntax error in one of these two files stops "irm ... | iex" for every user.
       # This is the parser of PowerShell 7: it does not reject syntax that Windows PowerShell 5.1 lacks.
+      # Job "test" runs the same script with the parser of 5.1 on its Windows leg: keep the two alike.
       - name: Parse the served PowerShell scripts
         shell: pwsh
         run: |
@@ -68,6 +70,7 @@ jobs:
   validate:
     name: Validate Engine & Rules
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: lint
     steps:
       - name: Checkout repository
@@ -82,7 +85,7 @@ jobs:
         run: python cli/tests/validate_rules.py
 
       - name: Run unit tests
-        run: python -m unittest discover -s cli/tests
+        run: python -m unittest discover -s cli/tests -b
 
       - name: Verify CLI help
         run: python cli/src/debloat_engine.py --help
@@ -107,6 +110,7 @@ jobs:
   test:
     name: Test Suite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     needs: validate
     strategy:
       fail-fast: false
@@ -121,10 +125,13 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
+      # bash on every system: it stops at the first command that fails. The default shell of the Windows
+      # runner (pwsh) reports only the exit code of the last command, so a failing rule validation passed there.
       - name: Run Python test suites
+        shell: bash
         run: |
           python cli/tests/validate_rules.py
-          python -m unittest discover -s cli/tests
+          python -m unittest discover -s cli/tests -b
 
       - name: Compile Python sources
         run: python -m compileall -q cli
@@ -138,6 +145,25 @@ jobs:
             bash cli/bin/debloat.sh --version
           fi
 
+      # The one-line installers copy cli/* and VERSION into one folder: VERSION then lies beside bin\ and not
+      # two levels above it, and only this step starts debloat.bat from such a folder.
+      # The input is empty, so that a "pause" on an error path of the launcher returns at once.
+      # The launcher prints a footer after the engine ends, so the version line is looked for as a whole line.
+      # "shell: bash" sets pipefail: an exit code of the launcher other than 0 fails the step through the pipe.
+      - name: Smoke test the Windows launcher in the installed layout
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          installed="$RUNNER_TEMP/installed-layout"
+          mkdir "$installed"
+          cp -R cli/* VERSION "$installed"
+          cd "$installed"
+          cmd //c "bin\debloat.bat --version" < /dev/null | tr -d '\r' | tee launcher.log
+          if ! grep -Fxq "debloat_engine.py $(tr -d '\r\n' < VERSION)" launcher.log; then
+            echo "::error::The launcher in the installed layout did not print the line 'debloat_engine.py <content of VERSION>'."
+            exit 1
+          fi
+
       # The only place where cmd.exe runs test_all.bat. This runner has no ruff and no web\node_modules,
       # so the script skips its lint and build steps and must still end with exit code 0.
       - name: Run the Windows pre-flight script
@@ -145,9 +171,28 @@ jobs:
         shell: bash
         run: cmd //c test_all.bat
 
+      # The script of "Parse the served PowerShell scripts" in job "lint", run by Windows PowerShell 5.1.
+      # That is the PowerShell that comes with Windows, where most users paste "irm ... | iex". Its parser
+      # rejects syntax that PowerShell 7 accepts, such as "&&", "||", "? :" and "??".
+      - name: Parse the served PowerShell scripts with Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $failed = $false
+          foreach ($file in 'web/public/run.ps1', 'web/public/bridge.ps1') {
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$null, [ref]$parseErrors)
+            foreach ($parseError in $parseErrors) {
+              Write-Output "::error file=$file,line=$($parseError.Extent.StartLineNumber),col=$($parseError.Extent.StartColumnNumber)::$($parseError.Message)"
+              $failed = $true
+            }
+          }
+          if ($failed) { exit 1 }
+
   web-test:
     name: Web Dashboard Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: validate
     steps:
       - name: Checkout repository
@@ -164,6 +209,13 @@ jobs:
         run: npm ci
         working-directory: web
 
+      # Neither the tests nor the build check types: Node and Vite only strip them, so a wrong property
+      # name in a .ts file passed every job. astro sync writes the generated types (web/.astro) that tsc
+      # needs on a fresh checkout. tsc does not read .astro files: the scripts in them are not checked.
+      - name: Check types
+        run: npx astro sync && npx tsc --noEmit
+        working-directory: web
+
       # The WebUSB client has its own copy of the safety rules (web/src/lib/guards.ts). This runs it
       # on the cases that job "test" runs against cli/src/safety.py.
       - name: Run web tests
@@ -175,12 +227,88 @@ jobs:
         working-directory: web
 
       # The site CSP has no 'unsafe-inline'. astro dev does not apply it, so catch these here.
+      # -i: a browser reads onClick= and STYLE= as it reads onclick= and style=.
       - name: Check built HTML for CSP-blocked inline handlers and style attributes
         run: |
-          if grep -rIoE --include='*.html' '<[a-zA-Z][^<>]*[[:space:]](on[a-z]+|style)=' dist; then
+          if grep -rIioE --include='*.html' '<[a-zA-Z][^<>]*[[:space:]](on[a-z]+|style)=' dist; then
             echo "::error::Inline event handler or style attribute in built HTML; the site CSP blocks these. Use a class or addEventListener."
             exit 1
           fi
+        working-directory: web
+
+      # The policy lets a browser run an inline <script> or <style> only when it lists the sha256 of its
+      # text. Astro and astro.config.mjs collect those hashes during the build. A block they miss works in
+      # astro dev and is dead on the live site, and nothing else reports it. So hash every inline block of
+      # the built pages and look it up in the policy of its page: the <meta> tag, and a policy that
+      # _headers sends. A block before the <meta> tag is checked too, although a browser applies that
+      # policy only to what follows the tag: where the tag lies is Astro's choice.
+      - name: Check that the CSP lists every inline script and style in built HTML
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, html, pathlib, re, sys
+
+          # A block ends where a browser ends it: at "</script" or "</style" before a blank, "/" or ">".
+          BLOCK = re.compile(r'<(script|style)\b([^>]*)>(.*?)</\1[\s/>]', re.S | re.I)
+          META = re.compile(r'<meta\b([^>]*)>', re.I)
+          ATTRIBUTE = re.compile(r'''([^\s/][^\s/=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'][^\s]*)))?''')
+          # Data blocks: a browser does not run them, so the policy has no hash for them.
+          DATA_TYPES = {'application/json', 'application/ld+json'}
+
+          def attributes(text):
+              """The attributes of a start tag as a browser reads them: of two with one name the first counts."""
+              found = {}
+              for name, *value in ATTRIBUTE.findall(text):
+                  found.setdefault(name.lower(), html.unescape(''.join(value)))
+              return found
+
+          def source_list(policy, kind):
+              """The directive of one policy that decides inline blocks of this kind; None when it has none."""
+              directives = {}
+              for directive in policy.split(';'):
+                  name, *sources = directive.split() or ['']
+                  directives.setdefault(name.lower(), sources)  # a browser takes the first directive of a name
+              names = (f'{kind}-src-elem', f'{kind}-src', 'default-src')
+              return next((directives[name] for name in names if name in directives), None)
+
+          # A policy that _headers sends counts for every page, beside the <meta> policy of the page.
+          # One header line can hold several policies, with a comma between them.
+          sent = [policy for value in re.findall(r'(?im)^[ \t]+content-security-policy:(.*)$',
+                                                 pathlib.Path('dist/_headers').read_text(encoding='utf-8'))
+                  for policy in value.split(',')]
+          checked = {'script': 0, 'style': 0}
+          errors = 0
+          for path in sorted(pathlib.Path('dist').rglob('*.html')):
+              text = path.read_text(encoding='utf-8')  # CRLF becomes LF here, as in the parser of a browser
+              policies = sent + [meta.get('content', '') for meta in map(attributes, META.findall(text))
+                                 if meta.get('http-equiv', '').lower() == 'content-security-policy']
+              for tag, attribute_text, body in BLOCK.findall(text):
+                  kind = tag.lower()
+                  element = attributes(attribute_text)
+                  # An external script, an empty script and a data block are not run from their text.
+                  if kind == 'script' and ('src' in element or not body
+                                           or element.get('type', '').strip().lower() in DATA_TYPES):
+                      continue
+                  checked[kind] += 1
+                  digest = "'sha256-" + base64.b64encode(hashlib.sha256(body.encode('utf-8')).digest()).decode() + "'"
+                  lists = [sources for sources in (source_list(policy, kind) for policy in policies)
+                           if sources is not None]
+                  if not lists:
+                      errors += 1
+                      print(f'::error file=web/{path.as_posix()}::No Content-Security-Policy with a list for'
+                            f' inline <{kind}> found for this page.')
+                      break
+                  if any(digest not in sources for sources in lists):
+                      errors += 1
+                      print(f'::error file=web/{path.as_posix()}::The Content-Security-Policy of this page does'
+                            f' not list {digest} for the inline <{kind}> that starts: {" ".join(body.split())[:60]}'
+                            ' (a browser runs only the inline blocks that the policy lists)')
+          for kind, count in checked.items():
+              if count == 0:
+                  errors += 1
+                  print(f'::error::No inline <{kind}> found in web/dist; this check is not seeing the built pages.')
+          print(f"{checked['script']} inline script(s) and {checked['style']} inline style(s) checked, {errors} error(s)")
+          sys.exit(1 if errors else 0)
+          PY
         working-directory: web
 
       # JSON-LD is a data block, so neither the build nor the browser reports one that does not
@@ -210,22 +338,44 @@ jobs:
           PY
         working-directory: web
 
+      # Serves the built site and asks for three pages and the four installer scripts. Each must answer
+      # 200, and each script must arrive byte for byte as it lies in web/public: users pipe it into a shell.
+      # astro is started without npx, so that "$!" is the server itself: a kill of npx leaves the server
+      # running, and the runner then ends it as an orphan process.
+      # --max-time: without it curl waits without end when something accepts the connection and never
+      # answers. astro takes the next port when this one is in use; preview.log then says so.
       - name: Smoke test web preview
+        env:
+          PREVIEW_PORT: "4321"
         run: |
-          cd web
-          npx astro preview --host 127.0.0.1 > preview.log 2>&1 &
-          PREVIEW_PID=$!
-          for i in $(seq 1 30); do
-            if curl -s http://127.0.0.1:4321/ > /dev/null; then break; fi
-            sleep 1
+          base="http://127.0.0.1:$PREVIEW_PORT"
+          node_modules/.bin/astro preview --host 127.0.0.1 --port "$PREVIEW_PORT" > preview.log 2>&1 &
+          trap "kill $! 2>/dev/null || true" EXIT
+          if ! curl -s -o /dev/null --max-time 5 --retry 30 --retry-delay 1 --retry-max-time 30 --retry-connrefused "$base/"; then
+            echo "::error::astro preview did not answer on $base within 30 seconds."
+            cat preview.log
+            exit 1
+          fi
+          for address in / /app /oems /run.sh /bridge.sh /run.ps1 /bridge.ps1; do
+            code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "$base$address") || true
+            if [ "$code" != 200 ]; then
+              echo "::error::GET $address answered $code, not 200."
+              exit 1
+            fi
           done
-          curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:4321/ | grep -q "200"
-          kill $PREVIEW_PID || true
+          for script in run.sh bridge.sh run.ps1 bridge.ps1; do
+            if ! curl -s --max-time 5 "$base/$script" | cmp - "public/$script"; then
+              echo "::error::/$script as served differs from web/public/$script."
+              exit 1
+            fi
+          done
+        working-directory: web
 
   # ---------- Security ----------
   security:
     name: Security Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: validate
     steps:
       - name: Checkout repository
@@ -249,6 +399,7 @@ jobs:
   final-status:
     name: Pipeline Summary
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [lint, validate, test, web-test, security]
     if: always()
 
@@ -260,4 +411,17 @@ jobs:
           echo "test=${{ needs.test.result }}" >> $GITHUB_STEP_SUMMARY
           echo "web-test=${{ needs.web-test.result }}" >> $GITHUB_STEP_SUMMARY
           echo "security=${{ needs.security.result }}" >> $GITHUB_STEP_SUMMARY
-          echo "Pipeline status: ${{ needs.lint.result }}"
+          cat "$GITHUB_STEP_SUMMARY"
+
+      # This job is the one check a branch rule needs: it is red unless every job it needs ended with
+      # "success". A skipped or a cancelled job is no success. RESULTS must be the word "success" once
+      # for each job, so an edit that leaves the list empty fails too.
+      - name: Fail unless every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          if [[ ! "$RESULTS" =~ ^success(\ success)*$ ]]; then
+            echo "::error::Not every job succeeded. Results: '$RESULTS'. The step above names each job."
+            exit 1
+          fi
+          echo "Every job succeeded: $RESULTS"

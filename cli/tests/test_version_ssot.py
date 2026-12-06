@@ -5,11 +5,16 @@ Standard library only (zero third-party dependencies).
 """
 from __future__ import annotations
 
+import ast
+import contextlib
+import io
 import json
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "cli"))
@@ -119,6 +124,124 @@ class TestVersionSSOT(unittest.TestCase):
     def test_check_reports_a_version_without_changelog_entries(self):
         """A VERSION that CHANGELOG.md has no entries for would fail the release: --check says so first."""
         self.assertTrue(any("CHANGELOG.md" in error for error in sync_version.check_all("99.99.99")))
+
+
+SECURITY_ROWS = "| 1.4.x   | :white_check_mark: |\n| < 1.4   | :x: |\n"
+SECURITY_TEXT = (
+    "# Security Policy\n\n## Supported Versions\n\nSecurity updates apply to the latest release branch.\n\n"
+    "| Version | Supported |\n|---------|-----------|\n" + SECURITY_ROWS + "\n## Reporting a Vulnerability\n"
+)
+
+
+class TestSecurityTable(unittest.TestCase):
+    """SECURITY.md names the supported release line in two table rows; sync_version.py writes and checks them."""
+
+    def repo(self, version: str, security: str | None = SECURITY_TEXT) -> Path:
+        """A temp folder that sync_version takes for the repository, so that no test writes a real file."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        real_root = sync_version.REPO_ROOT
+        for name, value in list(vars(sync_version).items()):
+            if isinstance(value, Path):  # REPO_ROOT and every file that the tool reads or writes
+                patcher = patch.object(sync_version, name, root / value.relative_to(real_root))
+                patcher.start()
+                self.addCleanup(patcher.stop)
+        (root / "VERSION").write_text(version + "\n", encoding="utf-8")
+        (root / "CHANGELOG.md").write_text(f"## [{version}] - 2026-01-01\n\n- An entry\n", encoding="utf-8")
+        if security is not None:
+            (root / "SECURITY.md").write_bytes(security.encode("utf-8"))
+        return root
+
+    def check(self) -> tuple[int, str]:
+        """Exit code and stderr of `sync_version.py --check`."""
+        with patch.object(sys, "argv", ["sync_version.py", "--check"]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            return sync_version.main(), err.getvalue()
+
+    def test_sync_writes_the_release_line_of_version(self):
+        """Both rows follow VERSION, the columns keep their width, and nothing else in the file changes."""
+        for version, rows in (("2.7.3", "| 2.7.x   | :white_check_mark: |\n| < 2.7   | :x: |\n"),
+                              ("1.10.0-rc.1", "| 1.10.x  | :white_check_mark: |\n| < 1.10  | :x: |\n")):
+            with self.subTest(version=version):
+                root = self.repo(version)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(sync_version.sync_all(), version)
+                self.assertIn(f"[sync] Updated SECURITY.md -> {version}", out.getvalue())
+                self.assertEqual((root / "SECURITY.md").read_bytes(), SECURITY_TEXT.replace(SECURITY_ROWS, rows).encode("utf-8"))
+                self.assertEqual(sync_version.check_all(), [])
+
+    def test_check_fails_while_the_rows_are_stale(self):
+        """--check ends with 1 and names the file and both rows; after a sync it ends with 0."""
+        self.repo("1.5.0")
+        code, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("SECURITY.md has version rows ['1.4.x', '< 1.4'], expected ['1.5.x', '< 1.5']", err)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync_version.sync_all()
+        self.assertEqual(self.check(), (0, ""))
+
+    def test_check_reports_a_file_without_the_table(self):
+        """Rows that the tool cannot find are an error of --check; the sync has nothing to write there."""
+        text = "# Security Policy\n\nWrite to the maintainer.\n"
+        root = self.repo("1.4.0", security=text)
+        self.assertFalse(sync_version.sync_security_md("1.4.0"))
+        self.assertEqual((root / "SECURITY.md").read_bytes(), text.encode("utf-8"))
+        self.assertEqual(sync_version.check_all(), ["SECURITY.md has version rows 'missing', expected ['1.4.x', '< 1.4']"])
+        self.assertEqual(self.check()[0], 1)
+
+    def test_a_table_with_a_third_row_is_reported_and_left_alone(self):
+        """The two rows must be the whole table. Beside a third row the sync would name one release line twice,
+        so it writes nothing there, and --check reports the table."""
+        for version, rows in (("1.5.0", "| 1.5.x   | :white_check_mark: |\n" + SECURITY_ROWS),  # a row added above by hand
+                              ("1.4.0", SECURITY_ROWS + "| 0.x     | :x: |\n")):  # a row below
+            with self.subTest(rows=rows):
+                text = SECURITY_TEXT.replace(SECURITY_ROWS, rows)
+                root = self.repo(version, security=text)
+                self.assertFalse(sync_version.sync_security_md(version))
+                self.assertEqual((root / "SECURITY.md").read_bytes(), text.encode("utf-8"))
+                self.assertEqual(len(sync_version.check_all()), 1)
+                self.assertIn("SECURITY.md has version rows 'missing'", self.check()[1])
+
+    def test_a_missing_file_is_skipped_like_the_other_targets(self):
+        """Without SECURITY.md there is nothing to write and nothing to report, as for web/package.json."""
+        self.repo("1.4.0", security=None)
+        self.assertFalse(sync_version.sync_security_md("1.4.0"))
+        self.assertEqual(sync_version.check_all(), [])
+
+    def test_the_real_rows_are_what_the_sync_writes(self):
+        """A sync with the real VERSION finds nothing to change in a copy of the real SECURITY.md, not even a space."""
+        version = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.repo(version, security=(REPO_ROOT / "SECURITY.md").read_bytes().decode("utf-8"))
+        self.assertEqual(sync_version.check_all(), [])
+        self.assertFalse(sync_version.sync_security_md(version), "SECURITY.md does not hold the rows as sync_version.py writes them")
+
+
+class TestToolsWriteLF(unittest.TestCase):
+    """.gitattributes gives every checkout LF line ends. A text write without newline="\\n" writes CRLF on Windows,
+    and git then lists the file as modified although nothing differs."""
+
+    @staticmethod
+    def text_writes(tree: ast.AST) -> list[ast.Call]:
+        """Every call that writes a text file: write_text(), and open() with a mode that writes."""
+        calls = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                modes = [arg.value for arg in node.args + [keyword.value for keyword in node.keywords if keyword.arg == "mode"]
+                         if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+                if name == "write_text" or (name == "open" and any(re.fullmatch(r"[wax]t?\+?|rt?\+", mode) for mode in modes)):
+                    calls.append(node)
+        return calls
+
+    def test_every_write_of_the_two_tools_passes_newline_lf(self):
+        for tool in ("sync_version.py", "generate_rules_dataset.py"):
+            writes = self.text_writes(ast.parse((REPO_ROOT / "cli" / tool).read_text(encoding="utf-8")))
+            self.assertTrue(writes, f"cli/{tool}: no write found; this test does not see what the tool writes")
+            for call in writes:
+                newline = [keyword.value.value for keyword in call.keywords
+                           if keyword.arg == "newline" and isinstance(keyword.value, ast.Constant)]
+                self.assertEqual(newline, ["\n"], f'cli/{tool} line {call.lineno}: this write needs newline="\\n"')
 
 
 if __name__ == "__main__":
