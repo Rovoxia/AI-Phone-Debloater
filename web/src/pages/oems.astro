@@ -41,7 +41,8 @@ const brandNames = BRANDS.flatMap((brand) => brand.metaNames);
 const tiersGuide = BRANDS[0].allGuides[BRANDS[0].allGuides.length - 1];
 
 const title = 'Android Bloatware Package List by OEM';
-const description = `Searchable list of ${total} Android package rules for ${joinList(brandNames)}, with safety tier and action.`;
+// "tier", not "safety tier": with "suggested action" beside it, the longer form is over 160 characters.
+const description = `Searchable list of ${total} Android package rules for ${joinList(brandNames)}, with tier and suggested action.`;
 
 const brandListName = (brand: (typeof BRANDS)[number]) =>
   brand.critical ? brand.listName : `${brand.listName} bloatware list`;
@@ -51,8 +52,11 @@ const dataset = {
     name: `${SITE_NAME} package rules`,
     description:
       `${total} Android package rules in ${sourceFiles.length} JSON rule files. Each rule has the package name, ` +
-      `the app name, a category, a description, a safety tier and a recommended action. ` +
-      `${RULE_STATS.removable} rules are in Tiers 1 to 3 and ${RULE_STATS.critical} are protected Tier 4 packages.`,
+      `the app name, a category, a description, a safety tier and a suggested action. ` +
+      `${RULE_STATS.removable} rules are in Tiers 1 to 3 and ${RULE_STATS.critical} are protected Tier 4 packages. ` +
+      // What the lead above the rule table says about the suggested action, in four sentences as there.
+      `The suggested action is the rule file's note. The CLI and the web app do not use it. ` +
+      `In Tiers 1 to 3 both disable unless you choose uninstall. Tier 4 is never changed.`,
     version: SITE_VERSION,
     files: sourceFiles,
     keywords: ['Android bloatware', 'Android package names', 'ADB debloat', ...brandNames],
@@ -89,7 +93,7 @@ const stats = [
       <h1 class="h1 mt-3">Android bloatware package list by OEM</h1>
       <p class="lead mt-stack">
         The {SITE_NAME} rule set lists {total} Android packages, each with what it does, a safety tier and a
-        recommended action. Tier 1 is classed as safe to disable, Tier 2 covers features you may use, Tier 3 is for
+        suggested action. Tier 1 is classed as safe to disable, Tier 2 covers features you may use, Tier 3 is for
         experts and Tier 4 is never changed. The <a class="link" href="/app">web app</a> and the
         <a class="link" href="/#cli">CLI</a> apply these rules.
       </p>
@@ -178,7 +182,8 @@ const stats = [
         <h2 class="h2">Search all {total} package rules</h2>
         <p class="lead">
           Search for a package or an app, or filter by brand and tier. A filtered view has its own address, so it can
-          be bookmarked or linked.
+          be bookmarked or linked. "Suggested action" is the rule file's note. The CLI and the web app do not use it.
+          In Tiers 1 to 3 both disable unless you choose uninstall. Tier 4 is never changed.
         </p>
       </div>
 
@@ -250,7 +255,7 @@ const stats = [
               <th scope="col" class="min-[75rem]:w-[15%]">App</th>
               <th scope="col" class="min-[75rem]:w-[10%]">Brand</th>
               <th scope="col" class="min-[75rem]:w-[6.25rem]">Tier</th>
-              <th scope="col" class="min-[75rem]:w-[6.5rem]">Action</th>
+              <th scope="col" class="min-[75rem]:w-[6.5rem]">Suggested <br />action</th>
               <th scope="col">What it does</th>
             </tr>
           </thead>
@@ -262,7 +267,7 @@ const stats = [
                   <td>{rule.name}</td>
                   <td>{BRAND_BY_ID[rule.oemId].shortName}</td>
                   <td><TierBadge tier={rule.tier} compact sprite /></td>
-                  <td data-label="Action">{actionLabel(rule)}</td>
+                  <td data-label={tierFor(rule.tier).id === 4 ? undefined : 'Suggested action'}>{actionLabel(rule)}</td>
                   <td>{rule.description}</td>
                 </tr>
               ))
@@ -313,8 +318,8 @@ const stats = [
         <h2 class="h2">How the list is used</h2>
         <p class="lead">
           Both tools read the same {plural(sourceFiles.length, 'rule file')} and refuse the {RULE_STATS.critical}
-          critical packages. By default they save a snapshot before every disable or uninstall. Whatever action a rule
-          recommends, an uninstall is refused for a package that is not a system app.
+          critical packages. By default they save a snapshot before every disable or uninstall. An uninstall is refused
+          for a package that is not a system app, even if its suggested action is uninstall.
         </p>
       </div>
 

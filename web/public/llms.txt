@@ -15,7 +15,7 @@ It has two front ends that share one rule set: a Python 3.11+ CLI (standard libr
 
 - [Home](https://debloater.rovoxia.com): what the tool does, the safety tiers, the one-line installers and the FAQ
 - [Web app](https://debloater.rovoxia.com/app): debloat from the browser over WebUSB or the local bridge; every Freeze and Uninstall is confirmed first
-- [OEM rule list](https://debloater.rovoxia.com/oems): searchable list of every package rule with brand, tier and action
+- [OEM rule list](https://debloater.rovoxia.com/oems): searchable list of every package rule with brand, tier and suggested action
 - [Blog](https://debloater.rovoxia.com/blog): debloat guides by phone brand, plus ADB setup and safety tiers
 - [How to debloat a Samsung Galaxy phone without root](https://debloater.rovoxia.com/blog/samsung-galaxy-debloat-guide-one-ui-6)
 - [How to debloat Xiaomi, Redmi and POCO phones without root](https://debloater.rovoxia.com/blog/xiaomi-hyperos-debloat-guide)

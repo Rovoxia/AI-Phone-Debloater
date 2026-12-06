@@ -1,8 +1,12 @@
 ---
-// The in-browser debloater. Markup and styles are here; the two ADB clients are in
-// src/lib/webadb.ts, and the local bridge's connection state machine and device monitor are in
-// src/lib/bridge-session.ts. The script fills rows and lists by cloning the <template> elements at
-// the end of the page and writing device and rule strings with textContent only.
+// The in-browser debloater. Markup and styles are here. The WebUSB client is in src/lib/webadb.ts
+// and the client of the local bridge in src/lib/bridge-client.ts; webadb.ts exports the names of
+// both, and the page imports them from there. src/lib/guards.ts holds the rules of
+// cli/src/safety.py that the WebUSB client applies itself: which apps are in use, whether a pm
+// command worked and when a run must end early. The local bridge's connection state machine and
+// device monitor are in src/lib/bridge-session.ts. The script fills rows and lists by cloning the
+// <template> elements at the end of the page and writing device and rule strings with textContent
+// only.
 import Base from '../layouts/Base.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
 import Icon from '../components/Icon.astro';
@@ -1134,7 +1138,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // The session (src/lib/bridge-session.ts) finds the bridge and then keeps adb's device list
     // current until it is stopped. Everything below reacts to its snapshots in onBridgeChange().
     // How long to keep asking for the bridge. The launcher opens /app?bridge=1 before the bridge
-    // listens, and on a first run it may still be downloading Python or platform-tools.
+    // listens, and the bridge downloads platform-tools first when it finds no adb.
     const LAUNCHER_WAIT_MS = 90_000;
     const BUTTON_WAIT_MS = 20_000;
     // The phone opened last in this tab. It is preferred when several devices are ready.

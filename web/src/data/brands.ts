@@ -298,13 +298,17 @@ export function categoryLabel(rule: Rule): string {
 
 /* ---- Actions ----------------------------------------------------------- */
 
+// A rule's `recommended_action` is a note in its rule file. The CLI and the web app do not use it:
+// both disable unless the user chooses uninstall. So the site never calls it recommended. A page
+// that shows it names it the "suggested action". The package lists also say that it is the rule
+// file's note, in the words of the blog tables (src/pages/blog/[slug].astro).
 const ACTION_LABEL: Record<string, string> = {
   disable: 'Disable',
   uninstall: 'Uninstall',
   never: 'Never changed',
 };
 
-/** Recommended action of one rule, for a table cell. Tier 4 is always "Never changed". */
+/** Suggested action of one rule, for a table cell. Tier 4 is always "Never changed". */
 export function actionLabel(rule: Rule): string {
   if (tierFor(rule.tier).id === 4) return ACTION_LABEL.never;
   const action = rule.recommended_action;
@@ -353,7 +357,7 @@ export interface Brand extends BrandCopy {
   tiers: TierCount[];
   /** Largest category first. */
   categories: CategoryCount[];
-  /** Rules whose recommended action is "disable" / "uninstall". */
+  /** Rules whose suggested action, the rule file's `recommended_action`, is "disable" / "uninstall". */
   disableCount: number;
   uninstallCount: number;
   /** Rule file names, e.g. "samsung-oneui.json". */

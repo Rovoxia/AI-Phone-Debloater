@@ -959,8 +959,9 @@
               Mono, and allowed to break at any character.
        2      the title (bold when stacked)
        3      the kind (faint when stacked)
-       4, 5   optional facts, none, one or two (tier, action). data-label="Action" on a cell
-              shows "Action: " before its value while the column headings are not visible.
+       4, 5   optional facts, none, one or two (tier, action). data-label="Suggested action" on a
+              cell shows "Suggested action: " before its value while the column headings are
+              not visible.
        last   the description
 
      From 75rem up it is an ordinary table with table-layout: fixed, so hiding rows never moves

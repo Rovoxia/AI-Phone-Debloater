@@ -104,8 +104,17 @@ const sampleRules = TIERS.map(
     rules.find((rule) => tierFor(rule.tier).id === tier.id),
 ).filter((rule) => rule !== undefined);
 
-const actionLabel = (action: string): string =>
-  action === 'disable' || action === 'uninstall' ? `Recommended: ${action}` : 'Never changed';
+// The line beside the tier badge of a sample card. Tier 1 and Tier 2: the action noted in the rule
+// file (`recommended_action`), under the name the package lists give it. The CLI and the web app
+// do not use that note, so the card does not call it recommended. Tier 3: no line, because a
+// Tier 3 package is for experts only and the card must not read as advice to turn it off.
+// Tier 4: "Never changed".
+const actionLabel = (rule: (typeof rules)[number]): string => {
+  const tier = tierFor(rule.tier).id;
+  if (tier === 4) return 'Never changed';
+  const action = rule.recommended_action;
+  return tier !== 3 && (action === 'disable' || action === 'uninstall') ? `Suggested action: ${action}` : '';
+};
 
 // The brand groups of the rule set, with names, paths and counts from src/data/brands.ts.
 // The critical list is not a brand: it has its own sentence under the table.
@@ -272,7 +281,7 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
               <li class="grid gap-1 px-5 py-4">
                 <p class="flex flex-wrap items-center justify-between gap-2">
                   <TierBadge tier={rule.tier} />
-                  <span class="meta">{actionLabel(rule.recommended_action)}</span>
+                  {actionLabel(rule) && <span class="meta">{actionLabel(rule)}</span>}
                 </p>
                 <p class="mt-1 font-semibold text-ink">{rule.name}</p>
                 <p class="pkg text-muted">{rule.package}</p>
@@ -557,12 +566,20 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
           <h3 class="h3 mt-3">Command line (CLI)</h3>
           <p class="mt-3 text-muted">
             One command downloads the CLI into <code class="code">~/.ai-phone-debloater</code> and opens an interactive
-            menu. The launcher looks for Python 3.11 or newer and for ADB, and tries to install them if they are missing.
-            The CLI itself uses only the Python standard library.
+            menu. The launcher looks for Python 3.11 or newer. When it finds none, it shows the install command (macOS,
+            Linux) or names the installer (Windows) and asks before it runs it. If it has no command to offer, it says
+            how to install Python and stops. It does not install ADB, but it lets the CLI download it. When a command
+            needs ADB and none is found, the CLI downloads Google's platform-tools (Windows, macOS, x86-64 Linux) into
+            its own folder and says so. The CLI itself uses only the Python standard library.
           </p>
           <p class="mt-stack text-muted">
             Each command pipes a script into your shell, so read it first if you like:
-            <a href="/run.ps1" class="link">run.ps1</a> and <a href="/run.sh" class="link">run.sh</a>. Or clone the
+            <a href="/run.ps1" class="link">run.ps1</a> and <a href="/run.sh" class="link">run.sh</a>. They start the
+            launcher:
+            <a href={`${GITHUB_REPO}/blob/main/cli/bin/debloat.bat`} class="link" target="_blank" rel="noopener noreferrer">debloat.bat<span class="sr-only"> (opens in a new tab)</span></a>
+            on Windows,
+            <a href={`${GITHUB_REPO}/blob/main/cli/bin/debloat.sh`} class="link" target="_blank" rel="noopener noreferrer">debloat.sh<span class="sr-only"> (opens in a new tab)</span></a>
+            on macOS and Linux. Or clone the
             <a href={GITHUB_REPO} class="link" target="_blank" rel="noopener noreferrer">repository on GitHub<span class="sr-only"> (opens in a new tab)</span></a>
             and run the engine from there.
           </p>
