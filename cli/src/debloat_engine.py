@@ -54,6 +54,7 @@ try:
         ConnectionUI,
         TransportType,
         no_permissions_hint,
+        stdin_is_terminal,
     )
 except ImportError:
     from .connection import (
@@ -62,6 +63,7 @@ except ImportError:
         ConnectionUI,
         TransportType,
         no_permissions_hint,
+        stdin_is_terminal,
     )
 
 try:
@@ -778,19 +780,7 @@ class DebloatEngine:
         self._rules_loaded = False
         self.last_scan: list[dict[str, Any]] | None = None
 
-    @staticmethod
-    def _tty():
-        try:
-            if sys.stdin is None or not sys.stdin.isatty(): return False
-            if sys.platform == "win32":
-                # isatty() is also True for NUL on Windows; only a real console has a console mode.
-                import ctypes
-                import msvcrt
-                handle = msvcrt.get_osfhandle(sys.stdin.fileno())
-                return bool(ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(ctypes.c_uint32())))
-            return True
-        except (AttributeError, ValueError, OSError):
-            return False
+    _tty = staticmethod(stdin_is_terminal)
 
     def ensure_connected(self):
         if not self._connected: self.connect()

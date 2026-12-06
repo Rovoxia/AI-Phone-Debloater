@@ -835,6 +835,15 @@ class TestConnectionDiagnostics(unittest.TestCase):
             stdin.isatty.return_value = False
             ConnectionUI(mgr).handle_diagnostics_flow()
 
+    def test_the_null_device_is_not_a_terminal(self):
+        # A program without a terminal is often started with the null device as its input. On Windows isatty() says yes
+        # for it: a question asked there got the end of the input, which ended the run as "User cancelled input."
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from connection.ui import stdin_is_terminal; "
+                "print(sys.stdin.isatty(), stdin_is_terminal())")
+        said = subprocess.run([sys.executable, "-c", code, str(CLI_SRC)], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=60, check=True).stdout
+        self.assertEqual(said.split(), [str(sys.platform == "win32"), "False"], "isatty() for the null device, then stdin_is_terminal()")
+
 
 class TestConnectionManager(unittest.TestCase):
     """Test central ConnectionManager coordination and safety checks."""

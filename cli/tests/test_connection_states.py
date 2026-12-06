@@ -150,12 +150,12 @@ class ConnectionCase(unittest.TestCase):
         stdin = MagicMock()
         stdin.isatty.return_value = tty
         return (patch("builtins.input", fake_input), patch("sys.stdin", stdin),
-                patch.object(eng.DebloatEngine, "_tty", staticmethod(lambda: tty)))
+                patch.object(eng.DebloatEngine, "_tty", staticmethod(lambda: tty)), patch("connection.ui.stdin_is_terminal", lambda: tty))
 
     def run_main(self, *argv, answers=(), tty=True):
         """Exit code, stdout and stderr of main() for a command line, on the fake adb."""
-        keyboard, stdin, terminal = self.typing(answers, tty)
-        with keyboard, stdin, terminal, patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
+        keyboard, stdin, engine_terminal, ui_terminal = self.typing(answers, tty)
+        with keyboard, stdin, engine_terminal, ui_terminal, patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
             code = eng.main(["--adb-path", str(self.adb_file), *argv])
         return code, out.getvalue(), err.getvalue()
 
