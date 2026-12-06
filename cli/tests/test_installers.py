@@ -201,7 +201,7 @@ class TestInstallers(StubBin, unittest.TestCase):
                                       (self.installed / "tools" / "platform-tools" / "adb").is_file()), (set(), "{}", tools_kept))
 
     def test_an_install_folder_that_is_a_link_keeps_what_else_lies_behind_the_link(self):
-        """The folder behind a link that the user made can hold more than the tool: nothing is deleted through the link."""
+        """The folder behind a link that the user made can hold more than the tool: the clean-up deletes nothing through the link."""
         real = self.tmp / "other disk"
         self.old_install(VERSION, real)
         (real / "file of the user.txt").write_text("mine", encoding="utf-8")

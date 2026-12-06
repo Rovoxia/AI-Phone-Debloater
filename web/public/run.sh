@@ -80,8 +80,8 @@ main() {
     mkdir -p "$INSTALL_DIR"
     # Clean existing install directory except tools (tools only purged if version changed) and
     # backups: an older version saved its snapshots there, and the engine still restores from them
-    # No "/" behind the folder: find does not go into a start folder that is a link, so nothing is deleted through a
-    # link that the user made. Such a folder keeps the files that a new version no longer has.
+    # No "/" behind the folder: find does not go into a start folder that is a link, so this line deletes nothing
+    # through a link that the user made. Such a folder keeps the files that a new version no longer has.
     find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || true
 
     # Copy updated CLI files
