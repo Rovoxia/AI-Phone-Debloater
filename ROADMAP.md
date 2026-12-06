@@ -94,7 +94,7 @@ The themes below are ordered by priority. They are not tied to version numbers o
 
 ## Contributing to the Roadmap
 
-- **Issues** — File a GitHub issue with the `roadmap` label
+- **Issues** — Open a [feature request](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=feature_request.md)
 - **Discussions** — Use GitHub Discussions (to be enabled) for design debates
 - **PRs** — Contributions welcome; see `CONTRIBUTING.md`
 

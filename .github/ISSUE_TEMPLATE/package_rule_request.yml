@@ -1,7 +1,7 @@
 name: Package Debloat Rule Request
 description: Propose adding or updating an OEM bloatware package rule
 title: "[RULE]: Add <package.name> (<OEM>)"
-labels: ["rule-request", "enhancement"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:

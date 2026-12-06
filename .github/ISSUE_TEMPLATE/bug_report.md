@@ -2,7 +2,7 @@
 name: Bug Report
 about: Report a problem with the debloat engine, OEM rules, or launchers
 title: "[Bug] <short description>"
-labels: ["bug", "triage"]
+labels: ["bug"]
 assignees: ""
 ---
 

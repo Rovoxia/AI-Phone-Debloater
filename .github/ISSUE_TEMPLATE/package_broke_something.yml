@@ -1,7 +1,7 @@
 name: A package broke something
 description: A feature stopped working after a package was disabled or uninstalled
 title: "[BROKE]: <package.name> (<brand and model>)"
-labels: ["bug", "rule-request"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
