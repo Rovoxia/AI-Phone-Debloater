@@ -161,6 +161,12 @@ jobs:
         run: npm ci
         working-directory: web
 
+      # The WebUSB client has its own copy of the safety rules (web/src/lib/guards.ts). This runs it
+      # on the cases that job "test" runs against cli/src/safety.py.
+      - name: Run web tests
+        run: npm test
+        working-directory: web
+
       - name: Build web dashboard
         run: npm run build
         working-directory: web

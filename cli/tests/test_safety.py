@@ -92,12 +92,13 @@ class TestInUsePackages(unittest.TestCase):
 
 
 class TestWebAppCopy(unittest.TestCase):
-    """The web app applies the same guards over WebUSB, in TypeScript, so it has its own copy of the texts and of
-    the in-use question. Its source must hold each of them as the command-line tool and the bridge have it."""
+    """The web app applies the same guards over WebUSB, in TypeScript. Its copy of the rules (web/src/lib/guards.ts) is
+    run on the cases of safety_cases.json, as safety.py is: see test_safety_cases.py. What those cases do not reach is
+    held here as text of its source: the sentences it shows, and the lines that apply the rules."""
 
     NO_ANSWER = "Could not ask the phone which apps are in use (home screen, keyboard, phone app, SMS app). Nothing was changed."
 
-    def test_web_app_has_the_same_texts_and_asks_the_same_question(self):
+    def test_web_app_has_the_same_texts(self):
         root = TEST_DIR.parents[1]
         page = (root / "web" / "src" / "lib" / "webadb.ts").read_text(encoding="utf-8")
         engine = (CLI_SRC / "debloat_engine.py").read_text(encoding="utf-8")
@@ -105,30 +106,22 @@ class TestWebAppCopy(unittest.TestCase):
         not_attempted = "Not attempted: the run stopped."
         self.assertIn(self.NO_ANSWER, engine)
         self.assertIn(not_attempted, bridge)
-        wanted = [safety.NOT_SYSTEM_APP, safety.NO_INSTALL_EXISTING, safety.UNINSTALL_REFUSED, self.NO_ANSWER, not_attempted,
+        wanted = [safety.NOT_SYSTEM_APP, safety.NO_INSTALL_EXISTING, self.NO_ANSWER, not_attempted,
                   f"Number(device?.sdkVersion || NaN) < {safety._INSTALL_EXISTING_SDK};",  # the release that refuses every uninstall
-                  # The question: each role with its query for user 0, a marker before each and one after the last.
-                  *(f"['{role}', '{query.format(user=0)}']" for role, query in safety._IN_USE_QUERIES),
-                  "`echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`",
-                  # The rule for its answer: which words are packages; without the last marker, or without one app, it is no answer.
-                  "/^" + safety._PACKAGE_RE.pattern.replace("(?:", "(") + "$/",
-                  "complete ||= index === IN_USE_QUERIES.length;", "return complete && found.size > 0 ? found : null;",
-                  # The answer that ends a run, and the two sentences safety.py builds: for an app in use and for a phone that is gone.
-                  f"/{safety._UNINSTALL_REFUSED_RE.pattern}/i",
-                  "`" + safety.protected_reason("p", "disable", {"p": "${role}"}, (), "") + "`",
-                  "'" + safety.stop_reason("", lambda: (False, "")) + "'"]
+                  # The sentence safety.py builds for an app in use.
+                  "`" + safety.protected_reason("p", "disable", {"p": "${role}"}, (), "") + "`"]
         for text in wanted:
             self.assertIn(text, page)
 
     def test_web_app_applies_the_guards(self):
-        """No test runs the TypeScript. These lines of its source are the guards, in the order safety.py has them:
-        a change to one of them must be a decision, so it has to be made here too."""
+        """No test runs the WebUSB client or the page. These lines of their source apply the guards, in the order
+        safety.py has them: a change to one of them must be a decision, so it has to be made here too."""
         web = TEST_DIR.parents[1] / "web" / "src"
         source = " ".join((web / "lib" / "webadb.ts").read_text(encoding="utf-8").split()
                           + (web / "pages" / "app.astro").read_text(encoding="utf-8").split())
         for line in (
             # WebUSB client: the questions before a change and the end of a run without an answer, the reasons and
-            # their order, the skip, the critical packages, the early stop.
+            # their order, the skip, the critical packages, the early stop after a failure and after no answer.
             "if (action !== 'enable') { inUse = await this.run(IN_USE_SCRIPT).then((res) => parseInUse(res.output), () => null);",
             f"if (!inUse) {{ throw new Error('{self.NO_ANSWER}'); }}",
             "system = new Set(await this.listSystemPackages());",
@@ -139,7 +132,8 @@ class TestWebAppCopy(unittest.TestCase):
             "if (reason) { results.push({ package: pkg, status: 'skipped_protected', output: reason });",
             "} else if (stopped || signal?.aborted) {",
             "if ((action === 'disable' || action === 'uninstall') && CRITICAL_PACKAGES.has(pkg)) {",
-            "if (result.status === 'failed' && /only root can delete system app/i.test(result.output)) stopped = UNINSTALL_REFUSED;",
+            "if (result.status === 'failed') stopped = stopReason(result.output, true);",
+            "stopped = stopReason('', false);",
             # Its commands. A release without install-existing gets `pm enable` alone.
             "action === 'disable' ? `pm disable-user --user 0 ${pkg}` : `pm uninstall -k --user 0 ${pkg}`",
             "if (!noInstallExisting(this.currentDevice)) steps.push(await this.run(`cmd package install-existing --user 0 ${pkg}`));",
@@ -161,6 +155,10 @@ class TestWebAppCopy(unittest.TestCase):
             "if (event.detail > 0 && event.timeStamp - confirmOpened < 500) { event.preventDefault(); confirmDialog.querySelector<HTMLElement>('[autofocus]')?.focus(); }",
         ):
             self.assertIn(line, source)
+        # The rules that these lines call are the ones of guards.ts, which the cases of safety_cases.json run.
+        imported = source.partition(" } from './guards';")[0].rpartition("import { ")[2].split(", ")
+        for name in ("IN_USE_SCRIPT", "parseInUse", "pmSucceeded", "stopReason"):
+            self.assertIn(name, imported)
 
 
 class TestProtectedReason(unittest.TestCase):

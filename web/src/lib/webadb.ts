@@ -10,6 +10,7 @@ import { Adb, AdbDaemonTransport } from '@yume-chan/adb';
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from '@yume-chan/adb-daemon-webusb';
 import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
 import rulesData from '../data/rules-dataset.json';
+import { IN_USE_SCRIPT, PM_FAILED, parseInUse, pmSucceeded, stopReason, type ShellResult } from './guards';
 
 export interface DeviceInfo {
   serial: string;
@@ -53,72 +54,9 @@ export const NO_INSTALL_EXISTING =
  * install-existing. An SDK level that was not read names no release.
  */
 export const noInstallExisting = (device: DeviceInfo | null): boolean => Number(device?.sdkVersion || NaN) < 26;
-const UNINSTALL_REFUSED =
-  'This phone does not let adb uninstall system apps (reported for Android 17). Disable (freeze) them instead.';
 
 // Neither client takes an empty package list for an answer: see WebAdbClient.listPackages().
 const NO_PACKAGES = 'The phone did not list its packages. If it was just restarted, wait until it has started.';
-
-// The apps a phone cannot be used without, asked from the phone in one shell call, so a launcher or
-// keyboard the user installed is covered as well as the stock one. Each entry is a role and its query.
-const IN_USE_QUERIES = [
-  ['home screen', 'cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME'],
-  ['keyboard', 'settings --user 0 get secure default_input_method'],
-  ['phone app', 'telecom get-default-dialer'],
-  ['SMS app', 'settings --user 0 get secure sms_default_application'],
-];
-// A marker before each query and one after the last, so an answer that was cut off shows.
-const IN_USE_SCRIPT =
-  IN_USE_QUERIES.map(([, query], index) => `echo @${index}; ${query} 2>&1`).join('; ') + `; echo @${IN_USE_QUERIES.length}`;
-
-/**
- * What IN_USE_SCRIPT printed, as package -> role. null when the caller must change nothing: the
- * output lacks the line of the last marker (the phone gave no answer, or one that was cut off),
- * or it names no app for any role, which no phone in use does, so all four queries failed.
- * One query that failed or printed nothing useful protects nothing for its role. Every word that
- * looks like a package ("pkg" or "pkg/component") counts: a word that is no package on this phone
- * can never match a run.
- * ponytail: such a word in an error text (a Java class name, a permission) counts as an app too,
- * so four failed queries of which one prints it pass as an answer, and then only the Tier 4 list
- * applies. Counting only the names that `pm list packages` gives would close it.
- */
-function parseInUse(output: string): Map<string, string> | null {
-  const found = new Map<string, string>();
-  let complete = false;
-  let role: string | undefined;
-  for (const line of output.split('\n')) {
-    const marker = /^@(\d+)$/.exec(line.trim());
-    if (marker) {
-      const index = Number(marker[1]);
-      complete ||= index === IN_USE_QUERIES.length;
-      role = IN_USE_QUERIES[index]?.[0];
-    } else if (role) {
-      for (const word of line.split(/\s+/)) {
-        const name = word.split('/', 1)[0];
-        if (/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(name) && !found.has(name)) found.set(name, role);
-      }
-    }
-  }
-  return complete && found.size > 0 ? found : null;
-}
-
-interface ShellResult {
-  output: string;
-  /** null when the device lacks the shell protocol (Android < 7) and reports no exit code. */
-  exitCode: number | null;
-}
-
-/** pm's own failure text. The words are wider than in cli/src/safety.py: "fail" and "error" in any word. */
-const PM_FAILED = /fail|error|exception|unknown package|not installed for/i;
-
-/**
- * The rule of pm_succeeded in cli/src/safety.py: the exit code decides, then pm's own failure text.
- * Without an exit code, empty output is a failure because pm always prints on success.
- */
-function pmSucceeded(res: ShellResult, pkg: string): boolean {
-  if (res.exitCode === null ? res.output === '' : res.exitCode !== 0) return false;
-  return !PM_FAILED.test(res.output.replaceAll(pkg, ''));
-}
 
 /**
  * Direct in-browser WebUSB ADB Client (Chrome, Edge, Brave, Opera)
@@ -363,7 +301,7 @@ export class WebAdbClient {
           const result = await this.executeOne(action, pkg, !leaveOff.has(pkg));
           results.push(result);
           // Going on cannot work when the phone refuses every uninstall of a system app.
-          if (result.status === 'failed' && /only root can delete system app/i.test(result.output)) stopped = UNINSTALL_REFUSED;
+          if (result.status === 'failed') stopped = stopReason(result.output, true);
         } catch (err) {
           // Nor when a command gets no answer: it could not be sent, or the connection ended
           // first. The phone may have carried it out all the same, so the result says so.
@@ -373,7 +311,7 @@ export class WebAdbClient {
             status: 'failed',
             output: open ? `No answer from the phone (${why.replace(/\.$/, '')}). It may or may not have been changed.` : why,
           });
-          stopped = 'The phone is no longer reachable.';
+          stopped = stopReason('', false);
         }
       }
     }

@@ -8,6 +8,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
+    "test": "node --test tests/guards.test.ts",
     "sync-version": "python ../cli/sync_version.py",
     "check-version": "python ../cli/sync_version.py --check"
   },
