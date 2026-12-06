@@ -6,7 +6,9 @@ set -euo pipefail
 ARCHIVE_URL="https://github.com/Rovoxia/AI-Phone-Debloater/archive/refs/heads/main.zip"
 SUBFOLDER="cli"
 INSTALL_DIR="${HOME}/.ai-phone-debloater"
-PORT="${BRIDGE_PORT:-53123}"
+# Not a setting: the web app reaches only 127.0.0.1:53123 (its Content-Security-Policy allows no other port).
+PORT=53123
+HEALTH_URL="http://127.0.0.1:${PORT}/health"
 APP_URL="https://debloater.rovoxia.com/app?bridge=1"
 
 echo "========================================================"
@@ -30,7 +32,8 @@ sync_repo() {
     if command -v unzip &>/dev/null; then
         unzip -q "${zipfile}" -d "${tmpdir}"
     elif command -v python3 &>/dev/null; then
-        python3 -c "import zipfile; zipfile.ZipFile('${zipfile}').extractall('${tmpdir}')"
+        # -I: "python3 -c" would otherwise look for zipfile.py in the user's current folder first.
+        python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "${zipfile}" "${tmpdir}"
     else
         echo "[ERROR] Cannot extract the download: neither 'unzip' nor 'python3' is installed. Install unzip and run this command again." >&2
         exit 1
@@ -93,7 +96,19 @@ if ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
-# No python3 check here: the launcher (bin/debloat.sh) finds or installs Python itself.
+# No python3 check here: the launcher (bin/debloat.sh) finds Python itself, or asks before it installs one.
+
+# While a bridge of an earlier run holds the port, a new one cannot start, and the page opened below would carry a
+# token that the running bridge refuses. Asked before sync_repo, which replaces the files that the running bridge uses.
+# Only the headers are read: the bridge names itself in the Server header of every answer.
+# --noproxy: a proxy of the environment must not get this request.
+RUNNING="$(curl -s -o /dev/null -D - -m 2 --noproxy 127.0.0.1 "${HEALTH_URL}" 2>/dev/null || true)"
+case "${RUNNING}" in
+    *"Server: AI-Phone-DebloaterBridge"*)
+        echo "[ERROR] A bridge is already running on this computer. Open the URL that it printed in its terminal window, or stop it there with Ctrl+C and run this command again." >&2
+        exit 1
+        ;;
+esac
 
 # Per-session token: the bridge refuses device calls without it. It reaches the web app
 # in the URL fragment, which a browser never sends to any server.

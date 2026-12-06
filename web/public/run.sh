@@ -32,8 +32,12 @@ curl -fsSL "$ARCHIVE_URL" -o "$ZIP_FILE"
 echo "[INFO] Extracting archive..."
 if command -v unzip &> /dev/null; then
     unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
+elif command -v python3 >/dev/null 2>&1; then
+    # -I: "python3 -c" would otherwise look for zipfile.py in the user's current folder first.
+    python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$ZIP_FILE" "$TEMP_DIR"
 else
-    python3 -c "import zipfile; zipfile.ZipFile('$ZIP_FILE').extractall('$TEMP_DIR')"
+    echo "[ERROR] Cannot extract the download: neither 'unzip' nor 'python3' is installed. Install unzip and run this command again." >&2
+    exit 1
 fi
 
 EXTRACTED_ROOT=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)
@@ -89,7 +93,8 @@ fi
 if [ -f "$LAUNCHER" ]; then
     echo "[INFO] Launching debloater interactive engine..."
     cleanup
-    if [ -r /dev/tty ] && [ -w /dev/tty ]; then
+    # Opened, not looked at: /dev/tty has its read and write bits also for a process without a terminal (cron, CI, ssh without -t).
+    if (: </dev/tty) 2>/dev/null; then
         exec bash "$LAUNCHER" </dev/tty
     else
         exec bash "$LAUNCHER"

@@ -17,92 +17,103 @@ else
     exit 1
 fi
 
-PY=""
-for cmd in python3 python; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-        if "$cmd" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-            PY="$cmd"
-            break
-        fi
-    fi
-done
+# Opened, not looked at: /dev/tty has its read and write bits also for a process without a terminal (cron, CI, ssh without -t).
+have_terminal() { (: </dev/tty) 2>/dev/null; }
 
-if [ -z "$PY" ]; then
-    echo "[INFO] Python 3.11+ not found. Attempting auto-install via system package manager..."
+# Sets PY to the first Python that is 3.11 or newer. Without one, FOUND says what there is,
+# and OLD_PYTHON is the path of a Python that runs but is too old.
+find_python() {
+    local cmd version
+    PY=""
+    OLD_PYTHON=""
+    FOUND="No Python was found."
+    # python3 and python first: a user whose own Python is new enough keeps that interpreter.
+    for cmd in python3 python python3.14 python3.13 python3.12 python3.11; do
+        command -v "$cmd" >/dev/null 2>&1 || continue
+        if version="$("$cmd" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); sys.exit(sys.version_info < (3, 11))' 2>/dev/null)"; then
+            PY="$cmd"
+            return 0
+        # No version printed means it cannot run, like /usr/bin/python3 on a Mac without the developer tools: that is no Python.
+        elif [ -n "$version" ] && [ -z "$OLD_PYTHON" ]; then
+            OLD_PYTHON="$(command -v "$cmd")"
+            FOUND="Found Python $version at $OLD_PYTHON, which is too old."
+        fi
+    done
+    return 1
+}
+
+if ! find_python; then
     OS="$(uname -s)"
+    INSTALL=""
     case "$OS" in
         Linux)
-            if command -v apt-get >/dev/null 2>&1; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq python3 || true
+            SUDO=""
+            [ "$(id -u 2>/dev/null)" = "0" ] || SUDO="sudo "
+            # No offer when the Python that is there is too old: as a rule it is the distribution's python3 package, so the command would change nothing.
+            if [ -n "$OLD_PYTHON" ]; then
+                :
+            elif command -v apt-get >/dev/null 2>&1; then
+                INSTALL="${SUDO}apt-get update -qq && ${SUDO}apt-get install -y -qq python3"
             elif command -v apk >/dev/null 2>&1; then
-                sudo apk add python3 || true
+                INSTALL="${SUDO}apk add python3"
             elif command -v pacman >/dev/null 2>&1; then
-                sudo pacman -S --needed --noconfirm python || true
+                INSTALL="${SUDO}pacman -S --needed --noconfirm python"
             elif command -v dnf >/dev/null 2>&1; then
-                sudo dnf install -y python3 || true
+                INSTALL="${SUDO}dnf install -y python3"
             elif command -v yum >/dev/null 2>&1; then
-                sudo yum install -y python3 || true
+                INSTALL="${SUDO}yum install -y python3"
             fi
             ;;
         Darwin)
+            # Offered also when the Python that is there is too old: Homebrew installs a newer one of its own.
             if command -v brew >/dev/null 2>&1; then
-                brew install python || true
+                INSTALL="brew install python"
             fi
             ;;
     esac
-    for cmd in python3 python; do
-        if command -v "$cmd" >/dev/null 2>&1; then
-            if "$cmd" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-                PY="$cmd"
-                break
-            fi
-        fi
-    done
+    # Nothing is installed without a yes. The terminal is asked, not stdin: with "curl ... | bash" stdin is the script.
+    if [ -n "$INSTALL" ] && have_terminal; then
+        {
+            echo "[INFO] Python 3.11 or newer is required. $FOUND This command installs Python:"
+            echo "    $INSTALL"
+            printf '%s' "Run it now? [Y/n] "
+        } >/dev/tty
+        IFS= read -r ANSWER </dev/tty || ANSWER="n"
+        case "$ANSWER" in
+            ""|[Yy]|[Yy][Ee][Ss])
+                # eval: the text that was shown is the text that runs. It may ask too, so its stdin is the terminal as well.
+                eval "$INSTALL" </dev/tty || echo "[WARNING] The install command failed." >&2
+                INSTALL=""
+                # From scratch: a command path that bash remembers must not lead back to the Python from before the install.
+                hash -r
+                find_python || true
+                ;;
+        esac
+    fi
 fi
 
 if [ -z "$PY" ]; then
-    echo "[ERROR] Python 3.11 or newer is required but was not found. Install it from https://www.python.org/downloads/" >&2
+    # INSTALL is still set when its command was not run: no terminal to ask on, or the answer was no.
+    if [ -n "$INSTALL" ]; then
+        HOW="Run this command to install Python, then start again: $INSTALL"
+    elif [ "$OS" != "Linux" ]; then
+        HOW="Install Python from https://www.python.org/downloads/ and start again."
+    elif [ -n "$OLD_PYTHON" ]; then
+        HOW="Install a newer one from the packages of your distribution, for example python3.12 or python3.11, and start again."
+    else
+        HOW="Install it with the package manager of your distribution and start again."
+    fi
+    echo "[ERROR] Python 3.11 or newer is required. $FOUND $HOW" >&2
     exit 1
 fi
 echo "Using Python: $PY"
 
-# Detect or bootstrap ADB
-if [ -f "$CLI_DIR/tools/platform-tools/adb" ]; then
-    chmod +x "$CLI_DIR/tools/platform-tools/adb" 2>/dev/null || true
-    export PATH="$CLI_DIR/tools/platform-tools:$PATH"
-fi
-if ! command -v adb >/dev/null 2>&1; then
-    echo "[INFO] ADB not found on PATH. Auto-downloading Google Android Platform-Tools..."
-    OS="$(uname -s)"
-    if [ "$OS" = "Darwin" ]; then
-        PLATFORM_URL="https://dl.google.com/android/repository/platform-tools-latest-darwin.zip"
-    else
-        PLATFORM_URL="https://dl.google.com/android/repository/platform-tools-latest-linux.zip"
-    fi
-    mkdir -p "$CLI_DIR/tools"
-    # -P: "python -c" would otherwise look for these modules in the user's current folder first.
-    "$PY" -P -c "
-import urllib.request, zipfile, io, sys
-url = sys.argv[1]; out_dir = sys.argv[2]
-print('[INFO] Fetching platform-tools...')
-req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-with urllib.request.urlopen(req, timeout=60) as resp: data = resp.read()
-print('[INFO] Extracting...')
-with zipfile.ZipFile(io.BytesIO(data)) as z: z.extractall(out_dir)
-print('[OK] Download complete.')
-" "$PLATFORM_URL" "$CLI_DIR/tools" || true
-    if [ -f "$CLI_DIR/tools/platform-tools/adb" ]; then
-        chmod +x "$CLI_DIR/tools/platform-tools/adb" 2>/dev/null || true
-        export PATH="$CLI_DIR/tools/platform-tools:$PATH"
-        echo "[OK] ADB platform-tools installed."
-    else
-        echo "[WARNING] ADB download failed. Install Android platform-tools and put adb on PATH, or pass --adb-path." >&2
-    fi
-fi
+# Started from this launcher, the engine may download adb when a command needs it and none works. A value the user set stays: 0 forbids it.
+export AI_PHONE_DEBLOATER_FETCH_ADB="${AI_PHONE_DEBLOATER_FETCH_ADB-1}"
 
 echo "Launching AI-Phone-Debloater v$APP_VERSION..."
 if [ "$#" -eq 0 ] && [ ! -t 0 ]; then
-    if [ -r /dev/tty ] && [ -w /dev/tty ]; then
+    if have_terminal; then
         exec "$PY" "$CLI_DIR/src/debloat_engine.py" --interactive </dev/tty
     else
         exec "$PY" "$CLI_DIR/src/debloat_engine.py"
