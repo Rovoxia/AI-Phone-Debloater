@@ -5,6 +5,7 @@ Zero third-party pip dependencies; standard library unittest only.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import socket
@@ -142,6 +143,12 @@ class FakePairingManager:
 
 class TestBridgeServerHelpers(unittest.TestCase):
     """Test helper functions and security invariants in bridge_server.py."""
+
+    def test_log_line_holds_no_character_that_drives_the_terminal(self):
+        """Many log lines hold what a phone or adb said, for example the reason why a package was not changed."""
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            bridge_server._log("disable FAILED: com.example: \x1b]0;title\x07\x1b[2Jerror: closed\rdone\nsecond line")
+        self.assertEqual(out.getvalue(), "[bridge] disable FAILED: com.example: ?]0;title??[2Jerror: closed?done\nsecond line\n")
 
     def test_critical_packages_loaded(self):
         """Verify that load_critical_packages loads every entry of the critical rules file."""

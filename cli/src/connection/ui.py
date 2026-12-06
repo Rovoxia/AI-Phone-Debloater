@@ -214,7 +214,7 @@ class ConnectionUI:
                 else:
                     print(yellow(f"Invalid option '{choice}'"))
             except (ConnectionError, DeviceNotFoundError, DeviceUnauthorizedError, PairingError) as exc:
-                print(f"\n  {red('[ERR]')} {exc}")
+                print(f"\n  {red('[ERR]')} {_safe(exc)}")  # the text can quote what adb or a phone said
                 print(f"  {dim('Tip: Select [5] to run Connection Diagnostics for troubleshooting.')}\n")
             except OperationCancelledError:
                 print(f"\n  {yellow('Operation cancelled.')}\n")

@@ -558,6 +558,20 @@ class TestConnectionTexts(ConnectionCase):
         self.assertIn("  [WARN] Initial connection: No ADB devices found.", out)
         self.assertIn("Tip: Select 'w' to connect wirelessly.\n", out)
 
+    def test_what_adb_answers_to_a_pairing_or_a_connect_cannot_drive_the_terminal(self):
+        # adb passes on what a phone or the network says. The wizard prints the answer of a pairing that failed and the
+        # reason of a connection that failed; the engine prints the same two texts for --wireless.
+        self.devices = []  # no phone attached: the wizard opens
+        said = "failed\x1b[2J\x07 to authenticate\r\nsecond line"
+        self.answers.update({"pair 192.168.1.30:37123 123456": (1, said, ""), "connect 192.168.1.30:41234": (0, said, "")})
+        # Wi-Fi by hand (3): pair with a code (2). Then Wi-Fi by hand again: connect to an address (1). Then out.
+        _code, out, err = self.run_main(answers=["3", "2", "192.168.1.30:37123", "123456", "3", "1", "192.168.1.30:41234", "0", "0"])
+        shown = "failed?[2J? to authenticate second line"
+        self.assertIn(f"Pairing failed: {shown}\n", out)
+        self.assertIn(f"  [ERR] Wireless connection failed: {shown}\n", out)
+        self.assertNotIn("\x1b", out + err)
+        self.assertNotIn("\x07", out + err)
+
     def diagnostics_on(self, system):
         """The --diagnostics report of a computer where every hint is due: no adb server, no phone, mDNS off."""
         self.devices = []

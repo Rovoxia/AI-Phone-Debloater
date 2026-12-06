@@ -233,7 +233,9 @@ _ADB_READY.set()
 # ---------------------------------------------------------------------------
 
 def _log(msg: str) -> None:
-    print(f"[bridge] {msg}", flush=True)
+    # Many lines hold what a phone or adb said. A character that is not printable becomes "?", so that such text
+    # cannot drive the terminal that the bridge runs in. The line break stays.
+    print("[bridge] " + "".join(ch if ch.isprintable() or ch == "\n" else "?" for ch in str(msg)), flush=True)
 
 
 def load_critical_packages() -> set[str]:
