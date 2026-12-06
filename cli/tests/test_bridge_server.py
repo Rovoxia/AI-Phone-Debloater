@@ -59,6 +59,9 @@ FAST = {
     "CONNECT_CONFIRM_WAIT": 0.4, "CONNECT_CONFIRM_INTERVAL": 0.01,
     "PAIR_CONNECT_WAIT": 0.3, "PAIR_AUTOCONNECT_GRACE": 0.0, "PAIR_CONNECT_INTERVAL": 0.01,
 }
+# What a write to the terminal raises in a bridge that runs on without it: the program that read its pipe has ended, the
+# terminal hung up, the stream is closed.
+LOST_OUTPUT = (BrokenPipeError(32, "Broken pipe"), OSError(5, "Input/output error"), ValueError("I/O operation on closed file"))
 
 
 class FakeAdb:
@@ -149,6 +152,14 @@ class TestBridgeServerHelpers(unittest.TestCase):
         with mock.patch("sys.stdout", io.StringIO()) as out:
             bridge_server._log("disable FAILED: com.example: \x1b]0;title\x07\x1b[2Jerror: closed\rdone\nsecond line")
         self.assertEqual(out.getvalue(), "[bridge] disable FAILED: com.example: ?]0;title??[2Jerror: closed?done\nsecond line\n")
+
+    def test_log_line_that_cannot_be_written_is_dropped(self):
+        """A bridge started with "&" runs on after its terminal is closed, and so does one whose output went to a program that has ended."""
+        for error in LOST_OUTPUT:
+            stream = mock.Mock(write=mock.Mock(side_effect=error))
+            with mock.patch("sys.stdout", stream):
+                bridge_server._log("enable ok: com.example")  # the error of the stream ends here
+            stream.write.assert_called()
 
     def test_critical_packages_loaded(self):
         """Verify that load_critical_packages loads every entry of the critical rules file."""
@@ -1016,6 +1027,27 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertFalse(data["success"])
 
+    def test_error_answer_is_sent_when_its_log_line_cannot_be_written(self):
+        """For an answer from 400 on, http.server writes a line to sys.stderr before it sends the answer."""
+        for error in LOST_OUTPUT:
+            with mock.patch("sys.stderr", mock.Mock(write=mock.Mock(side_effect=error))):
+                status, data = self._get("/devices", headers={})
+            self.assertEqual((status, data["code"]), (401, "token_required"), error)
+
+    def test_error_answer_is_sent_by_a_bridge_that_has_no_error_stream(self):
+        """Started with "2>&-" or by pythonw.exe, a bridge has no sys.stderr at all."""
+        with mock.patch("sys.stderr", None):
+            status, data = self._get("/devices", headers={})
+        self.assertEqual((status, data["code"]), (401, "token_required"))
+
+    def test_refusal_of_http_server_is_sent_when_its_log_lines_cannot_be_written(self):
+        """A request line that http.server cannot serve is refused before a method of the bridge runs, and that writes a line of its own first."""
+        for error in LOST_OUTPUT:
+            with mock.patch("sys.stderr", mock.Mock(write=mock.Mock(side_effect=error))), \
+                    socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+                sock.sendall(b"GET /devices HTTP/9.9\r\n\r\n")
+                self.assertIn(b" 505 ", sock.recv(65536), error)
+
     def test_critical_enable_allowed_disable_refused(self):
         """A critical package can be re-enabled through the bridge but never disabled."""
         payload = {"serial": "test-device", "mode": "dry-run", "action": "enable",
@@ -1443,6 +1475,17 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             self.assertEqual(self._apply("enable", ["com.sys.one"], tmp)["results"][0]["status"], "success")
             self.assertEqual(list(Path(tmp).iterdir()), [])
         self.assertEqual(self.adb.calls, [["shell", "pm enable --user 0 com.sys.one"]])
+
+    def test_run_goes_on_when_its_log_lines_cannot_be_written(self):
+        """The line after the first package raised in the request: one package was changed, the others were not tried, and no answer said so."""
+        self._phone()
+        packages = ["com.sys.one", "com.sys.two", "com.user.app"]
+        for error in LOST_OUTPUT:
+            self.adb.calls.clear()
+            with tempfile.TemporaryDirectory() as tmp, mock.patch("sys.stdout", mock.Mock(write=mock.Mock(side_effect=error))):
+                data = self._apply("enable", packages, tmp)
+            self.assertEqual([(r["package"], r["status"]) for r in data["results"]], [(pkg, "success") for pkg in packages], error)
+            self.assertEqual(self.adb.calls, [["shell", f"pm enable --user 0 {pkg}"] for pkg in packages], error)
 
     def test_snapshot_records_each_package_as_it_was(self):
         self._phone()

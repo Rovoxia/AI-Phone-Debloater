@@ -238,6 +238,17 @@ class TestSearchOrder(SearchCase):
             self.assertEqual(self.bridge(), str(self.tools / "platform-tools" / "adb"), folders)
             self.assertEqual(self.client(), "not found", folders)
 
+    def test_missing_or_empty_path_variable_names_no_folder(self):
+        # For a missing PATH, Python's own list of folders is os.defpath. On Windows that is ".;C:\bin", and every local
+        # account may create C:\bin.
+        stand_in(self.tmp / "default" / ADB)
+        nothing = (NOT_FOUND, str(self.tools / "platform-tools" / "adb"), "not found")
+        with patch.object(os, "defpath", str(self.tmp / "default")):
+            self.path()  # an empty PATH
+            self.assertEqual((self.engine(), self.bridge(), self.client()), nothing)
+            del os.environ["PATH"]  # the patch.dict of setUp puts it back
+            self.assertEqual((self.engine(), self.bridge(), self.client()), nothing)
+
 
 class TestUsualInstallFolders(unittest.TestCase):
     """The folders that are tried last. An adb found there is run without a question, so the list holds no folder
@@ -309,6 +320,16 @@ class TestChosenPath(SearchCase):
             for found in self.used(ADB):
                 self.assertTrue(os.path.isabs(found), (folder, found))
                 self.assertTrue(os.path.samefile(found, self.on_path), (folder, found))
+
+    def test_name_is_not_looked_up_in_the_default_folders_of_python_when_there_is_no_path(self):
+        # For a missing PATH, shutil.which() takes os.confstr("CS_PATH") and, where that does not exist (Windows), os.defpath:
+        # ".;C:\bin", and every local account may create C:\bin.
+        stand_in(self.tmp / "default" / ADB)
+        self.work_in(self.tmp)
+        del os.environ["PATH"]  # the patch.dict of setUp puts it back
+        with patch.object(os, "confstr", side_effect=ValueError, create=True), patch.object(os, "defpath", str(self.tmp / "default")):
+            self.assertEqual(self.engine("--adb-path", ADB), f"[ERR] --adb-path is not a file: {ADB}")
+            self.assertEqual(self.client(ADB), "not found")
 
     @unittest.skipIf(os.name == "nt", "a test may not make a symbolic link on every Windows")
     def test_relative_path_through_a_symbolic_link_still_names_the_file_that_the_system_finds(self):

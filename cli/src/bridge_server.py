@@ -235,7 +235,13 @@ _ADB_READY.set()
 def _log(msg: str) -> None:
     # Many lines hold what a phone or adb said. A character that is not printable becomes "?", so that such text
     # cannot drive the terminal that the bridge runs in. The line break stays.
-    print("[bridge] " + "".join(ch if ch.isprintable() or ch == "\n" else "?" for ch in str(msg)), flush=True)
+    try:
+        print("[bridge] " + "".join(ch if ch.isprintable() or ch == "\n" else "?" for ch in str(msg)), flush=True)
+    except (OSError, ValueError):
+        # The output is gone: the bridge was started with "&" and its terminal was closed, the program that read its pipe
+        # has ended, or the stream is closed (ValueError). The line is dropped. Raised from here, the error would end a
+        # request between a change on the phone and its answer.
+        pass
 
 
 def load_critical_packages() -> set[str]:
@@ -985,6 +991,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
         # Keep the bridge quiet; only log error responses to stderr.
         if isinstance(code, int) and code >= 400:
             super().log_request(code, size)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Every line of http.server goes through here to sys.stderr. One that cannot be written is dropped, as in _log():
+        # the output is gone, or the bridge was started without the stream (sys.stderr is None). The answer is still sent.
+        try:
+            super().log_message(format, *args)
+        except (AttributeError, OSError, ValueError):
+            pass
 
     # -- request plumbing ---------------------------------------------------
 

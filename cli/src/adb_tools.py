@@ -59,7 +59,8 @@ def _program(cand: str, named: bool = False) -> str | None:
     try:
         # shutil.which() for no other path: on Windows it also tries the name with each extension of PATHEXT added (from
         # Python 3.12 on for a full path too), so an adb.exe that is not there would come back as adb.exe.bat.
-        resolved = shutil.which(cand) if named and not Path(cand).is_file() else cand
+        # It gets the PATH variable itself: for a missing one it would search Python's default folders, see find_adb().
+        resolved = shutil.which(cand, path=os.environ.get("PATH", "")) if named and not Path(cand).is_file() else cand
         if resolved and Path(resolved).is_file() and (os.name == "nt" or os.access(resolved, os.X_OK)):
             # Started by a name without a folder, another program of the PATH would run. The working directory goes in
             # front and the rest stays as it is: os.path.abspath() folds "x/../adb", which names another file when x is a
@@ -121,8 +122,10 @@ def find_adb(explicit: str | None = None) -> str | None:
     # CreateProcess look in the current working directory first, so a planted adb.exe there would win.
     # On Windows only adb.exe, and _program() takes it as that file or not at all: an adb.bat or adb.cmd runs through
     # cmd.exe, and the bridge passes values of a request to adb.
+    # The variable itself is read: for a missing PATH, os.get_exec_path() answers with os.defpath, which on Windows names
+    # C:\bin, a folder that every local account may create. A missing PATH is read as an empty one, which names no folder.
     name = "adb.exe" if os.name == "nt" else "adb"
-    candidates += [os.path.join(d, name) for d in os.get_exec_path()]
+    candidates += [os.path.join(d, name) for d in os.environ.get("PATH", "").split(os.pathsep)]
     candidates += STANDARD_CANDIDATES
     for cand in candidates:
         found = _program(cand) if os.path.isabs(cand) else None
