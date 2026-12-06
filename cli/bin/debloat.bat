@@ -51,6 +51,10 @@ if not defined PY call :find_console
 :: when it reads no text: at Enter alone, at the end of the input, and after Ctrl+C when the user then answers N
 :: to the "Terminate batch job" question of cmd.exe. A batch file cannot tell these three apart, and it cannot
 :: drop keys that were typed before the question showed. So none of them is a yes.
+:: PSModulePath is cleared for the install: started from PowerShell 7, it names the modules of PowerShell 7, and
+:: Windows PowerShell then cannot load the module that checks the signature of the installer. Without the variable
+:: Windows PowerShell uses its own folders. The PATH is read with "!": cmd.exe puts in a value in percent signs
+:: before it looks for the end of the ( ) block, and a PATH entry in quotes that holds a ")" would end the block.
 if not defined PY (
     echo [INFO] Python 3.11 or newer was not found.
     if not defined CONSOLE (
@@ -70,6 +74,7 @@ if not defined PY (
         pause
         goto :end_1
     )
+    set "PSModulePath="
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
         "$ErrorActionPreference = 'Stop';" ^
         "$installer = Join-Path $env:TEMP 'python-installer.exe';" ^
@@ -84,7 +89,7 @@ if not defined PY (
         "Remove-Item $installer -Force -ErrorAction SilentlyContinue;" ^
         "if ($p.ExitCode -notin 0, 3010) { Write-Host ('[ERROR] Python installer failed with exit code ' + $p.ExitCode); exit 1 };" ^
         "Write-Host '[OK] Python installation complete.'"
-    set "PATH=%PATH%;%LOCALAPPDATA%\Programs\Python\Python312;%LOCALAPPDATA%\Programs\Python\Python312\Scripts"
+    set "PATH=!PATH!;!LOCALAPPDATA!\Programs\Python\Python312;!LOCALAPPDATA!\Programs\Python\Python312\Scripts"
     for %%p in (python python3 py) do (
         if not defined PY (
             %%p -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1
