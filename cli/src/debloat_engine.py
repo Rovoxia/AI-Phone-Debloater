@@ -1736,9 +1736,10 @@ def build_parser():
     p.add_argument("--user", type=user_id, default=0, metavar="N",
                    help="Android user id to act on (default: 0). --restore uses the user recorded in the snapshot")
     p.add_argument("--wireless", "-w", help="Connect to wireless ADB device (IP:Port)")
-    p.add_argument("--qr-pair", action="store_true", help="Connect wirelessly via Android 11+ QR code pairing")
-    p.add_argument("--diagnostics", action="store_true", help="Run comprehensive connection diagnostics (ADB, USB, Wireless)")
-    p.add_argument("--switch-transport", choices=["usb", "wireless"], help="Switch active connection between USB and Wi-Fi")
+    p.add_argument("--qr-pair", action="store_true", help="Pair with the phone by QR code (Android 11+ Wireless debugging), connect to it and exit")
+    p.add_argument("--diagnostics", action="store_true", help="Run comprehensive connection diagnostics (ADB, USB, Wireless) and exit")
+    p.add_argument("--switch-transport", choices=["usb", "wireless"],
+                   help="Switch the connection between USB and Wi-Fi and exit. After a switch to Wi-Fi the phone accepts adb on TCP port 5555 until it restarts")
     p.add_argument("--manufacturer", "-m", help="Force OEM rules (e.g., samsung, xiaomi, oneplus)")
     p.add_argument("--dry-run", action="store_true", help="Simulate without making changes")
     p.add_argument("--quiet", "-q", action="store_true", help="Print only warnings and errors, and the plan when it needs a confirmation")
@@ -1754,7 +1755,7 @@ def build_parser():
                    help="Export scan results as JSON (optionally to PATH)")
     p.add_argument("--export-csv", nargs="?", const=True, metavar="PATH",
                    help="Export scan results as CSV, one row per package (optionally to PATH)")
-    p.add_argument("--serial", help="ADB serial of the device to use when several are attached (default: $ANDROID_SERIAL)")
+    p.add_argument("--serial", help="Serial of the device to use when several are attached, as `adb devices` lists it (default: $ANDROID_SERIAL)")
     p.add_argument("--adb-path", help="Path to the adb executable (default: $AI_PHONE_DEBLOATER_ADB_PATH, then the platform-tools beside the tool, the PATH and the usual install folders)")
     p.add_argument("--yes", "-y", action="store_true",
                    help="Do not ask for confirmation (required without a terminal for --tier/--package, and for --restore SNAPSHOT "
