@@ -162,6 +162,35 @@ class TestInstallers(StubBin, unittest.TestCase):
         self.assertIn(f"Launching AI-Phone-Debloater v{VERSION}...\n", version.stdout)
         self.assertIn(f"debloat_engine.py {VERSION}\n", version.stdout)
 
+    def test_run_sh_that_arrives_cut_off_changes_nothing(self):
+        """Under "curl ... | bash" a script is run while it arrives. Cut behind the line that clears the old install, the
+        lines that came would leave the install folder without the CLI."""
+        old = self.installed / "src" / "module_of_the_old_version.py"
+        old.parent.mkdir(parents=True)
+        old.write_text("", encoding="utf-8")
+        script = self.run_sh()
+        for cut in (script.index("\n", script.index("-exec rm -rf")) + 1, script.rindex("main")):
+            with self.subTest(cut=cut):
+                self.pipe_to_bash(script[:cut])
+                self.assertEqual(sorted(path.name for path in self.installed.rglob("*")), ["module_of_the_old_version.py", "src"])
+                self.assertEqual((list(self.scratch.iterdir()), self.calls()), ([], []))
+
+    def test_install_folder_that_is_a_link_is_cleaned_like_a_folder(self):
+        """find does not go into a start folder that is a link. A file that the new version no longer has would stay: the
+        engine reads every rule file that lies in rules/."""
+        real = self.tmp / "other disk"
+        (real / "backups").mkdir(parents=True)
+        (real / "backups" / "snapshot.json").write_text("{}", encoding="utf-8")
+        self.installed.symlink_to(real)
+        for script in (self.run_sh(), self.bridge_sh(self.closed_port())):
+            old = real / "rules" / "rule_file_of_the_old_version.json"
+            old.parent.mkdir(exist_ok=True)
+            old.write_text("{}", encoding="utf-8")
+            self.pipe_to_bash(script)
+            self.assert_installed()
+            self.assertEqual((old.exists(), self.installed.is_symlink(), (real / "backups" / "snapshot.json").read_text(encoding="utf-8")),
+                             (False, True, "{}"))
+
     def test_run_sh_in_a_terminal_window_opens_the_menu_on_the_terminal(self):
         code, shown = self.on_terminal([BASH], script=self.run_sh())
         self.assertEqual(code, 0, shown)

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# With a CDPATH that names a folder, "cd" prints the folder that it went to: the three lines below would take that
+# for a part of their path, and a start as "bash cli/bin/debloat.sh" would end here with an error.
+unset CDPATH
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLI_DIR="$(cd "$BIN_DIR/.." && pwd)"
 ROOT_DIR="$(cd "$BIN_DIR/../.." && pwd)"

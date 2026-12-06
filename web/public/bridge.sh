@@ -80,7 +80,8 @@ sync_repo() {
     mkdir -p "${INSTALL_DIR}"
     # Clean existing install directory except tools (tools only purged if version changed) and
     # backups: an older version saved its snapshots there, and the engine still restores from them
-    find "${INSTALL_DIR}" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || true
+    # "/" behind the folder: find does not go into a start folder that is a link, and would then remove nothing.
+    find "${INSTALL_DIR}/" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || true
 
     # Copy updated CLI files
     cp -R "${source_subfolder}/"* "${INSTALL_DIR}/"
@@ -139,15 +140,21 @@ open_browser() {
 }
 
 # --- Main ---
-sync_repo
-# Python first: without one the launcher asks on the terminal before it installs it, or ends with an error that names
-# the command. No page is open by then: its window would cover the question, and its token would be for a bridge that
-# never starts. With "set -e" a failure of the launcher ends this script here. The output is not hidden: after a yes
-# it is the output of the package manager, which may ask too.
-bash "${INSTALL_DIR}/bin/debloat.sh" --version
-open_browser
+# One function that the last line calls. Under "curl ... | bash" the script is run line by line while it arrives: a
+# download that breaks off would run the lines that came, for example the launcher with a part of its arguments.
+main() {
+    sync_repo
+    # Python first: without one the launcher asks on the terminal before it installs it, or ends with an error that names
+    # the command. No page is open by then: its window would cover the question, and its token would be for a bridge that
+    # never starts. With "set -e" a failure of the launcher ends this script here. The output is not hidden: after a yes
+    # it is the output of the package manager, which may ask too.
+    bash "${INSTALL_DIR}/bin/debloat.sh" --version
+    open_browser
 
-echo "[INFO] Starting bridge server on http://127.0.0.1:${PORT}"
-echo "[INFO] Press Ctrl+C in this terminal to stop the bridge when done."
-# The token is set for the bridge process only, not exported to the browser opened above.
-AIPD_BRIDGE_TOKEN="${TOKEN}" bash "${INSTALL_DIR}/bin/debloat.sh" --bridge --port "${PORT}"
+    echo "[INFO] Starting bridge server on http://127.0.0.1:${PORT}"
+    echo "[INFO] Press Ctrl+C in this terminal to stop the bridge when done."
+    # The token is set for the bridge process only, not exported to the browser opened above.
+    AIPD_BRIDGE_TOKEN="${TOKEN}" bash "${INSTALL_DIR}/bin/debloat.sh" --bridge --port "${PORT}"
+}
+
+main
