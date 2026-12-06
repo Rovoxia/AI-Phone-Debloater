@@ -65,7 +65,7 @@ fi
 
 echo "[INFO] Syncing CLI to ${INSTALL_DIR} (Version: ${NEW_VERSION})..."
 
-# If version changed, purge old tools so fresh ADB binaries are downloaded
+# If the version changed, remove the old tools folder. The engine downloads the platform-tools again when it needs adb and finds none.
 if [ "$INSTALLED_VERSION" != "$NEW_VERSION" ]; then
     if [ -n "$INSTALLED_VERSION" ]; then
         echo "[INFO] Version update detected (${INSTALLED_VERSION} -> ${NEW_VERSION}). Refreshing binaries and ADB tools..."

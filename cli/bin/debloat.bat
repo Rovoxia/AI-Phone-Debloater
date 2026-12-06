@@ -100,7 +100,7 @@ if not defined PY (
 echo [OK] Python runtime: %PY%
 
 :: Lets the engine and the bridge download Android platform-tools into the tools folder beside bin\ when a
-:: command needs adb and no working adb is found. A value the user has set is kept: 0 forbids the download.
+:: command needs adb and no adb is found. A value the user has set is kept: 0 forbids the download.
 if not defined AI_PHONE_DEBLOATER_FETCH_ADB set "AI_PHONE_DEBLOATER_FETCH_ADB=1"
 
 :: Launch debloat engine: all arguments pass straight through. None means the menu: at a console the engine opens

@@ -49,7 +49,7 @@ try {
 
     Write-Host "[INFO] Syncing CLI to $InstallDir (Version: $NewVersion)..." -ForegroundColor Yellow
 
-    # If version changed, purge old tools so fresh ADB binaries are downloaded
+    # If the version changed, remove the old tools folder. The engine downloads the platform-tools again when it needs adb and finds none.
     if ($VersionChanged) {
         if ($InstalledVersion -ne "") {
             Write-Host "[INFO] Version update detected ($InstalledVersion -> $NewVersion). Refreshing binaries and ADB tools..." -ForegroundColor Yellow

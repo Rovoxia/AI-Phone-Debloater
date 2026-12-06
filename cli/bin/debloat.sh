@@ -136,7 +136,7 @@ if [ -z "$PY" ]; then
 fi
 echo "Using Python: $PY"
 
-# Started from this launcher, the engine may download adb when a command needs it and none works. A value the user set stays: 0 forbids it.
+# Started from this launcher, the engine may download adb when a command needs it and none is found. A value the user set stays: 0 forbids it.
 export AI_PHONE_DEBLOATER_FETCH_ADB="${AI_PHONE_DEBLOATER_FETCH_ADB-1}"
 
 echo "Launching AI-Phone-Debloater v$APP_VERSION..."

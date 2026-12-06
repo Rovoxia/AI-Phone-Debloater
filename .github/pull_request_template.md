@@ -12,7 +12,7 @@ The checks of section 3 of [CONTRIBUTING.md](https://github.com/Rovoxia/AI-Phone
 - [ ] Ruff
 - [ ] CLI `--help` and `--dry-run`
 - [ ] Shell lint
-- [ ] Web build (after a change in `web/`)
+- [ ] Web type check, tests and build (after a change in `web/`)
 
 ### Rule changes only
 - OEM, device models and Android versions you verified the packages on:

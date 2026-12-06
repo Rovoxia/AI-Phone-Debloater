@@ -101,7 +101,7 @@ python cli/src/debloat_engine.py --wireless <IP>:<PORT> --tier 1
 
 The dry run prints the packages that Tier 1 would disable and changes nothing. The last command shows the list again, asks you to confirm, saves a snapshot to `~/AiPhoneDebloater/backups/` and then disables the packages. If the snapshot cannot be written, nothing is changed.
 
-If the phone is also plugged in by USB and you leave out `--wireless`, ADB sees two devices. The tool then asks which one to use, or, when it cannot ask, tells you to pass `--serial`. `--switch-transport usb` and `--switch-transport wireless` move the same phone from one connection to the other. After a switch to Wi-Fi the phone accepts ADB on TCP port 5555 until it restarts. `adb usb` or a restart of the phone ends that.
+If the phone is also plugged in by USB and you leave out `--wireless`, ADB sees two devices. The tool then asks which one to use, or, when it cannot ask, tells you to pass `--serial`. `--switch-transport usb` and `--switch-transport wireless` move the same phone from one connection to the other. After a switch to Wi-Fi the phone accepts ADB on TCP port 5555 until it restarts. A restart of the phone ends that, and so does `adb -s SERIAL usb` with the serial that the phone has on the cable.
 
 What each tier covers is in [the safety tiers guide](/blog/adb-debloat-safety-tiers-explained). For the packages on your phone, see the guide for your brand, for example [Samsung Galaxy](/blog/samsung-galaxy-debloat-guide-one-ui-6) or [Xiaomi, Redmi and POCO](/blog/xiaomi-hyperos-debloat-guide).
 
