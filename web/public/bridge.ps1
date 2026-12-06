@@ -1,3 +1,6 @@
+# "irm ... | iex" runs this text in the user's own session, not as a script file. The block keeps
+# $ErrorActionPreference and every variable below, the session token among them, out of that session.
+& {
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl   = "https://github.com/Rovoxia/AI-Phone-Debloater/archive/refs/heads/main.zip"
@@ -9,6 +12,20 @@ $AppUrl      = "https://debloater.rovoxia.com/app?bridge=1"
 Write-Host "========================================================" -ForegroundColor Cyan
 Write-Host "  AI-Phone-Debloater WebApp Local ADB Bridge (Windows)" -ForegroundColor Green
 Write-Host "========================================================" -ForegroundColor Cyan
+
+# While a bridge of an earlier run holds the port, a new one cannot start, and the page opened below
+# would carry a token that the running bridge refuses. Asked before the sync, which replaces the files that
+# the running bridge uses. Only this bridge answers /health with "adb_available".
+$BridgeRunning = $false
+try {
+    $Health = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "http://127.0.0.1:$BridgePort/health"
+    $BridgeRunning = $Health.Content -match '"adb_available"'
+}
+catch { }
+if ($BridgeRunning) {
+    Write-Host "[ERROR] A bridge is already running on this computer. Open the URL that it printed in its terminal window, or stop it there with Ctrl+C and run this command again." -ForegroundColor Red
+    return
+}
 
 # --- Version sync (mirrors run.ps1) ---
 $TempDir  = Join-Path $env:TEMP ([Guid]::NewGuid().ToString())
@@ -73,6 +90,9 @@ try {
         Copy-Item -Force $NewVersionFile $InstallDir
     }
 
+    # Not left to the finally block: it never runs when the window is closed while the bridge is open.
+    Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
+
     Write-Host "[SUCCESS] Ready!" -ForegroundColor Green
 
     # Per-session token: the bridge refuses device calls without it. It reaches the web app
@@ -94,11 +114,13 @@ try {
 }
 catch {
     Write-Host "[ERROR] $_" -ForegroundColor Red
-    exit 1
+    # Not "exit": run through iex it ends the user's session, and the window closes before the error is read.
+    throw
 }
 finally {
     $env:AIPD_BRIDGE_TOKEN = $null
     if (Test-Path $TempDir) {
         Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
     }
+}
 }

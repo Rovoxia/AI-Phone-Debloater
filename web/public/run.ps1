@@ -1,3 +1,6 @@
+# "irm ... | iex" runs this text in the user's own session, not as a script file. The block keeps
+# $ErrorActionPreference and every variable below out of that session.
+& {
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl   = "https://github.com/Rovoxia/AI-Phone-Debloater/archive/refs/heads/main.zip"
@@ -73,6 +76,9 @@ try {
         Copy-Item -Force $NewVersionFile $InstallDir
     }
 
+    # Not left to the finally block: it never runs when the window is closed while the tool is open.
+    Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
+
     Write-Host "[SUCCESS] Ready!" -ForegroundColor Green
 
     $Launcher = Join-Path $InstallDir "bin\debloat.bat"
@@ -89,11 +95,13 @@ try {
 }
 catch {
     Write-Host "[ERROR] $_" -ForegroundColor Red
-    exit 1
+    # Not "exit": run through iex it ends the user's session, and the window closes before the error is read.
+    throw
 }
 finally {
     if (Test-Path $TempDir) {
         Write-Host "[INFO] Cleaning up temporary files..." -ForegroundColor DarkGray
         Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
     }
+}
 }

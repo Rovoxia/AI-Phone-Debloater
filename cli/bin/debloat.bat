@@ -37,9 +37,21 @@ if not defined PY (
         )
     )
 )
-:: If Python is not found, auto-bootstrap via PowerShell
+:: If Python is not found, offer to install it via PowerShell.
+:: The answer defaults to Y: set /p keeps the value at Enter and at end of input, so a run without a console installs.
 if not defined PY (
-    echo [INFO] Python 3.11 or newer not found on system. Auto-downloading Python 3.12...
+    echo [INFO] Python 3.11 or newer was not found.
+    echo [INFO] This launcher can download the Python 3.12.7 installer from python.org and run it.
+    echo [INFO] It installs Python for your user account only and adds it to your PATH.
+    set "INSTALL_PY=Y"
+    set /p "INSTALL_PY=Install Python 3.12.7 now? [Y/n] "
+    echo.
+    if /i not "!INSTALL_PY:~0,1!"=="y" (
+        echo [INFO] Python was not installed.
+        echo [INFO] Install Python 3.11 or newer from https://www.python.org/downloads/ and start the tool again in a new terminal window.
+        pause
+        exit /b 1
+    )
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
         "$ErrorActionPreference = 'Stop';" ^
         "$installer = Join-Path $env:TEMP 'python-installer.exe';" ^
@@ -71,19 +83,9 @@ if not defined PY (
 )
 echo [OK] Python runtime: %PY%
 
-:: Detect or bootstrap ADB
-if exist "%CLI_DIR%\tools\platform-tools\adb.exe" set "PATH=%CLI_DIR%\tools\platform-tools;%PATH%"
-where adb >nul 2>&1 || (
-    echo [INFO] ADB not found on PATH. Auto-downloading Google Android Platform-Tools...
-    if not exist "%CLI_DIR%\tools" mkdir "%CLI_DIR%\tools"
-    "%PY%" -c "import urllib.request, zipfile, io, sys; print('[INFO] Fetching platform-tools...'); req=urllib.request.Request('https://dl.google.com/android/repository/platform-tools-latest-windows.zip',headers={'User-Agent':'Mozilla/5.0'}); data=urllib.request.urlopen(req, timeout=60).read(); print('[INFO] Extracting...'); zipfile.ZipFile(io.BytesIO(data)).extractall(sys.argv[1]); print('[OK] Download complete.')" "%CLI_DIR%\tools"
-    if exist "%CLI_DIR%\tools\platform-tools\adb.exe" (
-        set "PATH=%CLI_DIR%\tools\platform-tools;%PATH%"
-        echo [OK] ADB platform-tools installed.
-    ) else (
-        echo [WARNING] ADB download failed. Install Android platform-tools and put adb on PATH, or pass --adb-path.
-    )
-)
+:: Lets the engine and the bridge download Android platform-tools into the tools folder beside bin\ when a
+:: command needs adb and no working adb is found. A value the user has set is kept: 0 forbids the download.
+if not defined AI_PHONE_DEBLOATER_FETCH_ADB set "AI_PHONE_DEBLOATER_FETCH_ADB=1"
 
 :: Launch debloat engine: all arguments pass straight through, none means --interactive.
 :: The call stays outside ( ) blocks so an argument containing ")" cannot end one.

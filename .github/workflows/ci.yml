@@ -40,6 +40,22 @@ jobs:
       - name: Lint the shell launcher and the served shell scripts
         run: shellcheck cli/bin/debloat.sh web/public/run.sh web/public/bridge.sh
 
+      # Nothing else in CI reads these two files, and a syntax error stops "irm ... | iex" for every user.
+      # This is the parser of PowerShell 7: it does not reject syntax that Windows PowerShell 5.1 lacks.
+      - name: Parse the served PowerShell scripts
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($file in 'web/public/run.ps1', 'web/public/bridge.ps1') {
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$null, [ref]$parseErrors)
+            foreach ($parseError in $parseErrors) {
+              Write-Output "::error file=$file,line=$($parseError.Extent.StartLineNumber),col=$($parseError.Extent.StartColumnNumber)::$($parseError.Message)"
+              $failed = $true
+            }
+          }
+          if ($failed) { exit 1 }
+
       - name: Python syntax check
         run: python -m compileall -q cli
 
@@ -121,6 +137,13 @@ jobs:
           else
             bash cli/bin/debloat.sh --version
           fi
+
+      # The only place where cmd.exe runs test_all.bat. This runner has no ruff and no web\node_modules,
+      # so the script skips its lint and build steps and must still end with exit code 0.
+      - name: Run the Windows pre-flight script
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cmd //c test_all.bat
 
   web-test:
     name: Web Dashboard Test
