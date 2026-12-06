@@ -223,7 +223,7 @@ In the web app, the checks over WebUSB, Stop and the reconnect were tested again
 
 The scripts download the `main` branch archive from GitHub and copy `cli/` and `VERSION` into `~/.ai-phone-debloater`. They compare the installed `VERSION` with the downloaded one and delete the bundled `tools/` (ADB platform-tools) only when the version changes, so fresh ADB binaries are fetched.
 
-Source routes: `web/src/pages/run.ps1.ts`, `run.sh.ts`, `bridge.ps1.ts`, `bridge.sh.ts`; the prompt is served by `web/src/pages/prompt.md.ts` and, as a skill, by `web/src/pages/skill.md.ts`.
+Source files: `web/public/run.ps1`, `run.sh`, `bridge.ps1`, `bridge.sh`; the prompt is served by `web/src/pages/prompt.md.ts` and, as a skill, by `web/src/pages/skill.md.ts`.
 
 ---
 
@@ -270,9 +270,10 @@ A chat assistant without a shell sends the user to the web app or to the one-lin
 - `web/src/pages/oems.astro`: searchable rule list
 - `web/src/pages/blog.astro` and `web/src/pages/blog/[slug].astro`: blog index and guides
 - `web/src/pages/404.astro`: not-found page
-- `web/src/pages/run.ps1.ts`, `run.sh.ts`, `bridge.ps1.ts`, `bridge.sh.ts`, `prompt.md.ts`, `skill.md.ts`: script, prompt and skill endpoints
+- `web/src/pages/prompt.md.ts`, `skill.md.ts`: prompt and skill endpoints
 - `web/src/data/rules-dataset.json`: generated copy of every rule for the site
 - `web/public/og-image.svg`, `og-image.png`: 1200x630 social card
+- `web/public/run.ps1`, `run.sh`, `bridge.ps1`, `bridge.sh`: the one-line runner and bridge scripts, served as they are
 - `web/public/robots.txt`, `llms.txt`, `llms-full.txt`, `pricing.md`: machine-readable files
 - `.github/workflows/ci.yml`: CI (lint, rule validation, tests, web build and smoke test, security checks)
 - `.github/workflows/release.yml`: creates GitHub Release `v<VERSION>` when a push to `main` changes `VERSION`, or on manual dispatch

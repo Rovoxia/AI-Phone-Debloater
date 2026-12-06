@@ -37,8 +37,8 @@ jobs:
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
 
-      - name: Lint shell launcher
-        run: shellcheck cli/bin/debloat.sh
+      - name: Lint the shell launcher and the served shell scripts
+        run: shellcheck cli/bin/debloat.sh web/public/run.sh web/public/bridge.sh
 
       - name: Python syntax check
         run: python -m compileall -q cli
@@ -47,26 +47,6 @@ jobs:
         run: |
           pip install ruff==0.17.6
           ruff check cli --output-format=github
-
-      - name: Shellcheck web runner script
-        run: |
-          # Extract embedded bash from run.sh.ts into temp file and lint
-          python - <<'PYEOF'
-          import re, pathlib, subprocess, tempfile, os
-          src = pathlib.Path("web/src/pages/run.sh.ts").read_text(encoding="utf-8")
-          m = re.search(r"scriptContent = `([\s\S]*?)`;", src)
-          script = m.group(1).replace("${", "$").replace("\\$", "$")
-          with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
-              f.write(script)
-              p = f.name
-          try:
-              r = subprocess.run(["shellcheck", p], capture_output=True, text=True)
-              if r.stdout or r.returncode != 0:
-                  print(r.stdout + r.stderr)
-              raise SystemExit(r.returncode)
-          finally:
-              os.unlink(p)
-          PYEOF
 
   # ---------- Validation ----------
   validate:

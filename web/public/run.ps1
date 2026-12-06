@@ -1,26 +1,19 @@
-import type { APIRoute } from 'astro';
-
-export const prerender = true;
-
-const scriptContent = `
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl   = "https://github.com/Rovoxia/AI-Phone-Debloater/archive/refs/heads/main.zip"
 $Subfolder = "cli"
-$InstallDir  = "$HOME\\.ai-phone-debloater"
-$BridgePort  = "53123"
-$AppUrl      = "https://debloater.rovoxia.com/app?bridge=1"
+$InstallDir  = "$HOME\.ai-phone-debloater"
 
 Write-Host "========================================================" -ForegroundColor Cyan
-Write-Host "  AI-Phone-Debloater WebApp Local ADB Bridge (Windows)" -ForegroundColor Green
+Write-Host "  AI-Phone-Debloater Zero-Git Runner (Windows)" -ForegroundColor Green
 Write-Host "========================================================" -ForegroundColor Cyan
 
-# --- Version sync (mirrors run.ps1.ts behaviour) ---
 $TempDir  = Join-Path $env:TEMP ([Guid]::NewGuid().ToString())
 $ZipFile  = Join-Path $TempDir "repo.zip"
 
+New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+
 try {
-    New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
     Write-Host "[INFO] Fetching latest repository files..." -ForegroundColor Yellow
     Invoke-WebRequest -Uri $RepoUrl -OutFile $ZipFile
 
@@ -34,6 +27,7 @@ try {
         throw "Subfolder '$Subfolder' not found in the repository archive."
     }
 
+    # Version comparison
     $InstalledVersionFile = Join-Path $InstallDir "VERSION"
     $InstalledVersion = ""
     if (Test-Path $InstalledVersionFile) {
@@ -52,6 +46,7 @@ try {
 
     Write-Host "[INFO] Syncing CLI to $InstallDir (Version: $NewVersion)..." -ForegroundColor Yellow
 
+    # If version changed, purge old tools so fresh ADB binaries are downloaded
     if ($VersionChanged) {
         if ($InstalledVersion -ne "") {
             Write-Host "[INFO] Version update detected ($InstalledVersion -> $NewVersion). Refreshing binaries and ADB tools..." -ForegroundColor Yellow
@@ -71,7 +66,7 @@ try {
     }
 
     # Copy updated CLI files
-    Copy-Item -Recurse -Force "$SourceSubfolder\\*" $InstallDir
+    Copy-Item -Recurse -Force "$SourceSubfolder\*" $InstallDir
 
     # Copy VERSION file
     if (Test-Path $NewVersionFile) {
@@ -80,40 +75,25 @@ try {
 
     Write-Host "[SUCCESS] Ready!" -ForegroundColor Green
 
-    # Per-session token: the bridge refuses device calls without it. It reaches the web app
-    # in the URL fragment, which a browser never sends to any server.
-    $TokenBytes = New-Object byte[] 16
-    $Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $Rng.GetBytes($TokenBytes) } finally { $Rng.Dispose() }
-    $Token = [BitConverter]::ToString($TokenBytes).Replace('-', '').ToLower()
+    $Launcher = Join-Path $InstallDir "bin\debloat.bat"
+    if (-not (Test-Path $Launcher)) {
+        $Launcher = Join-Path $InstallDir "debloat.bat"
+    }
 
-    Write-Host "[INFO] Opening WebApp workspace in default browser..." -ForegroundColor Green
-    Start-Process "$AppUrl#token=$Token"
-
-    Write-Host "[INFO] Starting bridge server on http://127.0.0.1:$BridgePort" -ForegroundColor DarkGray
-
-    Write-Host "[INFO] Press Ctrl+C in this terminal to stop the bridge when done." -ForegroundColor DarkGray
-    # Set only now, so the browser started above does not inherit it.
-    $env:AIPD_BRIDGE_TOKEN = $Token
-    & (Join-Path $InstallDir "bin\\debloat.bat") --bridge --port $BridgePort
+    if (Test-Path $Launcher) {
+        Write-Host "[INFO] Launching debloater interactive engine..." -ForegroundColor Green
+        & $Launcher
+    } else {
+        Write-Host "[ERROR] Launcher script not found at bin\debloat.bat or root." -ForegroundColor Red
+    }
 }
 catch {
     Write-Host "[ERROR] $_" -ForegroundColor Red
     exit 1
 }
 finally {
-    $env:AIPD_BRIDGE_TOKEN = $null
     if (Test-Path $TempDir) {
+        Write-Host "[INFO] Cleaning up temporary files..." -ForegroundColor DarkGray
         Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
     }
 }
-`;
-
-export const GET: APIRoute = async () => {
-  return new Response(scriptContent.trim(), {
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-cache, no-store, must-revalidate'
-    }
-  });
-};
