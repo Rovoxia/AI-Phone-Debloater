@@ -168,7 +168,13 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                       <dt>
                         {
                           stat.kind === 'bloat' ? (
-                            <button type="button" id="btn-bloat" class="tile-link link" title="Show these packages in the table">
+                            <button
+                              type="button"
+                              id="btn-bloat"
+                              class="tile-link link"
+                              title="Show these packages in the table"
+                              aria-describedby="bloat-help"
+                            >
                               {stat.label}
                             </button>
                           ) : (
@@ -193,6 +199,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                               </span>
                             ))}
                           </span>
+                        )}
+                        {stat.kind === 'bloat' && (
+                          <span id="bloat-help" class="hint w-full font-normal">Show these packages in the table</span>
                         )}
                       </dd>
                     </div>
@@ -633,7 +642,14 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
               <div class="flex flex-wrap gap-2">
                 <!-- What the bloat tile of the device panel counts. A phone opens on this filter, unless it
                      cannot say which packages are installed: see setLists(). -->
-                <button type="button" class="chip" data-tier="bloat" aria-pressed="true" title="Tier 1 to 3, still enabled">
+                <button
+                  type="button"
+                  class="chip"
+                  data-tier="bloat"
+                  aria-pressed="true"
+                  title="Tier 1 to 3, still enabled"
+                  aria-describedby="bloat-chip-help"
+                >
                   Bloat found
                 </button>
                 <button type="button" class="chip" data-tier="all" aria-pressed="false">All</button>
@@ -646,6 +662,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                 }
                 <button type="button" class="chip" data-tier="0" aria-pressed="false">No rule</button>
               </div>
+              <p class="hint w-full">Bloat found: <span id="bloat-chip-help">Tier 1 to 3, still enabled</span>.</p>
             </div>
           </div>
 
@@ -664,6 +681,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                 id="btn-select-shown"
                 class="btn btn-secondary btn-sm"
                 title="Selects the packages shown that the chosen action would change, one tier at a time: Tier 1, or Tier 2 or Tier 3 while that tier's filter is chosen. Never a package without a rule or a Tier 4 package."
+                aria-describedby="select-help"
                 disabled
               >
                 Select the 0 shown
@@ -674,10 +692,19 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                 id="btn-export-csv"
                 class="btn btn-secondary btn-sm"
                 title="Download every package the current filters show"
+                aria-describedby="export-help"
               >
                 <Icon name="download" />
                 Export CSV
               </button>
+              <p class="hint w-full">
+                <span id="select-help">
+                  Select takes the packages shown that the chosen action would change, one tier at a time: Tier 1, or
+                  Tier 2 or Tier 3 while that tier's filter is chosen. Never a package without a rule or a Tier 4
+                  package.
+                </span>
+                <span id="export-help">Export CSV downloads every package the current filters show.</span>
+              </p>
             </div>
             <table id="pkg-table" class="pkg-table table" role="table" aria-labelledby="pkg-caption" tabindex="-1">
               <caption id="pkg-caption" class="sr-only">Packages on the connected phone</caption>
@@ -849,6 +876,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         </label>
         <p id="snap-note" class="snap-note"></p>
       </div>
+      <!-- Why Restore is switched off on every snapshot of the list. Written by the script: see
+           renderSnapshots(). Empty when it is not. -->
+      <p id="snap-off" class="mt-3 text-ink empty:hidden"></p>
       <ul id="snap-list" class="mt-4 grid gap-3"></ul>
     </div>
   </dialog>
@@ -863,7 +893,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       <th role="rowheader" scope="row" class="c-pkg">
         <button type="button" class="pkg-copy" data-slot="copy" title="Copy package name">
           <span class="pkg" data-slot="pkg"></span>
-          <Icon name="copy" class="pkg-copy-icon" />
+          <!-- The icon alone says what the button does, so it carries the word for it. -->
+          <Icon name="copy" label="Copy" class="pkg-copy-icon" />
         </button>
         <p class="mt-1 text-sm font-medium text-ink" data-slot="name"></p>
         <p class="mt-1 max-w-measure text-sm font-normal text-muted" data-slot="desc"></p>
@@ -914,7 +945,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       <p class="h4" data-slot="title"></p>
       <p class="pkg mt-1 text-faint" data-slot="meta"></p>
       <div class="mt-3 flex flex-wrap gap-2">
-        <button type="button" class="btn btn-primary btn-sm" data-slot="restore">Restore</button>
+        <button type="button" class="btn btn-primary btn-sm" data-slot="restore" aria-describedby="snap-off">Restore</button>
         <button type="button" class="btn btn-secondary btn-sm" data-slot="download">Download JSON</button>
         <button type="button" class="btn btn-ghost btn-sm text-danger" data-slot="delete">Delete</button>
       </div>
@@ -1182,10 +1213,20 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
     }
 
-    // The text the live region (#live) has now. VoiceOver does not read a text equal to the one
-    // before it from the same region, so a repeated message ("Copied the command.") gets a
-    // no-break space at its end. That makes it a new text, and the space is not read aloud.
+    // The text the live region (#live) was given last. VoiceOver does not read a text equal to the
+    // one before it from the same region, also when the region was emptied in between, so a
+    // repeated message ("Copied the command.") gets a no-break space at its end. That makes it a
+    // new text, and the space is not read aloud.
     let lastLive = '';
+    // The field whose error the region holds now, when it holds one: see sayError().
+    let saidField: HTMLInputElement | null = null;
+
+    // Reads a text out and shows it nowhere: for what the page already shows where it happened.
+    function say(message: string) {
+      saidField = null;
+      lastLive = message === lastLive ? `${message}\u00A0` : message;
+      $('live').textContent = lastLive;
+    }
 
     // Every message goes to the activity log. Unless `quiet`, it also becomes the status line and
     // the text of the live region (#live). Per-package lines are quiet; the run summary that
@@ -1206,8 +1247,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       $('term-count').textContent = `(${logs.length})`;
       if (quiet) return;
       showStatus(level, message);
-      lastLive = message === lastLive ? `${message}\u00A0` : message;
-      $('live').textContent = lastLive;
+      say(message);
     }
 
     // The connection error is the message line of the device panel.
@@ -2161,7 +2201,35 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       } else {
         input.setAttribute('aria-invalid', 'false');
         input.removeAttribute('aria-describedby');
+        // The live region keeps its text for a screen reader that reads the page, so an error
+        // that is gone is taken out of it. `lastLive` stays: said again, the error is a new text.
+        if (saidField === input) {
+          saidField = null;
+          $('live').textContent = '';
+        }
       }
+    }
+
+    let errorTimer = 0;
+
+    // Says the error of a field where no screen reader reads it by itself: the focus has gone on
+    // to the next control, or it was in the field already when the error appeared. Half a second
+    // later: after the name of the control that took the focus, which would cut it off.
+    function sayError(input: HTMLInputElement) {
+      clearTimeout(errorTimer);
+      errorTimer = window.setTimeout(() => {
+        const error = $(input.dataset.error ?? '');
+        if (error.hidden) return;
+        say(`${input.labels?.[0]?.textContent}: ${error.textContent}`);
+        saidField = input;
+      }, 500);
+    }
+
+    // A wrong field takes the keyboard focus, and a screen reader reads its error with it. A
+    // field that has the focus already is not read again, so its error is said.
+    function focusWrong(input: HTMLInputElement) {
+      if (input === document.activeElement) sayError(input);
+      input.focus();
     }
 
     // The same checks the bridge makes (contract: POST /pair/code and POST /connect).
@@ -2185,7 +2253,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     function checkForm(form: HTMLFormElement): boolean {
       form.querySelectorAll<HTMLInputElement>('input[data-port]').forEach(splitAddress);
       const wrong = [...form.querySelectorAll<HTMLInputElement>('input[data-kind]')].filter((input) => !checkField(input));
-      wrong[0]?.focus();
+      if (wrong[0]) focusWrong(wrong[0]);
       return wrong.length === 0;
     }
 
@@ -3044,6 +3112,10 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       list.replaceChildren();
       const snaps = getLocalSnapshots();
       if (snaps.length === 0) list.append(clone('tpl-snapshot-empty'));
+      // Every Restore of the list names this note in aria-describedby: a switched-off button cannot
+      // take the keyboard focus, so its tooltip reaches neither the keyboard nor a touch screen.
+      const off = !device ? 'Connect a phone to restore a snapshot.' : locked ? 'Restore is switched off until the phone is reachable again.' : '';
+      $('snap-off').textContent = snaps.length ? off : '';
       for (const snap of snaps) {
         const frag = clone('tpl-snapshot');
         // Snapshot fields come from browser storage or an imported file: text and attribute values only.
@@ -3185,7 +3257,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         const input = $<HTMLInputElement>('token-input');
         if (!useBridgeToken(input.value)) {
           fieldError(input, 'Error: that is not a bridge URL or token. Copy the whole URL the bridge printed.');
-          input.focus();
+          focusWrong(input);
           return;
         }
         fieldError(input, '');
@@ -3202,7 +3274,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       document.querySelectorAll<HTMLInputElement>('#wifi-panel input[data-kind]').forEach((input) => {
         input.addEventListener('change', () => {
           splitAddress(input);
-          checkField(input);
+          if (!checkField(input)) sayError(input);
         });
         input.addEventListener('input', (event) => {
           if ((event as InputEvent).inputType === 'insertFromPaste') splitAddress(input);
