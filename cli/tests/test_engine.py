@@ -4,11 +4,13 @@ AI-Phone-Debloater — Engine tests (no device: adb is mocked; the connection la
 """
 
 import csv
+import ctypes
 import io
 import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -1709,6 +1711,20 @@ class TestRunFiles(EngineTestCase):
             self.assertEqual(self.main("--tier", "1", "--yes", "--report-json", held.name), 1)
             self.assertEqual(self.main("--tier", "1", "--yes", "--export-csv", held.name), 1)
         self.assertEqual(self.commands, [])
+
+    @unittest.skipUnless(os.name == "nt", "only Windows has files that it opens but does not write anew")
+    def test_hidden_file_stops_the_run_before_the_phone_is_changed(self):
+        # A file with the Hidden attribute, such as one that a sync program marked. Windows opens it for writing, as the
+        # check does, but refuses to write it anew, as the report and the exports do.
+        hidden = self.tmp / "run.json"
+        hidden.write_text("kept", encoding="utf-8")
+        self.assertTrue(ctypes.windll.kernel32.SetFileAttributesW(str(hidden), stat.FILE_ATTRIBUTE_HIDDEN))
+        os.close(os.open(hidden, os.O_WRONLY))
+        with self.assertRaises(PermissionError):
+            hidden.write_text("new", encoding="utf-8")
+        self.assertEqual(self.main("--tier", "1", "--yes", "--report-json", str(hidden)), 1)
+        self.assertEqual(self.main("--tier", "1", "--yes", "--export-csv", str(hidden)), 1)
+        self.assertEqual((self.commands, hidden.read_text(encoding="utf-8")), ([], "kept"))
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "this system has no FIFO")
     def test_check_does_not_open_a_fifo(self):

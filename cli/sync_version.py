@@ -21,6 +21,7 @@ LLMS_FILE = REPO_ROOT / "web" / "public" / "llms-full.txt"
 CHANGELOG_FILE = REPO_ROOT / "CHANGELOG.md"
 SECURITY_FILE = REPO_ROOT / "SECURITY.md"
 BY_HAND = "by hand: the sync does not"  # how the message of --check ends for what the sync cannot repair
+LLMS_VERSION_LINE = re.compile(r"^Version:\s*[^\n\r]+", re.MULTILINE)  # the line of llms-full.txt that the sync rewrites
 # The two rows of the "Supported Versions" table: the release line that gets fixes, and every line before it.
 # They must be the whole table, directly under its line of dashes and with no row after them. Beside a third row
 # the sync would name one release line twice, so such a table is not written and --check reports it.
@@ -103,12 +104,7 @@ def sync_llms_full(version: str) -> bool:
         return False
     try:
         content = LLMS_FILE.read_text(encoding="utf-8")
-        updated = re.sub(
-            r"^Version:\s*[^\n\r]+",
-            f"Version: {version} (tracked in root `VERSION` file)",
-            content,
-            flags=re.MULTILINE,
-        )
+        updated = LLMS_VERSION_LINE.sub(f"Version: {version} (tracked in root `VERSION` file)", content)
         if updated != content:
             LLMS_FILE.write_text(updated, encoding="utf-8", newline="\n")
             print(f"[sync] Updated {LLMS_FILE.relative_to(REPO_ROOT)} -> {version}")
@@ -155,6 +151,11 @@ def sync_all() -> str:
     return version
 
 
+def _unreadable(path: Path, exc: Exception) -> str:
+    """What --check says of a file that it cannot read or parse. The sync cannot either, and leaves such a file as it is."""
+    return f"Failed to read {path.relative_to(REPO_ROOT)}: {exc}. Repair the file {BY_HAND}"
+
+
 def check_all(version: str | None = None) -> list[str]:
     """Verify all manifests match root VERSION without writing to disk."""
     if version is None:
@@ -168,7 +169,7 @@ def check_all(version: str | None = None) -> list[str]:
             if pkg_data.get("version") != version:
                 errors.append(f"{PKG_FILE.relative_to(REPO_ROOT)} has version '{pkg_data.get('version')}', expected '{version}'")
         except (OSError, json.JSONDecodeError) as e:
-            errors.append(f"Failed to read {PKG_FILE.relative_to(REPO_ROOT)}: {e}")
+            errors.append(_unreadable(PKG_FILE, e))
 
     if LOCK_FILE.is_file():
         try:
@@ -176,7 +177,7 @@ def check_all(version: str | None = None) -> list[str]:
             if any(v != version for v in lock_versions):
                 errors.append(f"{LOCK_FILE.relative_to(REPO_ROOT)} has version {lock_versions}, expected '{version}'")
         except (OSError, json.JSONDecodeError) as e:
-            errors.append(f"Failed to read {LOCK_FILE.relative_to(REPO_ROOT)}: {e}")
+            errors.append(_unreadable(LOCK_FILE, e))
 
     if VERSION_JSON_FILE.is_file():
         try:
@@ -184,18 +185,20 @@ def check_all(version: str | None = None) -> list[str]:
             if v_data.get("version") != version:
                 errors.append(f"{VERSION_JSON_FILE.relative_to(REPO_ROOT)} has version '{v_data.get('version')}', expected '{version}'")
         except (OSError, json.JSONDecodeError) as e:
-            errors.append(f"Failed to read {VERSION_JSON_FILE.relative_to(REPO_ROOT)}: {e}")
+            errors.append(_unreadable(VERSION_JSON_FILE, e))
 
     if LLMS_FILE.is_file():
         try:
             llms_text = LLMS_FILE.read_text(encoding="utf-8")
             expected_prefix = f"Version: {version}"
             match = re.search(r"^Version:\s*([^\s\(\r\n]+)", llms_text, re.MULTILINE)
-            if not match or match.group(1) != version:
+            if not LLMS_VERSION_LINE.search(llms_text):  # no line for the sync to rewrite
+                errors.append(f"{LLMS_FILE.relative_to(REPO_ROOT)} has no 'Version:' line. Add it {BY_HAND}")
+            elif not match or match.group(1) != version:
                 current_v = match.group(1) if match else "missing"
                 errors.append(f"{LLMS_FILE.relative_to(REPO_ROOT)} has version '{current_v}', expected '{expected_prefix}'")
         except OSError as e:
-            errors.append(f"Failed to read {LLMS_FILE.relative_to(REPO_ROOT)}: {e}")
+            errors.append(_unreadable(LLMS_FILE, e))
 
     if SECURITY_FILE.is_file():
         try:
@@ -203,20 +206,20 @@ def check_all(version: str | None = None) -> list[str]:
             expected = supported_rows(version)
             if not match:  # a third row, another form of a line, no table: sync_security_md() writes nothing there
                 first, second = written_rows(version).split("\n")
-                errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)}: the version table is not the two rows that the sync writes "
-                              f"('{first}' and '{second}' right under the line of dashes, and no row after them). "
-                              f"Bring it to that form {BY_HAND}")
+                errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)}: the version table is not in the form that the sync writes "
+                              f"('{first}' and '{second}' right under a line of dashes that ends in '-|', no blank at the end of "
+                              f"these lines, and no row after them). Bring it to that form {BY_HAND}")
             elif list(match.groups()) != expected:
                 errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)} has version rows {list(match.groups())}, expected {expected}")
         except OSError as e:
-            errors.append(f"Failed to read {SECURITY_FILE.relative_to(REPO_ROOT)}: {e}")
+            errors.append(_unreadable(SECURITY_FILE, e))
 
     try:
         if not release_notes(version):
             errors.append(f"{CHANGELOG_FILE.relative_to(REPO_ROOT)} lists no entry under '## [{version}]': the release notes are that section. "
                           f"Write it {BY_HAND}")
     except OSError as e:
-        errors.append(f"Failed to read {CHANGELOG_FILE.relative_to(REPO_ROOT)}: {e}")
+        errors.append(_unreadable(CHANGELOG_FILE, e))
 
     return errors
 

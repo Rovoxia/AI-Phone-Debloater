@@ -142,8 +142,9 @@ SECURITY_TEXT = (
 )
 # What --check says of a table that the sync cannot write into, and its last line when the sync can repair something.
 # It quotes the rows as the sync pads them: copied from the message, they are the rows that the sync would write.
-NOT_THE_TABLE = ("SECURITY.md: the version table is not the two rows that the sync writes ('| 1.4.x   | :white_check_mark: |' and "
-                 "'| < 1.4   | :x: |' right under the line of dashes, and no row after them). Bring it to that form by hand: the sync does not")
+NOT_THE_TABLE = ("SECURITY.md: the version table is not in the form that the sync writes ('| 1.4.x   | :white_check_mark: |' and "
+                 "'| < 1.4   | :x: |' right under a line of dashes that ends in '-|', no blank at the end of these lines, and no row "
+                 "after them). Bring it to that form by hand: the sync does not")
 SYNC_HINT = "Run 'python cli/sync_version.py' to synchronize."
 
 
@@ -205,6 +206,36 @@ class TestSecurityTable(unittest.TestCase):
             sync_version.sync_all()
         only = "CHANGELOG.md lists no entry under '## [1.5.0]': the release notes are that section. Write it by hand: the sync does not"
         self.assertEqual(self.check(), (1, f"[ERROR] Version drift detected against root VERSION (v1.5.0):\n  - {only}\n"))
+
+    def test_check_does_not_name_the_sync_for_a_file_that_the_sync_leaves_as_it_is(self):
+        """A manifest that cannot be parsed, and an llms-full.txt without a "Version:" line: the sync repairs neither."""
+        for path, text, said in (
+                ("web/package.json", '{\n<<<<<<< HEAD\n  "version": "1.5.0"\n}\n', "  - Failed to read web/package.json: "),
+                ("web/package-lock.json", "{", "  - Failed to read web/package-lock.json: "),
+                ("web/src/data/version.json", "", "  - Failed to read web/src/data/version.json: "),
+                ("web/public/llms-full.txt", "# Notes\n", "  - web/public/llms-full.txt has no 'Version:' line. Add it by hand: the sync does not\n")):
+            with self.subTest(path=path):
+                root = self.repo("1.5.0", security=SECURITY_TEXT.replace("1.4", "1.5"))
+                (root / path).parent.mkdir(parents=True)
+                (root / path).write_text(text, encoding="utf-8")
+                code, err = self.check()
+                self.assertEqual(code, 1)
+                self.assertIn(said, err)
+                self.assertTrue(err.endswith("by hand: the sync does not\n"), err)  # the last line is the error, no hint follows
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    sync_version.sync_all()
+                self.assertEqual((root / path).read_text(encoding="utf-8"), text)
+                self.assertEqual(self.check(), (code, err))
+
+    def test_check_names_the_sync_for_a_version_line_that_the_sync_rewrites(self):
+        """The check reads no version in "Version: (draft)", but the sync writes that line anew: the hint is right there."""
+        root = self.repo("1.5.0", security=SECURITY_TEXT.replace("1.4", "1.5"))
+        (root / "web/public").mkdir(parents=True)
+        (root / "web/public/llms-full.txt").write_text("# Notes\nVersion: (draft)\n", encoding="utf-8")
+        self.assertIn(SYNC_HINT, self.check()[1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync_version.sync_all()
+        self.assertEqual(self.check(), (0, ""))
 
     def test_check_reports_a_file_without_the_table(self):
         """Rows that the tool cannot find are an error of --check; the sync has nothing to write there."""

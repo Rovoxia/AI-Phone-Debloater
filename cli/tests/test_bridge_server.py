@@ -29,6 +29,7 @@ import bridge_server
 import debloat_engine
 import safety
 from connection.adb_client import AdbClient
+from connection.device_identity import DeviceIdentityManager
 from connection.exceptions import (
     OperationCancelledError,
     PairingError,
@@ -1521,6 +1522,22 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 self._apply("disable", ["com.sys.one"], tmp)
                 # The model that the CLI gives such a phone, and no hardware serial: adb's serial then says whose snapshot it is.
                 self.assertEqual(json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"], {"serial": "S1", "model": "unknown"})
+
+    def test_snapshot_names_the_phone_by_the_serial_that_the_cli_knows_it_by(self):
+        """The CLI takes the first of three properties that names a serial. A snapshot of the bridge that held another one,
+        or none, would not be this phone's for the CLI's --restore."""
+        self._phone()
+        phone = self.adb.answers["shell"]
+        for props, serial in (({"ro.serialno": "HW1", "ro.boot.serialno": "BOOT1", "persist.adb.wifi.guid": "adb-GUID1"}, "HW1"),
+                              ({"ro.serialno": "unknown", "ro.boot.serialno": "BOOT1", "persist.adb.wifi.guid": "adb-GUID1"}, "BOOT1"),
+                              ({"ro.boot.serialno": "Unknown", "persist.adb.wifi.guid": "adb-GUID1"}, "adb-GUID1")):
+            self.adb.answers["shell"] = lambda args, props=props: (0, props.get(args[2], "") + "\n", "") if args[1] == "getprop" else phone(args)
+            with tempfile.TemporaryDirectory() as tmp:
+                self._apply("disable", ["com.sys.one"], tmp)
+                device = json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"]
+            self.assertEqual(device, {"serial": "S1", "model": "unknown", "hardware_serial": serial})
+            cli = DeviceIdentityManager(SimpleNamespace(getprop=lambda prop, serial=None, props=props: props.get(prop, "")))
+            self.assertEqual(cli.resolve_physical_id("192.168.1.50:5555"), serial)  # over Wi-Fi, where adb's name is no serial
 
     def test_package_list_without_a_package_is_a_failed_snapshot(self):
         """Read as "nothing is installed" or "nothing is enabled", such an answer would record every package as absent or disabled."""

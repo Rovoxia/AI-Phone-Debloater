@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -341,6 +342,10 @@ def writable(path) -> None:
             # opened: a FIFO makes the opener wait for a reader, and it ends what a reader is reading. There os.access()
             # decides, as it did: Linux and macOS check the user's rights in it.
             if target.is_file():
+                # Windows opens a file that has the Hidden or the System attribute, but does not write it anew: the write
+                # would fail after the phone was changed. Other systems have no such attribute.
+                if getattr(target.stat(), "st_file_attributes", 0) & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM):
+                    raise OSError("it has the Hidden or the System attribute, and Windows does not overwrite such a file") from None
                 os.close(os.open(target, os.O_WRONLY))
             elif not os.access(target if target.exists() else target.parent, os.W_OK):
                 raise OSError("it is a folder, or it cannot be written") from None

@@ -229,7 +229,9 @@ jobs:
       # The site CSP has no 'unsafe-inline'. astro dev does not apply it, so catch these here.
       # -i: a browser reads onClick= and STYLE= as it reads onclick= and style=.
       # The grep reads one line at a time and stops at the first ">". A browser does neither: it takes an attribute of
-      # a tag that runs over two lines, and one behind a ">" inside a value (title="a > b"). The parser pass finds those.
+      # a tag that runs over two lines, and one behind a ">" inside a value (title="a > b"). The parser pass finds those,
+      # with one limit: inside <style>, <script>, <title> and <textarea> of an inline <svg> or <math>, and behind an
+      # unclosed "<![CDATA[", Python's parser reads text where a browser reads tags. There only the grep looks.
       # The grep stays: it also sees tag-like text inside an inline script, which a parser passes over.
       - name: Check built HTML for CSP-blocked inline handlers and style attributes
         run: |

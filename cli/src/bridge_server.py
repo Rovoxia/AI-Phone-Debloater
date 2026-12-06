@@ -653,10 +653,13 @@ def take_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[st
             raise AdbError(f"pm list packages failed: the phone's list came back without {name}")
     device = {"serial": serial, "model": model}
     # The phone's own serial number, when it names one: by it the CLI's --restore knows the phone on a cable and over
-    # Wi-Fi alike, where `serial` is an address.
-    hardware = getprop(adb_path, serial, "ro.serialno")
-    if hardware and hardware.lower() != "unknown":
-        device["hardware_serial"] = hardware
+    # Wi-Fi alike, where `serial` is an address. The CLI reads these properties in this order (connection/device_identity.py):
+    # the first that names a serial is the one that both write.
+    for key in ("ro.serialno", "ro.boot.serialno", "persist.adb.wifi.guid"):
+        hardware = getprop(adb_path, serial, key)
+        if hardware and hardware.lower() != "unknown":
+            device["hardware_serial"] = hardware
+            break
     # Without rule data and without a user: the bridge has no rules, and it changes user 0 only.
     return write_snapshot(BACKUPS_DIR, device, action, targeted_pkgs, user0_set, enabled_set)
 
