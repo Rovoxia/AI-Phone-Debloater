@@ -14,7 +14,6 @@ import os
 import platform
 import shutil
 import subprocess
-import tempfile
 import time
 import urllib.request
 import zipfile
@@ -28,18 +27,14 @@ FETCH_ENV = "AI_PHONE_DEBLOATER_FETCH_ADB"
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 PLATFORM_TOOLS_URL = "https://dl.google.com/android/repository/platform-tools-latest-{}.zip"  # linux, darwin or windows
 WAYS_OUT = "Install Android platform-tools, put adb on PATH, set AI_PHONE_DEBLOATER_ADB_PATH or pass --adb-path."
-# The usual install folders, tried last. A short list: the search does not scan the disk.
-STANDARD_CANDIDATES: tuple[str, ...] = (
-    r"C:\platform-tools\adb.exe",
-    r"C:\Android\platform-tools\adb.exe",
-    os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"),
-    os.path.expandvars(r"%LOCALAPPDATA%\Android\sdk\platform-tools\adb.exe"),
-    os.path.expandvars(r"%PROGRAMFILES%\Android\platform-tools\adb.exe"),
-    "/usr/local/bin/adb",
-    "/usr/bin/adb",
-    "/opt/homebrew/bin/adb",
-    "/opt/android-sdk/platform-tools/adb",
-)
+# The usual install folders, tried last. A short list: the search does not scan the disk. An adb found there is run
+# without a question, so each system has its own list, of folders that only the user or an administrator can fill.
+# Windows: nothing directly under C:\ (every local account may create C:\platform-tools), and none of the other
+# system's paths (before Python 3.13 a path such as /usr/bin/adb counts as absolute there and means the drive of the
+# working directory). An adb somewhere else is named with the PATH, the variable or --adb-path.
+WINDOWS_CANDIDATES = (r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe", r"%PROGRAMFILES%\Android\platform-tools\adb.exe")
+POSIX_CANDIDATES = ("/usr/local/bin/adb", "/usr/bin/adb", "/opt/homebrew/bin/adb", "/opt/android-sdk/platform-tools/adb")
+STANDARD_CANDIDATES: tuple[str, ...] = tuple(map(os.path.expandvars, WINDOWS_CANDIDATES)) if os.name == "nt" else POSIX_CANDIDATES
 
 
 class NoAdbError(RuntimeError):
@@ -159,7 +154,11 @@ def get_adb(explicit: str | None, say: Callable[[str], object]) -> str:
     unpacked = None
     try:
         TOOLS_DIR.mkdir(parents=True, exist_ok=True)
-        unpacked = Path(tempfile.mkdtemp(prefix="platform-tools-", dir=TOOLS_DIR))
+        # A plain mkdir, not tempfile.mkdtemp(): from Python 3.12.4 on, Windows gives a folder of mkdtemp() and all that
+        # is unpacked into it to the owner alone, and the files keep that after the move below. This one takes the rights
+        # that tools/ gives.
+        unpacked = TOOLS_DIR / f"platform-tools-{os.urandom(4).hex()}"
+        unpacked.mkdir()
         with urllib.request.urlopen(url, timeout=60) as response:
             data = response.read()
         with zipfile.ZipFile(io.BytesIO(data)) as archive:

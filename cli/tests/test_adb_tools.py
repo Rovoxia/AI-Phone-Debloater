@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -227,6 +228,22 @@ class TestSearchOrder(SearchCase):
             self.assertEqual(self.engine(), NOT_FOUND, folders)
             self.assertEqual(self.bridge(), str(self.tools / "platform-tools" / "adb"), folders)
             self.assertEqual(self.client(), "not found", folders)
+
+
+class TestUsualInstallFolders(unittest.TestCase):
+    """The folders that are tried last. An adb found there is run without a question, so the list holds no folder
+    that somebody else can fill."""
+
+    def test_windows_folders_are_ones_that_only_the_user_or_an_administrator_can_fill(self):
+        # Every local account may create a folder directly under C:\, so C:\platform-tools\adb.exe can be anybody's file.
+        self.assertTrue(adb_tools.WINDOWS_CANDIDATES)
+        for path in adb_tools.WINDOWS_CANDIDATES:
+            self.assertRegex(path, r"^%(LOCALAPPDATA|PROGRAMFILES)%\\")
+
+    def test_each_system_tries_only_its_own_folders(self):
+        # Before Python 3.13, Windows takes /usr/bin/adb for an absolute path: it means the drive of the working directory.
+        rooted = {path.startswith("/") for path in adb_tools.STANDARD_CANDIDATES}
+        self.assertEqual(rooted, {os.name != "nt"})
 
 
 class TestChosenPath(SearchCase):
@@ -455,6 +472,23 @@ class TestDownload(SearchCase):
                 self.assertRegex(self.engine_served(files), r"\A\[ERR\] " + self.FAILED + r"\Z")
                 self.assertEqual(self.out, self.engine_announced())
                 self.assertEqual(os.listdir(self.tools), [])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no mode bits: there the rights are those of the folder's access list")
+    def test_download_is_unpacked_with_the_rights_that_the_tools_folder_gives(self):
+        # tempfile.mkdtemp() makes a folder for its owner alone. From Python 3.12.4 on, Windows gives all that is unpacked
+        # into such a folder to the owner alone, and the files keep that after the move to platform-tools: another
+        # account, or the same user without administrator rights after a first run with them, could not read the adb.
+        modes = {}
+
+        def starts(path):
+            work = Path(path).parent.parent  # <work folder>/platform-tools/adb
+            modes[work.name] = stat.S_IMODE(work.stat().st_mode)
+            return True
+
+        self.addCleanup(os.umask, os.umask(0o022))
+        with patch.object(adb_tools, "adb_starts", starts):
+            self.assertEqual(self.engine(), str(self.bundled))
+        self.assertEqual([mode for name, mode in modes.items() if name != "tools"], [0o755], modes)
 
     def test_adb_of_the_download_must_start(self):
         for files in ({f"platform-tools/{ADB}": NO_PROGRAM}, {"platform-tools/NOTICE.txt": b"A notice"}):
