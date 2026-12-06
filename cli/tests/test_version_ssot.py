@@ -210,17 +210,17 @@ class TestSecurityTable(unittest.TestCase):
     def test_check_does_not_name_the_sync_for_a_file_that_the_sync_leaves_as_it_is(self):
         """A manifest that cannot be parsed, and an llms-full.txt without a "Version:" line: the sync repairs neither."""
         for path, text, said in (
-                ("web/package.json", '{\n<<<<<<< HEAD\n  "version": "1.5.0"\n}\n', "  - Failed to read web/package.json: "),
-                ("web/package-lock.json", "{", "  - Failed to read web/package-lock.json: "),
-                ("web/src/data/version.json", "", "  - Failed to read web/src/data/version.json: "),
-                ("web/public/llms-full.txt", "# Notes\n", "  - web/public/llms-full.txt has no 'Version:' line. Add it by hand: the sync does not\n")):
+                ("web/package.json", '{\n<<<<<<< HEAD\n  "version": "1.5.0"\n}\n', "  - Failed to read {}: "),
+                ("web/package-lock.json", "{", "  - Failed to read {}: "),
+                ("web/src/data/version.json", "", "  - Failed to read {}: "),
+                ("web/public/llms-full.txt", "# Notes\n", "  - {} has no 'Version:' line. Add it by hand: the sync does not\n")):
             with self.subTest(path=path):
                 root = self.repo("1.5.0", security=SECURITY_TEXT.replace("1.4", "1.5"))
                 (root / path).parent.mkdir(parents=True)
                 (root / path).write_text(text, encoding="utf-8")
                 code, err = self.check()
                 self.assertEqual(code, 1)
-                self.assertIn(said, err)
+                self.assertIn(said.format(Path(path)), err)  # Path: the message names the file as the system writes it
                 self.assertTrue(err.endswith("by hand: the sync does not\n"), err)  # the last line is the error, no hint follows
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     sync_version.sync_all()
