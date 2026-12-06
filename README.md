@@ -122,7 +122,7 @@ irm https://debloater.rovoxia.com/run.ps1 | iex
 curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 ```
 
-*What this does:* Downloads the lightweight engine into `$HOME/.ai-phone-debloater`, verifies Python 3.11+, checks ADB connectivity, and launches the interactive terminal menu.
+*What this does:* Downloads the lightweight engine into `$HOME/.ai-phone-debloater`, verifies Python 3.11+, checks ADB connectivity, and launches the interactive terminal menu. Without Python 3.11 or newer, the launcher asks before it installs Python; where it cannot ask, it installs nothing and ends with exit code `1`. When the CLI finds no adb, it downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into `$HOME/.ai-phone-debloater/tools`. To forbid the download, run `export AI_PHONE_DEBLOATER_FETCH_ADB=0` first (in PowerShell: `$env:AI_PHONE_DEBLOATER_FETCH_ADB = "0"`).
 
 ---
 
@@ -148,7 +148,7 @@ Connect your phone and PC to the same Wi-Fi network, enable **Wireless Debugging
 ```bash
 python cli/src/debloat_engine.py --wireless <IP>:<PORT> --scan
 ```
-*(On Android 11+ the engine can also discover wireless debugging endpoints via mDNS and list them for you to choose; pairing still requires the pairing code or a QR code via `--qr-pair`).*
+*(On Android 11+ the engine can also discover wireless debugging endpoints via mDNS and list them for you to choose; pairing still requires the pairing code or a QR code via `--qr-pair`. The QR code needs the mDNS discovery of adb: when adb reports none, `--qr-pair` prints no code and ends with an error that names the pairing code).*
 
 ---
 
@@ -182,7 +182,7 @@ In the web app, the three checks, Stop and the reconnect were tried on a simulat
 #### 🔑 Bridge session token
 The bridge listens on `127.0.0.1:53123`, accepts only a loopback `Host` and allowlisted web origins, and requires a per-session token on every route except `GET /health`. Requests without a matching `X-Bridge-Token` header get `401`.
 - The one-click scripts generate a fresh random token per run, pass it to the bridge in `AIPD_BRIDGE_TOKEN`, and open `https://debloater.rovoxia.com/app?bridge=1#token=<token>`. The token sits in the URL fragment, which browsers do not send to servers; the web app moves it to `sessionStorage` and removes it from the address bar.
-- If you start the bridge yourself (`python cli/src/bridge_server.py` or `python cli/src/debloat_engine.py --bridge`), it generates a token and prints the URL to open. If the web app asks for a token, paste that URL. Treat it as a password for that session.
+- If you start the bridge yourself (`python cli/src/bridge_server.py` or `python cli/src/debloat_engine.py --bridge`), it generates a token and prints the URL to open. If the web app asks for a token, paste that URL. Treat it as a password for that session. Both commands take `--adb-path`. Started this way, the bridge downloads no platform-tools unless `AI_PHONE_DEBLOATER_FETCH_ADB` is `1`: without adb it still starts and says so. With `--port` it listens on another port, which only direct callers can use: the web app connects only to port 53123.
 - To set your own token, `AIPD_BRIDGE_TOKEN` must be at least 16 characters from `A-Z a-z 0-9 . _ ~ -`.
 - For `npm run dev`, allow the dev origin: `python cli/src/bridge_server.py --allow-origin http://localhost:4321` (repeatable; also works with `--bridge`).
 - Direct callers send the header:
@@ -341,7 +341,7 @@ python cli/src/debloat_engine.py --tier 1 --action disable --reboot-check
 # <IP>:<PORT> is the address under "IP address & Port" on the phone's Wireless Debugging screen
 python cli/src/debloat_engine.py --wireless <IP>:<PORT> --scan
 
-# Target specific device when multiple phones are connected
+# Target specific device when multiple phones are connected (--serial takes the name that "adb devices" lists, whatever the connection)
 python cli/src/debloat_engine.py --serial R58M123456X --tier 1 --action disable
 
 # Preview one named package (repeatable; with --tier, only if it is in that tier)
@@ -393,13 +393,15 @@ Notes:
 - `--restore` cannot be combined with `--tier`, `--scan`, `--action`, `--category`, `--reboot-check`, `--no-backup` or an export flag, and `--restore SNAPSHOT` cannot be combined with `--pick`. It refuses a scan export, which records no change to undo. [Rollback & Disaster Recovery](#rollback-disaster-recovery) says what each form of it does.
 - `--user N`: snapshots record the user, and `--restore` uses the user stored in the snapshot.
 - The plan and the confirmation list show the app name beside each package id.
-- `--report-json PATH` writes one JSON file about the run, also when the run fails or is interrupted with Ctrl+C: the exit code, the error message if there was one, the device, the Android user the run acted on, and what happened to each package (done, failed, skipped as protected, not attempted). A change and a restore each write a fixed set of keys: one that does not apply holds `null` or an empty list. `report`, the part about the packages, is `null` for a scan, and when an error or Ctrl+C ends the run before its plan. The engine checks `PATH` before the run; if it cannot write the file there, the run ends with an error and changes nothing on the phone. Wrong usage (exit code `2`) writes no file. The file holds the phone's serial number.
+- `--report-json PATH` writes one JSON file about the run, also when the run fails or is interrupted with Ctrl+C: the exit code, the error message if there was one, the device, the Android user the run acted on, and what happened to each package (done, failed, skipped as protected, not attempted). A change and a restore each write a fixed set of keys: one that does not apply holds `null` or an empty list. `report`, the part about the packages, is `null` for a scan, and when an error or Ctrl+C ends the run before its plan. The device is the phone that the reported change or restore was made on, and with a `report` of `null` the phone that is connected. The engine checks `PATH` before the run; if it cannot write the file there, the run ends with an error and changes nothing on the phone. It checks the path of `--export-json`, `--export-csv` and `--export-ai` in the same way. Wrong usage (exit code `2`) writes no file. The file holds the phone's serial number.
 - `--export-ai [PATH]` writes one Markdown file for an AI assistant, alone or next to `--scan`, `--tier`, `--package`, `--packages-from` or `--pick`; menu option `6` writes the same file. It lists the packages that have a Tier 1-3 rule and, of the packages without a rule, only the system apps. It holds no serial number. Without a path it goes to `~/AiPhoneDebloater/backups/`. Next to a run that changes packages, this file and the scan exports show the state before the change.
-- Each time the CLI connects to a phone, also for a scan or a dry run, it writes `~/AiPhoneDebloater/known_devices.json`: the serial number, manufacturer and model of each phone it has connected to, with the time and kind (USB or Wi-Fi) of the last connection and, for Wi-Fi, the phone's address on the network. The CLI reads this file only to reconnect to such a phone (from its connection menu, or when a run without a terminal finds no phone), so you can delete it: the next connection writes it again.
+- Each time the CLI connects to a phone, also for a scan or a dry run, it writes `~/AiPhoneDebloater/known_devices.json`: the serial number, manufacturer and model of each phone it has connected to, with the time and kind (USB or Wi-Fi) of the last connection and, for Wi-Fi, the phone's address on the network. The CLI reads this file to reconnect to such a phone when you choose that in its connection menu. A run without a terminal that finds no phone connects to none by itself: it reads the file only to name in its error the phone that was connected last, when that was over Wi-Fi, with the `--wireless` address to pass. You can delete the file: the next connection writes it again.
+- `--switch-transport usb|wireless` switches the connection of the phone between USB and Wi-Fi and exits. After a switch to Wi-Fi the phone accepts adb on TCP port `5555` until it restarts, also after a switch back to USB. With `--dry-run` the command sends nothing to the phone and ends with an error.
 - `--reboot-check`: after a change that succeeded, the engine restarts the phone and waits until it has started. If it does not, the engine prints the `--restore` flags that undo the run and exits with `1`. USB only. Outside the interactive menu the flag needs `--tier`, `--package`, `--packages-from` or `--pick`; without one of them it is wrong usage. `--yes` does not imply it; the interactive menu asks instead. This check, the in-use check, the limit of uninstalls to system apps and the early stop were tried on a simulated phone only: they are not yet confirmed on a real phone.
 - Exit codes: `0` done, also when a `--tier` or `--pick` run skipped packages as protected; `1` a package failed, a package named with `--package` or `--packages-from` was skipped as protected, the run was cancelled or stopped, or an error; `2` wrong usage; `130` interrupted with Ctrl+C. In the `--pick` list and during `--qr-pair`, Ctrl+C cancels: exit code `1`.
-- A flag cut short, such as `--dry` for `--dry-run`, is wrong usage. An empty value for `--serial`, `--adb-path`, `--manufacturer`, `--report-json`, `--restore`, `--wireless` or an export flag, for example from an unset shell variable, is an error: the flag never counts as not given.
-- The launchers (`cli/bin/debloat.sh`, `cli\bin\debloat.bat`) accept the same flags.
+- A flag cut short, such as `--dry` for `--dry-run`, is wrong usage. So is `--bridge`, `--list-snapshots`, `--diagnostics`, `--qr-pair` or `--switch-transport` beside another action (`--scan`, `--tier`, `--package`, `--packages-from`, `--pick`, `--restore`, an export flag or another of these five); `--wireless IP:PORT` beside `--switch-transport` is allowed and names the phone. `--action` or `--no-backup` without `--tier`, `--package`, `--packages-from` or `--pick` is wrong usage too. An empty value for `--serial`, `--adb-path`, `--manufacturer`, `--report-json`, `--restore`, `--wireless` or an export flag, for example from an unset shell variable, is an error: the flag never counts as not given. `--bridge`, `--list-snapshots`, `--diagnostics` and `--qr-pair` do not read `--wireless`, whatever its value.
+- adb: the engine and the bridge run the adb that `--adb-path` names, else the one that the variable `AI_PHONE_DEBLOATER_ADB_PATH` names, else the first one they find: in the tool's own `tools/platform-tools` folder (`cli/tools/platform-tools` in a clone) when the adb there starts, in the folders of the `PATH`, then in the usual install folders. A `--adb-path` or an `AI_PHONE_DEBLOATER_ADB_PATH` that names no adb ends the run with an error, and no other adb is used in its place. When a command needs adb and none is found, the tool downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into that folder, but only when the variable `AI_PHONE_DEBLOATER_FETCH_ADB` is `1`. The launchers set it to `1` unless it is already set, so `AI_PHONE_DEBLOATER_FETCH_ADB=0` forbids the download. The engine and the bridge, started without a launcher and without the variable, download nothing.
+- The launchers (`cli/bin/debloat.sh`, `cli\bin\debloat.bat`) accept the same flags. Started without arguments, they open the interactive menu; where there is no terminal (for `debloat.bat`: where its input is not the console), they end with the usage error of the engine, exit code `2`. Without Python 3.11 or newer they ask before they install Python. `debloat.sh` shows the install command and asks at the terminal: no answer within `60` seconds means no. `debloat.bat` asks at a console, not when its input is a pipe, a file or `NUL`. Where a launcher cannot ask, it installs nothing and ends with exit code `1`.
 
 ---
 
@@ -409,7 +411,7 @@ Notes:
 Every change AI-Phone-Debloater makes can be undone, from its snapshot or by hand:
 
 ### 1. Automated Snapshot Restore (1-Click)
-Before a disable or an uninstall, the engine creates a timestamped JSON snapshot under `~/AiPhoneDebloater/backups/`:
+Before a disable or an uninstall (unless `--no-backup` is passed), the engine creates a timestamped JSON snapshot under `~/AiPhoneDebloater/backups/`:
 ```bash
 python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>
 # or, with no value, the newest snapshot of the connected phone:
@@ -421,7 +423,7 @@ python cli/src/debloat_engine.py --restore --package <package_name>
 # or tick them in a checklist of the packages that are uninstalled or disabled now:
 python cli/src/debloat_engine.py --restore --pick
 ```
-`--restore` puts each package of the snapshot back: one that was enabled before the run is put back and enabled, and one that was already disabled is put back but not enabled. If the run uninstalled such a package, Android can bring it back enabled. Packages that are not in the snapshot are left as they are. With `--dry-run` a restore prints what it would do and changes nothing. `--restore` also reads a snapshot file downloaded from the web app.
+`--restore` puts each package of the snapshot back: one that was enabled before the run is put back and enabled, and one that was already disabled is put back but not enabled. If the run uninstalled such a package, Android can bring it back enabled. Packages that are not in the snapshot are left as they are. With `--dry-run` a restore prints what it would do and changes nothing. `--restore` also reads a snapshot file downloaded from the web app. A snapshot records the phone's serial number and model. `--restore` with no value takes only a snapshot of the connected phone, which it knows by both. `--restore <SNAPSHOT_FILENAME>` of a snapshot that is not known to be this phone's says what it knows of both phones and, unless `--yes` is passed, asks `Restore it to this phone?` before it changes anything. Without a terminal and without `--yes` it changes nothing and ends with an error. A dry run asks nothing and needs no terminal.
 
 ### 2. Manual Raw ADB Single-Package Recovery
 If you ever need to restore an individual app without running the full engine:
@@ -485,7 +487,7 @@ Contributions are welcomed! We actively accept pull requests for new OEM rule da
 2. Validate any proposed rule changes locally using our test suite (the same commands CI runs):
    ```bash
    python cli/tests/validate_rules.py
-   python -m unittest discover -s cli/tests
+   python -m unittest discover -s cli/tests -b
    python cli/sync_version.py --check
    ```
 3. Open a Pull Request against the `QA` branch, referencing the OEM model and Android version tested.

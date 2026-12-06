@@ -59,7 +59,7 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 - **On macOS / Linux:**
   Open terminal and run `bash cli/bin/debloat.sh`
 
-*(The launcher auto-detects ADB on `PATH` or in `cli/tools/platform-tools`.)*
+*(The launcher looks for Python 3.11 or newer and asks before it installs it; where it cannot ask, it installs nothing. The engine finds ADB on `PATH`, in `cli/tools/platform-tools` or in the usual install folders. Started by the launcher, an engine that finds none downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into `cli/tools`; set `AI_PHONE_DEBLOATER_FETCH_ADB` to `0` to forbid that.)*
 
 ---
 
@@ -76,7 +76,7 @@ From the interactive menu:
 - Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those; the text under the list says what stops working without the highlighted app, when its rule says so, and then what the app is).
 - Press **`6`** to **Export for AI** (writes a Markdown device profile for Claude, ChatGPT, or Cursor, without the phone's serial number).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
-- Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores every app in the snapshot, or untick the apps to leave as they are).
+- Press **`8`** to **Restore from Backup** (snapshot rollback; the list marks the snapshots of this phone, and the tool asks before it restores any other one; Enter restores every app in the snapshot, or untick the apps to leave as they are).
 - Press **`9`** to **Pick Packages to Restore** (lists the apps that are disabled or uninstalled; tick the ones to bring back, then confirm the list).
 - Press **`w`** to **Connect via Wireless ADB (Wi-Fi)** (debloat without USB cable).
 
@@ -98,7 +98,7 @@ bash cli/bin/debloat.sh --restore --package com.facebook.katana   # bring one ap
   1. Make sure phone and PC are connected to the same Wi-Fi.
   2. On phone: **Settings → Developer Options → Wireless Debugging** (turn ON).
   3. Tap **"Pair device with pairing code"** to view the IP:Port and 6-digit code.
-  4. Run launcher, press **`w`**, then select **`3`** to pair with the 6-digit code (or **`1`** to pair via QR code; **`4`** lists endpoints discovered via mDNS / LAN). After pairing, run:
+  4. Run launcher, press **`w`**, then select **`3`** to pair with the 6-digit code (or **`1`** to pair via QR code; **`4`** lists the endpoints that mDNS finds and, when it finds none, asks before it tries TCP port `5555` on the `254` addresses of the computer's network). After pairing, run:
      ```bash
      python cli/src/debloat_engine.py --wireless <ip>:<port>
      ```
