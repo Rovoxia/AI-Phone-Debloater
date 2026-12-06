@@ -136,13 +136,13 @@ On Windows, start `test_all.bat` from the repository root to run most of these c
 
 ### Changelog and releases
 
-The release workflow (`.github/workflows/release.yml`) creates a GitHub release `v<VERSION>` with generated notes when a push to `main` changes the root `VERSION` file, or on manual dispatch. It does not edit `CHANGELOG.md`: add your entry under `## [Unreleased]` in `CHANGELOG.md` by hand in the same pull request.
+The release workflow (`.github/workflows/release.yml`) creates a GitHub release `v<VERSION>` when a push to `main` changes the root `VERSION` file, or on manual dispatch. The notes of the release are the section of `CHANGELOG.md` for that version (`python cli/sync_version.py --release-notes` prints them). The workflow does not edit `CHANGELOG.md`: add your entry under `## [Unreleased]` in `CHANGELOG.md` by hand in the same pull request.
 
 To release:
 
 1. Edit `VERSION`.
 2. Run `python cli/sync_version.py`.
-3. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new heading for that version.
+3. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new heading `## [<VERSION>] - <date>`. Without an entry there, `python cli/sync_version.py --check` fails, and so does the release workflow.
 4. Merge to `main`.
 
 ---

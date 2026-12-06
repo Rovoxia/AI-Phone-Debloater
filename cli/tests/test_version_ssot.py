@@ -103,6 +103,23 @@ class TestVersionSSOT(unittest.TestCase):
             "Expected drift errors to be raised when checking mismatched version",
         )
 
+    def test_changelog_section_is_the_body_of_one_version(self):
+        """The release notes are one version's section: no heading, nothing of the neighbours."""
+        text = "# Changelog\n\n## [Unreleased]\n\n- next\n\n## [1.1.0] - 2026-01-02\n\n### Fixed\n\n- b\n\n## [1.1] - 2026-01-01\n\n- a\n"
+        self.assertEqual(sync_version.changelog_section(text, "1.1.0"), "### Fixed\n\n- b")
+        self.assertEqual(sync_version.changelog_section(text, "1.1"), "- a")
+        self.assertEqual(sync_version.changelog_section(text, "1.1.1"), "")
+        self.assertEqual(sync_version.changelog_section(text.replace("- b", ""), "1.1.0"), "### Fixed")
+
+    def test_changelog_has_notes_for_version(self):
+        """The release workflow publishes this section of CHANGELOG.md as the notes of v<VERSION>."""
+        changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("\n- ", "\n" + sync_version.changelog_section(changelog, self.version))
+
+    def test_check_reports_a_version_without_changelog_entries(self):
+        """A VERSION that CHANGELOG.md has no entries for would fail the release: --check says so first."""
+        self.assertTrue(any("CHANGELOG.md" in error for error in sync_version.check_all("99.99.99")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ PKG_FILE = REPO_ROOT / "web" / "package.json"
 LOCK_FILE = REPO_ROOT / "web" / "package-lock.json"
 VERSION_JSON_FILE = REPO_ROOT / "web" / "src" / "data" / "version.json"
 LLMS_FILE = REPO_ROOT / "web" / "public" / "llms-full.txt"
+CHANGELOG_FILE = REPO_ROOT / "CHANGELOG.md"
 
 
 def read_version() -> str:
@@ -27,6 +28,18 @@ def read_version() -> str:
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?(\+[a-zA-Z0-9.]+)?", v):
         raise ValueError(f"Invalid SemVer in {VERSION_FILE}: '{v}'")
     return v
+
+
+def changelog_section(text: str, version: str) -> str:
+    """The text under `## [version]` in CHANGELOG.md, up to the next version heading: the notes of that release."""
+    match = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.MULTILINE | re.DOTALL)
+    return match.group(1).strip() if match else ""
+
+
+def release_notes(version: str) -> str:
+    """The CHANGELOG.md section of `version`; empty when the section is missing or lists no entry."""
+    notes = changelog_section(CHANGELOG_FILE.read_text(encoding="utf-8"), version)
+    return notes if re.search(r"^- ", notes, re.MULTILINE) else ""
 
 
 def sync_package_json(version: str) -> bool:
@@ -150,16 +163,30 @@ def check_all(version: str | None = None) -> list[str]:
         except OSError as e:
             errors.append(f"Failed to read {LLMS_FILE.relative_to(REPO_ROOT)}: {e}")
 
+    try:
+        if not release_notes(version):
+            errors.append(f"{CHANGELOG_FILE.relative_to(REPO_ROOT)} lists no entry under '## [{version}]': the release notes are that section")
+    except OSError as e:
+        errors.append(f"Failed to read {CHANGELOG_FILE.relative_to(REPO_ROOT)}: {e}")
+
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Synchronize or check SemVer consistency against root VERSION file.")
     parser.add_argument("--check", action="store_true", help="Check manifests for drift without modifying files (exits 1 on drift)")
+    parser.add_argument("--release-notes", action="store_true", help="Print the CHANGELOG.md section of the current version (the release workflow publishes it as the release notes)")
     args = parser.parse_args()
 
     try:
         version = read_version()
+        if args.release_notes:
+            notes = release_notes(version)
+            if not notes:
+                print(f"CHANGELOG.md lists no entry under '## [{version}]'", file=sys.stderr)
+                return 1
+            sys.stdout.buffer.write((notes + "\n").encode("utf-8"))  # bytes: a Windows console code page must not decide what the notes hold
+            return 0
         if args.check:
             errors = check_all(version)
             if errors:

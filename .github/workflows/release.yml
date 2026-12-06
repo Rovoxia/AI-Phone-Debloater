@@ -52,4 +52,6 @@ jobs:
           fi
           PRERELEASE=()
           [[ "${VERSION%%+*}" == *-* ]] && PRERELEASE=(--prerelease)
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes "${PRERELEASE[@]}"
+          # The notes are this version's section of CHANGELOG.md. The step fails when that section lists no entry.
+          python3 cli/sync_version.py --release-notes > "$RUNNER_TEMP/release-notes.md"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" "${PRERELEASE[@]}"
