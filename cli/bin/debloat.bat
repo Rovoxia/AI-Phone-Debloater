@@ -37,10 +37,26 @@ if not defined PY (
         )
     )
 )
-:: If Python is not found, offer to install it via PowerShell.
-:: The answer defaults to Y: set /p keeps the value at Enter and at end of input, so a run without a console installs.
+
+:: Two moments need a person at the keyboard: the question before a Python install, and the "pause" at the end,
+:: which keeps the window of a double click open. In front of each the launcher finds out whether standard input
+:: is the console: find_console at the end of this file. A pipe, a file and NUL are not: a question there waits
+:: without end for an answer, or gets none. No other start makes the check: it costs a start of PowerShell.
+set "CONSOLE="
+if not defined PY call :find_console
+
+:: If Python is not found, offer to install it via PowerShell. The launcher asks first, and only at the console.
+:: Without a console it says how to go on and ends at once. No "pause" there: it would wait for a key.
+:: At the console the answer defaults to Y: set /p keeps the value at Enter. It keeps it at the end of the input
+:: too, so a question asked where the input is not the console would install without a yes.
 if not defined PY (
     echo [INFO] Python 3.11 or newer was not found.
+    if not defined CONSOLE (
+        echo [ERROR] This launcher asks before it installs Python, and it found no console to ask at. Nothing was installed.
+        echo [INFO] Install Python 3.11 or newer from https://www.python.org/downloads/ and start the tool again.
+        echo [INFO] Or start this launcher in a Command Prompt or PowerShell window. There it asks before it installs Python.
+        exit /b 1
+    )
     echo [INFO] This launcher can download the Python 3.12.7 installer from python.org and run it.
     echo [INFO] The installer puts Python into your user profile and adds it to your PATH. Windows may ask for permission.
     set "INSTALL_PY=Y"
@@ -87,7 +103,8 @@ echo [OK] Python runtime: %PY%
 :: command needs adb and no working adb is found. A value the user has set is kept: 0 forbids the download.
 if not defined AI_PHONE_DEBLOATER_FETCH_ADB set "AI_PHONE_DEBLOATER_FETCH_ADB=1"
 
-:: Launch debloat engine: all arguments pass straight through, none means --interactive.
+:: Launch debloat engine: all arguments pass straight through. None means the menu: at a console the engine opens
+:: it by itself. Elsewhere it names the commands that need no terminal and ends with exit code 2, wrong usage.
 :: The call stays outside ( ) blocks so an argument containing ")" cannot end one.
 :: The engine starts in the folder the user called from, so a relative path in an argument (--packages-from,
 :: --report-json, --export-ai) means the file there. NoDefaultCurrentDirectoryInExePath: cmd must not take a
@@ -95,15 +112,27 @@ if not defined AI_PHONE_DEBLOATER_FETCH_ADB set "AI_PHONE_DEBLOATER_FETCH_ADB=1"
 echo Launching debloat engine...
 echo.
 set "ENGINE_ARGS=%*"
-set "DEFAULT_ARG="
-if not defined ENGINE_ARGS set "DEFAULT_ARG=--interactive"
 popd
 set "NoDefaultCurrentDirectoryInExePath=1"
-"%PY%" "%CLI_DIR%\src\debloat_engine.py" %* %DEFAULT_ARG%
+"%PY%" "%CLI_DIR%\src\debloat_engine.py" %*
 set "RC=%ERRORLEVEL%"
 echo.
 echo ========================================================
 echo Debloat engine finished.
 echo ========================================================
-if not defined ENGINE_ARGS pause
+:: After a start without arguments the window of a double click stays open until its last lines are read: "pause".
+:: Only at the console: elsewhere "pause" can wait without end for a key.
+if defined ENGINE_ARGS exit /b %RC%
+if not defined CONSOLE call :find_console
+if defined CONSOLE pause
 exit /b %RC%
+
+:: Sets CONSOLE when standard input is the console, and only then. When PowerShell cannot be started or fails,
+:: CONSOLE stays unset: nothing is asked and nothing is installed. The install needs PowerShell too.
+:: "type nul >CON" comes first: it fails when cmd.exe itself has no console, as after a detached start. PowerShell
+:: gets a new console of its own there, and its answer could be about that one, not about the input of the launcher.
+:: -InputFormat None: PowerShell itself must not read the input. Without it PowerShell can wait for the end of a pipe.
+:find_console
+set "CONSOLE="
+(type nul >CON) 2>nul && powershell -NoProfile -InputFormat None -Command "exit [int]([Console]::IsInputRedirected -ne $false)" >nul 2>&1 && set "CONSOLE=1"
+exit /b 0
