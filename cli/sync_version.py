@@ -124,13 +124,18 @@ def supported_rows(version: str) -> list[str]:
     return [f"{line}.x", f"< {line}"]
 
 
+def written_rows(version: str) -> str:
+    """The two rows as the sync writes them: the names padded, so that the columns of the table keep their width."""
+    supported, older = supported_rows(version)
+    return f"| {supported:<7} | :white_check_mark: |\n| {older:<7} | :x: |"
+
+
 def sync_security_md(version: str) -> bool:
     if not SECURITY_FILE.is_file():
         return False
     try:
         content = SECURITY_FILE.read_text(encoding="utf-8")
-        supported, older = supported_rows(version)
-        updated = SUPPORTED_ROWS.sub(f"| {supported:<7} | :white_check_mark: |\n| {older:<7} | :x: |", content)
+        updated = SUPPORTED_ROWS.sub(written_rows(version), content)
         if updated != content:
             SECURITY_FILE.write_text(updated, encoding="utf-8", newline="\n")
             print(f"[sync] Updated {SECURITY_FILE.relative_to(REPO_ROOT)} -> {version}")
@@ -197,9 +202,10 @@ def check_all(version: str | None = None) -> list[str]:
             match = SUPPORTED_ROWS.search(SECURITY_FILE.read_text(encoding="utf-8"))
             expected = supported_rows(version)
             if not match:  # a third row, another form of a line, no table: sync_security_md() writes nothing there
+                first, second = written_rows(version).split("\n")
                 errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)}: the version table is not the two rows that the sync writes "
-                              f"('| {expected[0]} | :white_check_mark: |' and '| {expected[1]} | :x: |' right under the line "
-                              f"of dashes, and no row after them). Bring it to that form {BY_HAND}")
+                              f"('{first}' and '{second}' right under the line of dashes, and no row after them). "
+                              f"Bring it to that form {BY_HAND}")
             elif list(match.groups()) != expected:
                 errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)} has version rows {list(match.groups())}, expected {expected}")
         except OSError as e:

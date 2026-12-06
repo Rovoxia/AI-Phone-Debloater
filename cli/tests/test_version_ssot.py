@@ -141,8 +141,9 @@ SECURITY_TEXT = (
     "| Version | Supported |\n|---------|-----------|\n" + SECURITY_ROWS + "\n## Reporting a Vulnerability\n"
 )
 # What --check says of a table that the sync cannot write into, and its last line when the sync can repair something.
-NOT_THE_TABLE = ("SECURITY.md: the version table is not the two rows that the sync writes ('| 1.4.x | :white_check_mark: |' and "
-                 "'| < 1.4 | :x: |' right under the line of dashes, and no row after them). Bring it to that form by hand: the sync does not")
+# It quotes the rows as the sync pads them: copied from the message, they are the rows that the sync would write.
+NOT_THE_TABLE = ("SECURITY.md: the version table is not the two rows that the sync writes ('| 1.4.x   | :white_check_mark: |' and "
+                 "'| < 1.4   | :x: |' right under the line of dashes, and no row after them). Bring it to that form by hand: the sync does not")
 SYNC_HINT = "Run 'python cli/sync_version.py' to synchronize."
 
 
