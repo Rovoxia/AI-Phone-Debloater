@@ -803,13 +803,18 @@ class DebloatEngine:
         self.logger.error(f"Pairing failed: {msg}")
         return False
 
-    def connect(self):
+    def connect(self, dev=None):
+        """Make a phone the phone of the run: `dev` when a connection flow of this run chose it, else the one that is found.
+
+        A chosen phone is not searched for again. The search goes by the serial of the phone before, and it takes a
+        serial without a colon for a phone on USB: adb lists a phone that was paired by QR code under such a name.
+        """
         self.logger.header("ADB Discovery & Device Detection")
         self._connected = False
         self._rules_loaded = False
+        self.last_scan = None  # of the phone before
 
-        dev = None
-        if self.adb.serial:
+        if not dev and self.adb.serial:
             target = self.adb.serial
             with Progress(self.logger, f"Connecting to specified device {target}"):
                 try:
@@ -819,7 +824,7 @@ class DebloatEngine:
                         dev = self.connection_mgr.connect_usb(serial=target, timeout=self.timeout)
                 except Exception as exc:
                     raise AdbError(f"Failed to connect to specified device '{target}': {exc}") from exc
-        else:
+        elif not dev:
             # Centralized auto-detection priority:
             with Progress(self.logger, "Searching for connected ADB devices"):
                 attached = self.connection_mgr.get_attached_devices()
@@ -860,14 +865,17 @@ class DebloatEngine:
                     if not dev:
                         raise AdbError("No device connected. Operation cancelled.")
                 else:
-                    # Non-interactive fallback: attempt to reconnect remembered device
-                    remembered = self.connection_mgr.reconnect_remembered(timeout=10.0)
-                    if remembered and remembered.is_authorized():
-                        dev = remembered
-                    else:
-                        raise AdbError(
-                            "No ADB devices found. Connect via USB (with USB debugging enabled) or Wi-Fi (--wireless IP:Port)."
-                        )
+                    # Nobody named or chose a phone in this run, so the run connects to none by itself:
+                    # the phone that was used last over Wi-Fi is only named. The file's words are filtered.
+                    last = self.connection_mgr.last_wifi_phone()
+                    if last:
+                        name, address = last
+                        raise AdbError(_safe(
+                            f"No ADB devices found. The last phone used over Wi-Fi was {name} at {address}: "
+                            f"pass --wireless {address} to connect to it. Or connect a phone by USB (with USB debugging enabled)."))
+                    raise AdbError(
+                        "No ADB devices found. Connect via USB (with USB debugging enabled) or Wi-Fi (--wireless IP:Port)."
+                    )
 
         if not dev or not dev.is_authorized():
             raise AdbError(
@@ -893,17 +901,25 @@ class DebloatEngine:
         self._connected = True
         self.logger.ok(f"Connected: {self.device.summary()}")
 
-    def switch_transport(self, target_transport: str):
-        """Switch active connection between USB and Wi-Fi."""
+    def switch_transport(self, target_transport: str, address=None):
+        """Switch active connection between USB and Wi-Fi. `address`: the phone that the run named with --wireless."""
+        if self.dry_run:  # the switch to Wi-Fi restarts adbd on the phone ("adb tcpip")
+            raise DebloatError("--dry-run changes nothing on the phone, so the connection is not switched.")
+        if address is not None: self.connect_wireless(address)  # else "adb tcpip" could go to another phone, one on the cable
         self.ensure_connected()
         with Progress(self.logger, f"Switching connection transport to {target_transport}"):
             new_dev = self.connection_mgr.switch_transport(target_transport)
         tcpip_sent = target_transport == "wireless" and new_dev.serial != self.adb.serial  # not for a phone that was on Wi-Fi already
+        # Port 5555 is the one that "adb tcpip" opens. Wireless debugging of Android 11+ has a port of its own, and its own switch on the phone.
+        tcpip_left = target_transport == "usb" and self.adb.serial.endswith(":5555")
         self.adb.serial = new_dev.serial
         self.device.serial = new_dev.serial
         self.device.state = new_dev.state
         self.logger.ok(f"Transport switched to {target_transport}: {new_dev.serial}")
         if tcpip_sent: self.logger.warning("The phone accepts adb over Wi-Fi on TCP port 5555 until it restarts.")
+        if tcpip_left:  # adb lists the phone twice now, so the command names the serial it has on the cable
+            self.logger.warning(f'The phone still accepts adb on TCP port 5555 until it restarts. "adb -s {new_dev.serial} usb" '
+                                "or a restart of the phone ends that.")
         return new_dev
 
     def load_rules(self, manufacturer=None):
@@ -1616,9 +1632,9 @@ class DebloatEngine:
         self._menu_reconnect(self.connection_ui.connection_wizard())
 
     def _menu_reconnect(self, device):
-        """A connection flow chose a device: read it and its rules again."""
+        """A connection flow chose a device: it is the phone of the run from here on, with the rules of its brand."""
         if device:
-            self._connected = False
+            self.connect(device)
             self.ensure_ready()
 
     @staticmethod
@@ -1763,8 +1779,7 @@ def run(args, logger, exports, state):
         if not engine.connection_ui.handle_qr_flow(): raise DebloatError("QR pairing did not connect a phone.")
         return 0
     if args.switch_transport:
-        engine.ensure_connected()
-        engine.switch_transport(args.switch_transport)
+        engine.switch_transport(args.switch_transport, args.wireless)  # it connects first, unless a dry run refuses the switch
         return 0
     # An export without a path goes to the tool's own folder: found out now, as for a path that the command line names.
     if True in (args.export_json, args.export_csv, args.export_ai): engine.snapshot_mgr.check_folder()

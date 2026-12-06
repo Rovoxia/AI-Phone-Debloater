@@ -90,26 +90,20 @@ class WirelessConnectionHandler:
         logger.info(f"Pairing with {endpoint} failed: {error_msg}")  # the caller reports it
         return False, error_msg
 
-    def enable_tcpip(self, port: int = 5555, serial: str | None = None) -> bool:
+    def enable_tcpip(self, port: int = 5555, serial: str | None = None) -> tuple[bool, str]:
         """
         Restart adbd on the target device listening on TCP/IP on the specified port.
         Used when transitioning from USB to Wi-Fi.
+        Returns (adb's exit code was 0, what adb said). The text is one line without control
+        characters: adb passes on what the phone answers.
         """
         if not (1 <= port <= 65535):
             raise SecurityValidationError(f"Invalid port: {port}")
 
         logger.info(f"Switching device {serial or 'default'} to TCP/IP port {port}...")
         rc, out, err = self.adb.run_adb(["tcpip", str(port)], serial=serial, timeout=15.0)
-        return rc == 0 and ("restarting in tcp mode" in (out + err).lower() or rc == 0)
-
-    def disable_tcpip(self, serial: str | None = None) -> bool:
-        """
-        Restart adbd on the target device listening on USB only (`adb usb`): the end of what
-        `adb tcpip` started. True only when adb says that the restart is under way.
-        """
-        logger.info(f"Switching device {serial or 'default'} back to USB mode...")
-        rc, out, err = self.adb.run_adb(["usb"], serial=serial, timeout=15.0)
-        return rc == 0 and "restarting in usb mode" in (out + err).lower()
+        said = " ".join((err.strip() or out.strip() or f"exit code {rc}").split())
+        return rc == 0, "".join(ch if ch.isprintable() else "?" for ch in said)
 
     def verify_and_get_info(self, endpoint: str) -> DeviceInfo:
         """

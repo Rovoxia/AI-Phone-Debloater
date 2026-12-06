@@ -20,6 +20,7 @@ from .exceptions import (
     ConnectionError,
     DeviceNotFoundError,
     DeviceUnauthorizedError,
+    DiscoveryError,
     OperationCancelledError,
     PairingError,
 )
@@ -89,6 +90,11 @@ def ask(prompt: str) -> str:
         return input(prompt)
     except (EOFError, KeyboardInterrupt):
         raise OperationCancelledError("User cancelled input.") from None
+
+
+def _safe(text: object) -> str:
+    """The text with control characters replaced: the words of the list of known phones cannot drive the terminal."""
+    return "".join(ch if ch.isprintable() else "?" for ch in str(text))
 
 
 class ConnectionUI:
@@ -231,6 +237,13 @@ class ConnectionUI:
         """Execute Wireless QR code pairing step progress."""
         print(f"\n  {cyan('[1/5]')} Initializing ADB and mDNS services...")
         self.mgr.initialize()
+        # The phone that scans the code announces itself over mDNS. Without it the wait below could only run out.
+        if not self.mgr.mdns.check_mdns():
+            raise DiscoveryError(
+                "adb reports no running mDNS service. The QR code cannot work without it. "
+                "Pair with the 6-digit code instead (menu option w, then 3), "
+                "or pass --wireless IP:PORT for a phone that is already paired."
+            )
 
         print(f"  {cyan('[2/5]')} Preparing Android Wireless Debugging QR code...")
         session, qr_code_str = self.mgr.start_qr_pairing(timeout=120.0)
@@ -270,6 +283,7 @@ class ConnectionUI:
             return None
 
         print(f"  {cyan('[3/5]')} Waiting for phone to scan QR code...")
+        before = self.mgr.active_device
         try:
             device = self.mgr.execute_qr_pairing_wait(
                 session, timeout=120.0, progress_cb=on_progress, port_prompt_cb=on_port_prompt
@@ -281,6 +295,10 @@ class ConnectionUI:
             return device
         except KeyboardInterrupt:
             self.mgr.cancel_qr_pairing()
+            # Ctrl+C can come after the manager took the paired phone. The caller hears "cancelled" and keeps
+            # its phone, so the manager keeps it too: the check before a change reads the manager's phone.
+            if self.mgr.active_device is not before:
+                self.mgr.set_active_device(before)
             print()
             raise OperationCancelledError("QR pairing cancelled by user.")
         finally:
@@ -365,25 +383,30 @@ class ConnectionUI:
         for idx, d in enumerate(devices, 1):
             transport_str = f"last seen via {d.last_transport}"
             endpoint_str = f" @ {d.last_endpoint}" if d.last_endpoint else ""
-            print(f"  [{idx}] {bold(d.friendly_name)} ({d.manufacturer} {d.model}) — {transport_str}{endpoint_str}")
+            print(f"  [{idx}] {bold(_safe(d.friendly_name))} " + _safe(f"({d.manufacturer} {d.model}) — {transport_str}{endpoint_str}"))
 
         sel = ask("\nSelect device number to reconnect (or Enter for most recent): ").strip()
         target = None
         if not sel:
-            target = max(devices, key=lambda d: d.last_connected)
+            target = max(devices, key=lambda d: str(d.last_connected))  # str(): a date that was edited by hand can be no text
         elif sel.isdigit() and 1 <= int(sel) <= len(devices):
             target = devices[int(sel) - 1]
 
         if not target:
             return None
 
-        print(cyan(f"Attempting to rediscover and connect to {target.friendly_name}..."))
-        dev = self.mgr.reconnect_remembered(physical_id=target.physical_id)
+        name = _safe(target.friendly_name)
+        dev = None
+        # An entry without an id (a file edited by hand) is not tried: the manager would take the phone that was
+        # connected last in its place, and no phone at the entry's address could be checked against it.
+        if target.physical_id:
+            print(cyan(f"Attempting to rediscover and connect to {name}..."))
+            dev = self.mgr.reconnect_remembered(physical_id=target.physical_id)
         if dev:
             self.print_connected_device_banner(dev)
             return dev
 
-        print(yellow(f"Could not reconnect to {target.friendly_name}. Please reconnect via USB or Wi-Fi QR."))
+        print(yellow(f"Could not reconnect to {name}. Please reconnect via USB or Wi-Fi QR."))
         return None
 
     def handle_diagnostics_flow(self) -> None:

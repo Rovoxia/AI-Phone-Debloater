@@ -7,10 +7,13 @@ stands in for it: every command line is recorded and answered as adb and a phone
 
 import io
 import itertools
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -42,12 +45,16 @@ MDNS_OFF = (0, "ERROR: mdns discovery disabled\n", "")  # exit code 0, like the 
 ADB_SAYS = {
     "version": (0, "Android Debug Bridge version 1.0.41\nVersion 35.0.2-12147458\n", ""),
     "tcpip 5555": (0, "restarting in TCP mode port: 5555\n", ""),
-    "usb": (0, "restarting in USB mode\n", ""),
     "mdns check": MDNS_UP,
     "mdns services": (0, "List of discovered mdns services\n", ""),
 }
 PROPS = {"ro.product.manufacturer": "Google", "ro.product.model": "Pixel 8",
          "ro.build.version.release": "14", "ro.build.version.sdk": "34"}
+# Two entries of the list of known phones (known_devices.json), as the tool writes them: the Pixel last on Wi-Fi, the moto g before it on USB.
+KNOWN_ON_WIFI = {"physical_id": "R58M12ABCDE", "friendly_name": "Google Pixel 8", "manufacturer": "Google", "model": "Pixel 8",
+                 "last_transport": "wireless", "last_endpoint": "192.168.1.20:5555", "last_connected": "2026-12-01T10:00:00+00:00"}
+KNOWN_ON_USB = {"physical_id": "ZY22ABCDEF", "friendly_name": "motorola moto g", "manufacturer": "motorola", "model": "moto g",
+                "last_transport": "usb", "last_endpoint": "", "last_connected": "2026-11-01T10:00:00+00:00"}
 
 
 class ConnectionCase(unittest.TestCase):
@@ -60,6 +67,7 @@ class ConnectionCase(unittest.TestCase):
         self.adb_file.chmod(0o755)
         self.devices = [PIXEL]             # the lines of `adb devices -l`
         self.hardware: dict[str, str] = {}  # adb serial -> ro.serialno, where the two differ (a phone on Wi-Fi)
+        self.props: dict[str, dict[str, str]] = {}  # adb serial -> the properties in which that phone differs from PROPS
         self.answers: dict = {}             # command without "-s SERIAL" -> (rc, stdout, stderr) or an exception to raise
         self.commands: list[str] = []       # every adb command line, without the path of adb
         self.probes: list[str] = []         # the addresses a TCP probe was asked to open
@@ -108,11 +116,16 @@ class ConnectionCase(unittest.TestCase):
             return (0, "device\n", "") if ready else (1, "", f"error: device '{serial}' not found\n")
         if bare.startswith("shell getprop "):
             prop = bare.split()[-1]
-            return 0, (self.hardware.get(serial, serial) if prop == "ro.serialno" else PROPS.get(prop, "")) + "\n", ""
+            props = {**PROPS, **self.props.get(serial, {})}
+            return 0, (self.hardware.get(serial, serial) if prop == "ro.serialno" else props.get(prop, "")) + "\n", ""
         if bare.startswith("connect "):  # the phone answers there, and adb lists it from now on
             endpoint = bare.split()[1]
             self.devices.append(f"{endpoint}      device product:shiba model:Pixel_8 device:shiba transport_id:6")
             return 0, f"connected to {endpoint}\n", ""
+        if bare.startswith("disconnect "):  # adb lists that phone no longer
+            endpoint = bare.split()[1]
+            self.devices = [line for line in self.devices if line.split()[0] != endpoint]
+            return 0, f"disconnected {endpoint}\n", ""
         return ADB_SAYS.get(bare, (0, "", ""))
 
     def fake_probe(self, ip, port, _timeout):
@@ -234,107 +247,161 @@ class TestDeviceStates(ConnectionCase):
 
 
 class TestSwitchToWifi(ConnectionCase):
-    """K2: a switch to Wi-Fi that fails takes `adb tcpip 5555` back, and both outcomes say how the phone is left."""
+    """K2, D1: the phone's Wi-Fi address is found before `adb tcpip 5555` is sent, and `adb usb` is never sent.
+    A switch that fails after `adb tcpip` says how the phone is left."""
 
     ROUTE = (0, "192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.20\n", "")
     NO_ADDRESS = "Could not automatically detect the phone's Wi-Fi IP address. Check Wi-Fi settings on the phone or use mDNS discovery."
-    USB_AGAIN = "The phone is back in USB mode."
-    STILL_TCP = ('The phone could not be put back in USB mode: it accepts adb on TCP port 5555 until it restarts. '
-                 '"adb usb" or a restart of the phone ends that.')
+    TCP_OPEN = 'The phone accepts adb on TCP port 5555 until it restarts. "adb usb" or a restart of the phone ends that.'
+    TCP_MAYBE_OPEN = TCP_OPEN.replace("accepts", "may accept")
+    REFUSED = (0, "failed to connect to '192.168.1.20:5555': Connection refused\n", "")
+    ROUTES, DHCP = "-s R58M12ABCDE shell ip route", "-s R58M12ABCDE shell getprop dhcp.wlan0.ipaddress"
+    TCPIP, CONNECT = "-s R58M12ABCDE tcpip 5555", "connect 192.168.1.20:5555"
 
     def setUp(self):
         super().setUp()
         self.hardware["192.168.1.20:5555"] = "R58M12ABCDE"  # the same phone, reached over Wi-Fi
 
+    def run_main(self, *argv, **kwargs):
+        result = super().run_main(*argv, **kwargs)
+        self.assertEqual([c for c in self.commands if c.endswith(" usb")], [])  # whatever becomes of a switch: never `adb usb`
+        return result
+
     def switch_commands(self):
-        """The adb commands from `tcpip` on, in the order they were sent."""
-        return self.commands[self.commands.index("-s R58M12ABCDE tcpip 5555"):]
+        """The adb commands of the switch in the order they were sent: all that follow the connection to the phone on the cable."""
+        return self.commands[self.commands.index("-s R58M12ABCDE shell getprop ro.serialno") + 1:]
 
-    def test_a_failed_switch_puts_the_phone_back_in_usb_mode_and_says_so(self):
-        code, _out, err = self.run_main("--switch-transport", "wireless")  # this phone reports no Wi-Fi address
-        self.assertEqual(code, 1)
-        self.assertEqual(self.switch_commands(), [
-            "-s R58M12ABCDE tcpip 5555", "-s R58M12ABCDE shell ip route",
-            "-s R58M12ABCDE shell getprop dhcp.wlan0.ipaddress", "mdns services", "-s R58M12ABCDE usb"])
-        self.assertEqual(err, f"  [ERR] {self.NO_ADDRESS} {self.USB_AGAIN}\n")
-
-    def test_when_usb_mode_cannot_be_restored_the_error_says_that_tcp_stays_open(self):
-        self.answers["shell ip route"] = self.ROUTE
-        self.answers["connect 192.168.1.20:5555"] = (0, "failed to connect to '192.168.1.20:5555': Connection refused\n", "")
-        self.answers["usb"] = (1, "", "error: device 'R58M12ABCDE' not found\n")
-        code, _out, err = self.run_main("--switch-transport", "wireless")
-        self.assertEqual(code, 1)
-        self.assertEqual(self.switch_commands(), [
-            "-s R58M12ABCDE tcpip 5555", "-s R58M12ABCDE shell ip route", "connect 192.168.1.20:5555", "-s R58M12ABCDE usb"])
-        self.assertEqual(err, "  [ERR] Wireless connection failed: failed to connect to '192.168.1.20:5555': Connection refused. "
-                              f"{self.STILL_TCP}\n")
-
-    def test_a_phone_that_did_not_take_tcpip_is_not_sent_usb_and_the_error_claims_nothing(self):
-        self.answers["tcpip 5555"] = (1, "", "error: device 'R58M12ABCDE' not found\n")
-        code, _out, err = self.run_main("--switch-transport", "wireless")
-        self.assertEqual(code, 1)
-        self.assertEqual([c for c in self.commands if c.endswith(" usb")], [])
-        self.assertEqual(err, f"  [ERR] {self.NO_ADDRESS}\n")
-
-    def test_a_tcpip_command_that_adb_did_not_answer_is_taken_back_too(self):
-        self.answers["tcpip 5555"] = subprocess.TimeoutExpired(["adb", "tcpip", "5555"], 15)  # the phone may have taken it
-        for usb, note in ((ADB_SAYS["usb"], self.USB_AGAIN),
-                          ((1, "", "error: closed\n"), self.STILL_TCP.replace("it accepts", "it may accept"))):
+    def test_a_phone_that_gives_no_wifi_address_is_not_sent_tcpip(self):
+        # adb's mDNS list names the phone all the while: the address is not taken from there.
+        self.answers["mdns services"] = (0, "List of discovered mdns services\nadb-R58M12ABCDE-a1b2c3\t_adb._tcp\t192.168.1.20:5555\n", "")
+        # No address at all; one that `adb connect` does not take; one of IPv6, which the port cannot be added to;
+        # a name, which adb would look up and connect to on the phone's word.
+        for route, asked in (("", [self.ROUTES, self.DHCP]), ("192.168.1.0/24 dev wlan0 src 192.168.1.20;reboot\n", [self.ROUTES]),
+                             ("fe80::/64 dev wlan0 src fe80::1\n", [self.ROUTES]), ("192.168.1.0/24 dev wlan0 src wifi.example\n", [self.ROUTES])):
             self.commands.clear()
-            self.answers["usb"] = usb
+            self.answers["shell ip route"] = (0, route, "")
             code, _out, err = self.run_main("--switch-transport", "wireless")
-            self.assertEqual(code, 1)
-            self.assertEqual(self.switch_commands(), ["-s R58M12ABCDE tcpip 5555", "-s R58M12ABCDE usb"])
-            self.assertTrue(err.startswith("  [ERR] command timed out after 15.0s: "), err)
-            self.assertTrue(err.endswith(f" -s R58M12ABCDE tcpip 5555. {note}\n"), err)
+            self.assertEqual((code, err), (1, f"  [ERR] {self.NO_ADDRESS}\n"), route)  # no word about TCP port 5555
+            self.assertEqual(self.switch_commands(), asked, route)
 
-    def test_a_clean_up_that_fails_never_replaces_the_error_of_the_switch(self):
-        for failure in (subprocess.TimeoutExpired(["adb", "usb"], 15), OSError("adb is gone"), KeyboardInterrupt(),
-                        (0, "error: closed\n", "")):  # exit code 0, but adb does not say that the phone restarts
-            self.answers["usb"] = failure
+    def test_tcpip_that_adb_refuses_is_an_error_of_its_own_and_nothing_follows_it(self):
+        self.answers["shell ip route"] = self.ROUTE
+        for refusal, said in (((1, "", "error: device 'R58M12ABCDE' not found\n"), "error: device 'R58M12ABCDE' not found"),
+                              ((1, "error: \x1b[2Jclosed\nsecond line\n", ""), "error: ?[2Jclosed second line"),  # one line, no control character
+                              ((1, "* daemon started successfully\n", "error: closed\n"), "error: closed"),  # the error, not the other output
+                              ((255, "", ""), "exit code 255")):
+            self.commands.clear()
+            self.answers["tcpip 5555"] = refusal
             code, _out, err = self.run_main("--switch-transport", "wireless")
-            self.assertEqual((code, err), (1, f"  [ERR] {self.NO_ADDRESS} {self.STILL_TCP}\n"), failure)
+            self.assertEqual((code, err), (1, f'  [ERR] "adb tcpip 5555" failed: {said}\n'), refusal)  # no word about the port either
+            self.assertEqual(self.switch_commands(), [self.ROUTES, self.TCPIP], refusal)
 
-    def test_another_phone_at_the_wifi_address_is_refused_and_usb_mode_restored(self):
+    def test_a_connect_that_is_refused_leaves_tcp_open_and_the_error_says_so(self):
+        self.answers.update({"shell ip route": self.ROUTE, self.CONNECT: self.REFUSED})
+        code, _out, err = self.run_main("--switch-transport", "wireless")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.switch_commands(), [self.ROUTES, self.TCPIP, self.CONNECT])
+        self.assertEqual(err, "  [ERR] Wireless connection failed: failed to connect to '192.168.1.20:5555': Connection refused. "
+                              f"{self.TCP_OPEN}\n")
+
+    def test_another_phone_at_the_wifi_address_is_refused_and_disconnected(self):
         self.answers["shell ip route"] = self.ROUTE
         self.hardware["192.168.1.20:5555"] = "SOMEONE_ELSES"
         code, _out, err = self.run_main("--switch-transport", "wireless")
         self.assertEqual(code, 1)
-        self.assertEqual(self.switch_commands()[-2:], ["disconnect 192.168.1.20:5555", "-s R58M12ABCDE usb"])
-        self.assertEqual(err, f"  [ERR] Safety check failed: The wireless device does not match the USB phone! {self.USB_AGAIN}\n")
+        sent = self.switch_commands()
+        self.assertEqual((sent[:3], sent[-1]), ([self.ROUTES, self.TCPIP, self.CONNECT], "disconnect 192.168.1.20:5555"))
+        self.assertEqual(err, f"  [ERR] Safety check failed: The wireless device does not match the USB phone! {self.TCP_OPEN}\n")
 
-    def test_ctrl_c_during_the_switch_restores_usb_mode_too(self):
-        for interrupted in ("tcpip 5555", "connect 192.168.1.20:5555"):  # inside `adb tcpip`, the phone may have taken it
-            self.answers = {"shell ip route": self.ROUTE, interrupted: KeyboardInterrupt()}
-            with self.assertLogs("rovoxia.connection.manager", "WARNING") as logs:
-                code, _out, _err = self.run_main("--switch-transport", "wireless")
-            self.assertEqual(code, 130, interrupted)
-            self.assertEqual(self.commands[-1], "-s R58M12ABCDE usb", interrupted)
-            self.assertEqual(logs.output, [f"WARNING:rovoxia.connection.manager:{self.USB_AGAIN}"], interrupted)
+    def test_a_tcpip_command_that_adb_did_not_answer_may_have_reached_the_phone(self):
+        self.answers.update({"shell ip route": self.ROUTE, "tcpip 5555": subprocess.TimeoutExpired(["adb", "tcpip", "5555"], 15)})
+        code, _out, err = self.run_main("--switch-transport", "wireless")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.switch_commands(), [self.ROUTES, self.TCPIP])
+        self.assertTrue(err.startswith("  [ERR] command timed out after 15.0s: "), err)
+        self.assertTrue(err.endswith(f" -s R58M12ABCDE tcpip 5555. {self.TCP_MAYBE_OPEN}\n"), err)
+
+    def test_ctrl_c_during_the_switch_still_says_how_the_phone_is_left(self):
+        # Inside `adb tcpip` the phone may have taken the command. Before it, nothing was sent that changes the phone.
+        for interrupted, note in ((self.ROUTES, ""), (self.TCPIP, self.TCP_MAYBE_OPEN + "\n"), (self.CONNECT, self.TCP_OPEN + "\n")):
+            self.answers = {"shell ip route": self.ROUTE, interrupted.removeprefix("-s R58M12ABCDE "): KeyboardInterrupt()}
+            code, _out, err = self.run_main("--switch-transport", "wireless")
+            self.assertEqual((code, self.commands[-1]), (130, interrupted))
+            self.assertEqual(err, note + "\n", interrupted)  # the sentence has no error to ride on: it is logged, and that goes to stderr
 
     def test_a_switch_that_works_says_how_long_the_phone_stays_open_on_wifi(self):
+        # The address comes from the routes or, when they name none, from the property of the DHCP client.
+        for answers, asked in (({"shell ip route": self.ROUTE}, [self.ROUTES]),
+                               ({"shell getprop dhcp.wlan0.ipaddress": (0, "192.168.1.20\n", "")}, [self.ROUTES, self.DHCP])):
+            self.commands.clear()
+            self.devices, self.answers = [PIXEL], answers
+            code, out, err = self.run_main("--switch-transport", "wireless")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(self.switch_commands()[:len(asked) + 3], [*asked, self.TCPIP, self.CONNECT, "-s 192.168.1.20:5555 get-state"])
+            self.assertTrue(out.endswith("  [OK] Transport switched to wireless: 192.168.1.20:5555\n"
+                                         "  [WARN] The phone accepts adb over Wi-Fi on TCP port 5555 until it restarts.\n"), out)
+
+    def test_the_phone_gets_a_moment_to_restart_adbd_before_the_connect(self):
         self.answers["shell ip route"] = self.ROUTE
+        waited = []
+        time.sleep.side_effect = waited.append  # the wait of the tool: no time passes here
+        answer = self.phone
+
+        def restarting_phone(serial, bare):  # adbd restarts after `adb tcpip`: a connect that comes at once is refused
+            if bare == "tcpip 5555":
+                waited.clear()
+            return self.REFUSED if bare == self.CONNECT and not waited else answer(serial, bare)
+
+        self.phone = restarting_phone
         code, out, err = self.run_main("--switch-transport", "wireless")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(self.switch_commands()[:3], [
-            "-s R58M12ABCDE tcpip 5555", "-s R58M12ABCDE shell ip route", "connect 192.168.1.20:5555"])
-        self.assertEqual([c for c in self.commands if c.endswith(" usb")], [])
-        self.assertTrue(out.endswith("  [OK] Transport switched to wireless: 192.168.1.20:5555\n"
-                                     "  [WARN] The phone accepts adb over Wi-Fi on TCP port 5555 until it restarts.\n"), out)
+        self.assertIn("  [OK] Transport switched to wireless: 192.168.1.20:5555\n", out)
 
     def test_a_phone_that_is_on_wifi_already_gets_no_tcpip_and_no_such_line(self):
-        self.devices = ["192.168.1.20:41234     device product:shiba model:Pixel_8 device:shiba transport_id:6"]
-        code, out, err = self.run_main("--switch-transport", "wireless")
+        for port in ("41234", "5555"):  # Wireless debugging, and a phone that an earlier `adb tcpip 5555` left on Wi-Fi
+            self.devices = [f"192.168.1.20:{port}     device product:shiba model:Pixel_8 device:shiba transport_id:6"]
+            code, out, err = self.run_main("--switch-transport", "wireless")
+            self.assertEqual((code, err), (0, ""), port)
+            self.assertEqual([c for c in self.commands if "tcpip" in c], [], port)
+            self.assertNotIn("TCP port 5555", out, port)
+
+    def test_the_phone_that_wireless_names_is_the_phone_that_is_switched(self):
+        # Another phone is on the cable, and it would give an address. The run names the Pixel at its Wi-Fi address.
+        self.devices = [MOTO]
+        self.answers["shell ip route"] = self.ROUTE
+        code, out, err = self.run_main("--wireless", "192.168.1.20:5555", "--switch-transport", "wireless")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual([c for c in self.commands if "tcpip" in c or c.endswith(" usb")], [])
-        self.assertNotIn("TCP port 5555", out)
+        self.assertEqual({c.split()[1] for c in self.commands if c.startswith("-s ")}, {"192.168.1.20:5555"})  # nothing went to the moto g
+        self.assertEqual([c for c in self.commands if "tcpip" in c], [])
+        self.assertTrue(out.endswith("  [OK] Transport switched to wireless: 192.168.1.20:5555\n"), out)
 
     def test_the_menu_reports_a_failed_switch_in_the_same_way(self):
+        self.answers.update({"shell ip route": self.ROUTE, self.CONNECT: self.REFUSED})
         code, out, err = self.run_main(answers=["s", "wireless", "0"])
         self.assertEqual(code, 0)
-        self.assertEqual(self.switch_commands()[-1], "-s R58M12ABCDE usb")
-        self.assertEqual(err, f"  [ERR] {self.NO_ADDRESS} {self.USB_AGAIN}\n")
+        self.assertEqual(self.switch_commands(), [self.ROUTES, self.TCPIP, self.CONNECT])
+        self.assertEqual(err, "  [ERR] Wireless connection failed: failed to connect to '192.168.1.20:5555': Connection refused. "
+                              f"{self.TCP_OPEN}\n")
         self.assertEqual(out.count("0  Exit"), 2)  # the menu came back
+
+    def test_back_on_the_cable_from_port_5555_the_tool_says_that_the_port_stays_open(self):
+        switched = ("  [OK] Transport switched to usb: R58M12ABCDE\n"
+                    '  [WARN] The phone still accepts adb on TCP port 5555 until it restarts. "adb -s R58M12ABCDE usb" or a restart '
+                    "of the phone ends that.\n")
+        # The phone as `adb tcpip 5555` left it, named with --serial or --wireless. The flag, and the menu.
+        for argv, answers in ((("--serial", "192.168.1.20:5555", "--switch-transport", "usb"), ()),
+                              (("--wireless", "192.168.1.20:5555", "--switch-transport", "usb"), ()),
+                              (("--serial", "192.168.1.20:5555"), ("s", "usb", "0"))):
+            self.devices = [PIXEL]
+            code, out, err = self.run_main(*argv, answers=answers)
+            self.assertEqual((code, err), (0, ""), argv)
+            self.assertEqual((out.count(switched), out.count("TCP port 5555")), (1, 1), argv)
+
+    def test_back_on_the_cable_from_another_port_nothing_is_said_about_port_5555(self):
+        self.hardware["192.168.1.20:41234"] = "R58M12ABCDE"  # Wireless debugging: a port of its own, with its own switch on the phone
+        code, out, err = self.run_main("--serial", "192.168.1.20:41234", "--switch-transport", "usb")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("  [OK] Transport switched to usb: R58M12ABCDE\n"), out)
 
 
 class TestNetworkSweep(ConnectionCase):
@@ -476,6 +543,380 @@ class TestConnectionTexts(ConnectionCase):
                      "3. Verify that OEM USB drivers (Google/Samsung/etc.) are installed in Windows Device Manager.\n",
                      "mDNS discovery may be disabled or blocked by Windows Firewall / security software.\n"):
             self.assertIn(hint, out)
+
+
+class TestNoPhoneAndNoTerminal(ConnectionCase):
+    """D2: a run that can ask nobody connects to no phone by itself. The phone that was used last over Wi-Fi is named."""
+
+    NO_PHONE = "  [ERR] No ADB devices found. Connect via USB (with USB debugging enabled) or Wi-Fi (--wireless IP:Port).\n"
+    LAST_PHONE = ("  [ERR] No ADB devices found. The last phone used over Wi-Fi was Google Pixel 8 at 192.168.1.20:5555: "
+                  "pass --wireless 192.168.1.20:5555 to connect to it. Or connect a phone by USB (with USB debugging enabled).\n")
+
+    def setUp(self):
+        super().setUp()
+        self.devices = []                                   # no phone is attached
+        self.hardware["192.168.1.20:5555"] = "R58M12ABCDE"  # the remembered phone would answer at its address
+
+    def known_phones(self, *records):
+        """The list of known phones as earlier runs left it, in the folder that stands in for ~/AiPhoneDebloater."""
+        folder = self.tmp / "registry"
+        folder.mkdir(exist_ok=True)
+        (folder / "known_devices.json").write_text(json.dumps(list(records)), encoding="utf-8")
+
+    def test_the_last_wifi_phone_is_named_and_not_connected_to(self):
+        self.known_phones(KNOWN_ON_USB, KNOWN_ON_WIFI)
+        for argv in (("--scan",), ("--tier", "1", "--yes"), ("--package", "com.example.app", "--action", "uninstall", "--yes"),
+                     ("--switch-transport", "usb")):
+            self.commands.clear()
+            code, _out, err = self.run_main(*argv, tty=False)
+            self.assertEqual((code, err), (1, self.LAST_PHONE), argv)
+            self.assertEqual(self.commands, ["devices -l"], argv)  # the phone was looked for, and nothing else was sent
+
+    def test_no_known_phone_keeps_the_message(self):
+        code, _out, err = self.run_main("--scan", tty=False)
+        self.assertEqual((code, err, self.commands), (1, self.NO_PHONE, ["devices -l"]))
+
+    def test_a_phone_that_was_used_on_the_cable_after_it_is_not_named(self):
+        self.known_phones(KNOWN_ON_WIFI, {**KNOWN_ON_USB, "last_connected": "2026-12-02T10:00:00+00:00"})
+        code, _out, err = self.run_main("--scan", tty=False)
+        self.assertEqual((code, err, self.commands), (1, self.NO_PHONE, ["devices -l"]))
+
+    def test_an_address_that_adb_connect_does_not_take_is_not_named(self):
+        # The first is what the tool itself stores for a phone that adb lists under its mDNS name.
+        for address in ("adb-R58M12ABCDE-a1b2c3._adb-tls-connect._tcp", "192.168.1.20:5555; reboot", "192.168.1.999:5555", "", None, 5555):
+            self.known_phones({**KNOWN_ON_WIFI, "last_endpoint": address})
+            code, _out, err = self.run_main("--scan", tty=False)
+            self.assertEqual((code, err), (1, self.NO_PHONE), address)
+
+    def test_an_address_that_the_wireless_flag_does_not_take_is_not_named(self):
+        # --wireless refuses "%", and it hands an IPv6 address to adb without its brackets.
+        for address in ("[fe80::1%wlan0]:5555", "[fe80::1]:5555", "[::1]:5555"):
+            self.known_phones({**KNOWN_ON_WIFI, "last_endpoint": address})
+            code, _out, err = self.run_main("--scan", tty=False)
+            self.assertEqual((code, err), (1, self.NO_PHONE), address)
+
+    def test_the_address_is_named_as_the_wireless_flag_takes_it(self):
+        for address in (" 192.168.1.20:5555\n", "192.168.1.20"):  # with space around it; without the port, which is 5555 then
+            self.known_phones({**KNOWN_ON_WIFI, "last_endpoint": address})
+            code, _out, err = self.run_main("--scan", tty=False)
+            self.assertEqual((code, err), (1, self.LAST_PHONE), repr(address))
+
+    def test_what_the_file_says_cannot_send_control_characters_to_the_terminal(self):
+        self.known_phones({**KNOWN_ON_WIFI, "friendly_name": "Pixel\x1b[2J\x07 8\nsecond line"})
+        code, _out, err = self.run_main("--scan", tty=False)
+        self.assertEqual((code, err), (1, self.LAST_PHONE.replace("Google Pixel 8", "Pixel?[2J? 8?second line")))
+
+    def test_a_file_that_was_edited_by_hand_ends_the_run_with_the_same_error_line(self):
+        self.known_phones({**KNOWN_ON_WIFI, "friendly_name": 8, "last_connected": None}, {**KNOWN_ON_USB, "last_connected": 20261101})
+        code, _out, err = self.run_main("--scan", tty=False)
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith("  [ERR] No ADB devices found. "), err)
+        self.assertEqual(self.commands, ["devices -l"])
+
+    def test_the_wizards_list_of_known_phones_cannot_send_control_characters_to_the_terminal(self):
+        self.hardware["192.168.1.20:5555"] = "SOMEONE_ELSES"  # another phone answers at the address: the tool says so on stderr
+        self.known_phones({**KNOWN_ON_WIFI, "friendly_name": "Pixel\x1b[2J\x07 8", "manufacturer": "Goo\x1b]0;gle", "model": "Pixel\x9b 8",
+                           "last_transport": "wire\x1b[31mless", "last_endpoint": "192.168.1.20:5555\r"},
+                          {**KNOWN_ON_USB, "friendly_name": 8, "manufacturer": None})  # edited by hand: no text
+        code, out, err = self.run_main("--scan", answers=["4", "1", "0"])  # "Reconnect remembered device", the first one, and out
+        self.assertEqual(code, 1)
+        self.assertIn("\n  [1] Pixel?[2J? 8 (Goo?]0;gle Pixel? 8) — last seen via wire?[31mless @ 192.168.1.20:5555?\n"
+                      "  [2] 8 (None moto g) — last seen via usb\n", out)
+        self.assertIn("\nAttempting to rediscover and connect to Pixel?[2J? 8...\n"
+                      "Could not reconnect to Pixel?[2J? 8. Please reconnect via USB or Wi-Fi QR.\n", out)
+        self.assertEqual(err, "Device at 192.168.1.20:5555? is not Pixel?[2J? 8; ignoring it.\n"
+                              "  [ERR] No device connected. Operation cancelled.\n")
+        self.assertEqual(self.commands[-2], "disconnect 192.168.1.20:5555")
+
+    def test_enter_in_the_wizards_list_takes_a_phone_also_when_the_dates_of_the_file_are_no_text(self):
+        self.known_phones({**KNOWN_ON_WIFI, "last_connected": None}, {**KNOWN_ON_USB, "last_connected": 20261101})
+        code, out, err = self.run_main("--scan", answers=["4", ""])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Attempting to rediscover and connect to Google Pixel 8...\n", out)  # the one that the message without a terminal names
+        self.assertIn("connect 192.168.1.20:5555", self.commands)
+
+    def test_a_known_phone_without_an_id_is_not_swapped_for_the_phone_that_was_connected_last(self):
+        # A file edited by hand: the Pixel's entry has no id. The moto g was connected last, and it would answer at its address.
+        self.hardware["192.168.1.30:41234"] = "ZY22ABCDEF"
+        moto = {**KNOWN_ON_USB, "last_transport": "wireless", "last_endpoint": "192.168.1.30:41234"}
+        no_id = {k: v for k, v in KNOWN_ON_WIFI.items() if k != "physical_id"}
+        for pixel, last in ((no_id, "2026-12-02T10:00:00+00:00"), ({**no_id, "physical_id": None, "last_connected": None}, 20261202)):
+            self.commands.clear()
+            self.known_phones(pixel, {**moto, "last_connected": last})
+            code, out, err = self.run_main("--scan", answers=["4", "1", "0"])  # "Reconnect remembered device", the Pixel, and out
+            # No connect: not to the moto g, which the user did not choose, and not to an address whose phone could not be checked.
+            self.assertEqual(set(self.commands), {"devices -l"}, pixel)
+            self.assertIn("Could not reconnect to Google Pixel 8. Please reconnect via USB or Wi-Fi QR.\n", out, pixel)
+            self.assertNotIn("Attempting to rediscover", out, pixel)  # nothing was attempted
+            self.assertEqual((code, err), (1, "  [ERR] No device connected. Operation cancelled.\n"), pixel)
+
+    def test_the_menu_without_a_terminal_names_the_phone_too_and_connects_to_none(self):
+        self.known_phones(KNOWN_ON_WIFI)
+        _code, out, _err = self.run_main("--interactive", answers=["0"], tty=False)
+        self.assertIn("  [WARN] Initial connection: " + self.LAST_PHONE[len("  [ERR] "):], out)
+        self.assertEqual(self.commands, ["devices -l"])
+
+    def test_at_a_terminal_the_wizard_opens_and_reconnects_only_when_the_user_chooses_it(self):
+        self.known_phones(KNOWN_ON_WIFI)
+
+        def answers():
+            yield "4"  # "Reconnect remembered device"
+            self.assertEqual(self.commands, ["devices -l", "devices -l"])  # the engine looked, then the wizard: no more until here
+            yield ""   # Enter: the most recent one
+
+        code, out, err = self.run_main("--scan", answers=answers())
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("  [4] RECONNECT REMEMBERED DEVICE\n", out)
+        self.assertEqual(self.commands[2:4], ["devices -l", "connect 192.168.1.20:5555"])
+        self.assertIn("  [OK] Connected: Google Pixel 8 (Android 14, SDK 34)\n", out)
+
+
+class TestDryRunSwitch(ConnectionCase):
+    """D5: --dry-run promises that nothing is changed on the phone, so it does not switch the connection."""
+
+    NOT_SWITCHED = "  [ERR] --dry-run changes nothing on the phone, so the connection is not switched.\n"
+
+    def setUp(self):
+        super().setUp()
+        self.answers["shell ip route"] = TestSwitchToWifi.ROUTE  # the phone is on Wi-Fi: nothing but the dry run stops the switch
+        self.hardware["192.168.1.20:5555"] = "R58M12ABCDE"
+
+    def test_the_command_line_ends_with_an_error_and_sends_nothing(self):
+        for argv in (("wireless",), ("usb",), ("usb", "--wireless", "192.168.1.20:5555")):  # not a connect to a named address either
+            code, _out, err = self.run_main("--dry-run", "--switch-transport", *argv)
+            self.assertEqual((code, err), (1, self.NOT_SWITCHED), argv)
+        self.assertEqual(self.commands, [])
+
+    def test_the_menu_says_so_and_comes_back(self):
+        for target in ("wireless", "usb"):
+            self.commands.clear()
+            code, out, err = self.run_main("--dry-run", answers=["s", target, "0"])
+            self.assertEqual((code, err), (0, self.NOT_SWITCHED), target)
+            self.assertEqual([c for c in self.commands if "tcpip" in c or "connect" in c or c.endswith(" usb")], [], target)
+            self.assertEqual(out.count("0  Exit"), 2, target)
+
+
+class QrCase(ConnectionCase):
+    """A ConnectionCase with a second phone, a moto g on Wi-Fi, that scans the QR code the CLI shows."""
+
+    QR_SCREEN = "ANDROID WIRELESS DEBUGGING QR PAIRING"
+    # adb lists a phone that it paired by QR code under its mDNS name: a wireless serial without a colon.
+    MOTO_ON_WIFI = "adb-ZY22ABCDEF-a1b2c3._adb-tls-connect._tcp"
+
+    def setUp(self):
+        super().setUp()
+        self.hardware[self.MOTO_ON_WIFI] = "ZY22ABCDEF"
+        self.props[self.MOTO_ON_WIFI] = {"ro.product.manufacturer": "motorola", "ro.product.model": "moto g"}
+
+    def phone(self, serial, bare):
+        # The session's name is in the code that the phone reads from the screen; here it is read from the line below the code.
+        shown = re.findall(r"Session ID: (\w+)", sys.stdout.getvalue()) if bare == "mdns services" else []
+        if shown:  # the phone has scanned the code: it announces itself under that name
+            return 0, ("List of discovered mdns services\n"
+                       f"AI_Phone_Debloater_Rovoxia_{shown[-1]}\t_adb-tls-pairing._tcp\t192.168.1.30:37001\n"
+                       "adb-ZY22ABCDEF-a1b2c3\t_adb-tls-connect._tcp\t192.168.1.30:41234\n"), ""
+        if bare.startswith("pair 192.168.1.30:37001 "):  # adb connects by itself to the phone it has just paired
+            self.devices.append(f"{self.MOTO_ON_WIFI} device product:lake model:moto_g device:lake transport_id:7")
+            return 0, "Successfully paired to 192.168.1.30:37001 [guid=adb-ZY22ABCDEF-a1b2c3]\n", ""
+        return super().phone(serial, bare)
+
+    def pairing_commands(self):
+        """The commands of a pairing, in the order they were sent: everything that is not addressed to a phone that is connected."""
+        return [c for c in self.commands if c.startswith(("mdns", "pair", "connect"))]
+
+
+class TestQrPairingNeedsMdns(QrCase):
+    """D3: the phone that scans the QR code announces itself over adb's mDNS discovery. When that is off, the flow stops before it starts."""
+
+    NO_MDNS = ("adb reports no running mDNS service. The QR code cannot work without it. Pair with the 6-digit code instead "
+               "(menu option w, then 3), or pass --wireless IP:PORT for a phone that is already paired.")
+
+    def mdns_off(self):
+        self.answers["mdns check"] = MDNS_OFF
+        # Were the flow to start all the same, its first look for the phone would end it here, not after two minutes.
+        self.answers["mdns services"] = KeyboardInterrupt()
+
+    def test_qr_pair_ends_at_once_with_the_reason_and_the_ways_that_work(self):
+        self.mdns_off()
+        code, out, err = self.run_main("--qr-pair")
+        self.assertEqual((code, err), (1, f"  [ERR] {self.NO_MDNS}\n"))
+        self.assertEqual(self.commands, ["mdns check"])
+        self.assertNotIn(self.QR_SCREEN, out)
+
+    def test_the_menu_shows_no_code_and_comes_back(self):
+        self.mdns_off()
+        code, out, err = self.run_main(answers=["w", "1", "0"])
+        self.assertEqual((code, err), (0, f"  [ERR] {self.NO_MDNS}\n"))
+        self.assertEqual(self.pairing_commands(), ["mdns check"])
+        self.assertNotIn(self.QR_SCREEN, out)
+        self.assertEqual(out.count("0  Exit"), 2)
+
+    def test_the_wizard_shows_no_code_and_comes_back(self):
+        self.mdns_off()
+        self.devices = []  # no phone attached: the wizard opens
+        _code, out, _err = self.run_main(answers=["2", "0", "0"])
+        self.assertEqual(out.count(f"\n  [ERR] {self.NO_MDNS}\n"), 1)
+        self.assertEqual(self.pairing_commands(), ["mdns check"])
+        self.assertNotIn(self.QR_SCREEN, out)
+        self.assertEqual(out.count("[2] CONNECT VIA WI-FI (QR Code Pairing)"), 2)
+
+    def test_a_check_that_adb_does_not_answer_counts_as_off(self):
+        self.mdns_off()
+        self.answers["mdns check"] = subprocess.TimeoutExpired(["adb", "mdns", "check"], 10)
+        code, out, err = self.run_main("--qr-pair")
+        self.assertEqual((code, err), (1, f"  [ERR] {self.NO_MDNS}\n"))
+        self.assertIn("  [WARN] mdns check failed: command timed out after 10.0s: ", out)  # the reason comes first
+        self.assertEqual(self.commands, ["mdns check"])
+
+    def test_with_mdns_on_the_code_is_shown_and_the_phone_that_scans_it_is_paired(self):
+        code, out, err = self.run_main("--qr-pair")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(self.QR_SCREEN, out)
+        password = re.search(r"Code: (\d{6})", out).group(1)
+        self.assertEqual(self.pairing_commands(), ["mdns check", "mdns services", f"pair 192.168.1.30:37001 {password}", "mdns services"])
+        self.assertIn(f"  Connection:  Wireless ({self.MOTO_ON_WIFI})\n", out)
+
+
+class TestChosenPhone(QrCase):
+    """D4: after a connection flow of the menu gave a phone, the run works on that phone: its serial, its summary, its rules."""
+
+    PIXEL_SAYS = "  [OK] Connected: Google Pixel 8 (Android 14, SDK 34)\n"
+    MOTO_SAYS = "  [OK] Connected: motorola moto g (Android 14, SDK 34)\n"
+    TIPS, GENIE = "com.google.android.apps.tips", "com.motorola.genie"  # a rule for Google's phones only, and one for Motorola's only
+
+    def setUp(self):
+        super().setUp()
+        for serial in ("ZY22ABCDEF", "192.168.1.30:41234"):  # the moto g on the cable, and at the address of its Wireless debugging
+            self.hardware[serial] = "ZY22ABCDEF"
+            self.props[serial] = self.props[self.MOTO_ON_WIFI]
+
+    def phone(self, serial, bare):
+        if bare.startswith("shell pm list packages"):  # both phones have the same two apps: the rules decide which one is listed
+            return 0, f"package:{self.TIPS}\npackage:{self.GENIE}\n", ""
+        if bare.startswith("shell echo @0"):  # the apps in use, asked before a change: a home screen that no rule names
+            return 0, "@0\ncom.example.launcher/.Home\n@1\n@2\n@3\n@4\n", ""
+        if bare.startswith("shell pm disable-user "):
+            return 0, f"Package {bare.split()[-1]} new state: disabled-user\n", ""
+        return super().phone(serial, bare)
+
+    def menu(self, *answers, argv=()):
+        """A session at the menu: `answers` are typed, then the menu is left. An answer of None stands for nothing typed:
+        it notes how many commands were sent until then. Returns stdout, stderr and the commands that were sent after that point."""
+        noted = []
+
+        def typed():
+            for answer in (*answers, "0"):
+                if answer is None:
+                    noted.append(len(self.commands))
+                else:
+                    yield answer
+
+        code, out, err = self.run_main(*argv, answers=typed())
+        self.assertEqual(code, 0)
+        return out, err, self.commands[noted[0]:]
+
+    @staticmethod
+    def scan_of(serial):
+        """The three commands of a scan, and nothing else, sent to this phone."""
+        return [f"-s {serial} shell pm list packages{flag} --user 0" for flag in ("", " -e", " -s")]
+
+    @staticmethod
+    def listed(out):
+        """The packages that the scans listed as candidates, in the order they were printed."""
+        return re.findall(r"^  Tier \d +([a-z]\S+) ", out, re.MULTILINE)  # a line of the tier summary has "(" there
+
+    def test_the_phone_chosen_in_the_wizard_is_the_phone_of_the_run(self):
+        on_wifi = f"{self.MOTO_ON_WIFI} device product:lake model:moto_g device:lake transport_id:7"  # as adb lists a phone paired by QR code
+        for second, serial in ((MOTO, "ZY22ABCDEF"), (on_wifi, self.MOTO_ON_WIFI)):
+            self.commands.clear()
+            self.devices = [PIXEL, second]
+            # At the start: the Pixel, and a scan of it. Then the wizard, which lists both phones again: the moto g, and a scan.
+            out, err, after_the_choice = self.menu("1", "1", "c", None, "2", "1")
+            self.assertEqual(err, "", serial)
+            self.assertEqual(after_the_choice, self.scan_of(serial))  # no new search, which could come back with another phone
+            self.assertEqual((out.count(self.PIXEL_SAYS), out.count(self.MOTO_SAYS)), (1, 1), serial)
+            # What must not carry over: the Pixel's rules. The moto g is read by Motorola's.
+            self.assertEqual(re.findall(r"OEM: (\w+)", out), ["Google", "motorola"], serial)
+            self.assertEqual(self.listed(out), [self.TIPS, self.GENIE], serial)
+
+    def test_a_change_after_the_choice_is_made_on_the_chosen_phone_by_the_rules_of_its_brand(self):
+        self.devices = [PIXEL, MOTO]
+        # The Pixel at the start. The wizard: the moto g. Then menu option 3, Tier 1: disable, yes, and no restart of the phone.
+        out, err, after_the_choice = self.menu("1", "c", None, "2", "3", "d", "y", "n")
+        changes = [c for c in self.commands if " pm disable-user " in c]
+        self.assertEqual(changes, [f"-s ZY22ABCDEF shell pm disable-user --user 0 {self.GENIE}"])  # the app that Motorola's rules name
+        self.assertEqual({c.split()[1] for c in after_the_choice if c.startswith("-s ")}, {"ZY22ABCDEF"})
+        self.assertEqual((err, out.count(self.MOTO_SAYS)), ("", 1))
+
+    def test_the_phone_paired_by_qr_code_in_the_menu_is_the_phone_of_the_run(self):
+        # The Pixel is on the cable, and is scanned. Then the moto g scans the code of menu option w, 1, or of the wizard. Then a scan.
+        for way in (("w", "1"), ("c", "n", "2")):  # "n": not the Pixel, which the wizard offers first
+            self.commands.clear()
+            self.devices = [PIXEL]
+            out, err, after_the_pairing = self.menu("1", *way, None, "1")
+            self.assertEqual(err, "", way)
+            paired = next(i for i, c in enumerate(self.commands) if c.startswith("pair "))
+            self.assertEqual({c.split()[1] for c in self.commands[paired:] if c.startswith("-s ")}, {self.MOTO_ON_WIFI}, way)
+            self.assertEqual(after_the_pairing, self.scan_of(self.MOTO_ON_WIFI), way)
+            self.assertEqual((out.count(self.PIXEL_SAYS), out.count(self.MOTO_SAYS), self.listed(out)), (1, 1, [self.TIPS, self.GENIE]), way)
+
+    def test_a_wizard_that_gives_no_phone_leaves_the_phone_of_the_run_as_it_was(self):
+        # With two phones the wizard's list is left with 0. With one, "n" to "Continue with this device?" and 0 at the wizard's menu.
+        for devices, start, leave, said in (([PIXEL, MOTO], ("1",), ("0",), "  [ERR] Device selection cancelled.\n"),
+                                            ([PIXEL], (), ("n", "0"), "")):
+            self.commands.clear()
+            self.devices = devices
+            out, err, after_the_wizard = self.menu(*start, "c", *leave, None, "1")
+            self.assertEqual(err, said)
+            self.assertEqual(after_the_wizard, self.scan_of("R58M12ABCDE"))
+            self.assertEqual((out.count(self.PIXEL_SAYS), out.count(self.MOTO_SAYS), self.listed(out)), (1, 0, [self.TIPS]))
+
+    def test_a_qr_pairing_that_is_cancelled_after_the_phone_was_paired_leaves_the_phone_of_the_run_as_it_was(self):
+        # Ctrl+C while the card of the paired phone is printed: the flow reports "cancelled", and the menu goes on.
+        # In the wizard, which then lists both phones, 0 follows. Then menu option 3, Tier 1: disable, yes, no restart.
+        for way, said in ((("w", "1"), "  [ERR] QR pairing cancelled by user.\n"), (("c", "n", "2", "0"), "  [ERR] Device selection cancelled.\n")):
+            self.commands.clear()
+            self.devices = [PIXEL]
+            with patch.object(ui.ConnectionUI, "print_connected_device_banner", side_effect=KeyboardInterrupt):
+                out, err, after_the_pairing = self.menu(*way, None, "3", "d", "y", "n")
+            self.assertEqual(err, said, way)
+            self.assertIn("pair 192.168.1.30:37001 ", " ".join(self.commands), way)
+            # The check before the change reads the phone that is changed, and both are the Pixel.
+            self.assertEqual({c.split()[1] for c in after_the_pairing if c.startswith("-s ")}, {"R58M12ABCDE"}, way)
+            self.assertEqual([c for c in self.commands if " pm disable-user " in c], [f"-s R58M12ABCDE shell pm disable-user --user 0 {self.TIPS}"], way)
+            self.assertEqual(out.count(self.MOTO_SAYS), 0, way)
+
+    def test_the_scan_of_the_phone_before_is_not_kept(self):
+        self.devices = [PIXEL, MOTO]
+        with patch.object(eng, "write_run_report") as report:  # main() hands it the engine at the end of the run
+            out, _err, _sent = self.menu("1", "1", "c", "2", None, argv=("--report-json", str(self.tmp / "run.json")))
+        engine = report.call_args.args[2]
+        self.assertEqual((engine.device.serial, engine.device.model, engine.last_scan), ("ZY22ABCDEF", "moto g", None))
+        self.assertEqual(re.findall(r"OEM: (\w+)", out), ["Google", "motorola"])  # its rules are loaded when it is chosen, not at the next scan
+
+    def test_an_address_that_was_typed_or_chosen_in_the_wireless_menu_is_the_phone_of_the_run(self):
+        moto = "192.168.1.30:41234"
+        self.answers["mdns services"] = (0, f"List of discovered mdns services\nadb-ZY22ABCDEF-a1b2c3\t_adb-tls-connect._tcp\t{moto}\n", "")
+        # Menu option w: 2 with the address; 3 with the pairing address, the code and the address; 4 with the first phone that mDNS lists.
+        for way in (("2", moto), ("3", "192.168.1.30:37001", "123456", moto), ("4", "1")):
+            self.commands.clear()
+            self.devices = [PIXEL]
+            out, err, after_the_address = self.menu("w", *way, None, "1")
+            self.assertEqual(err, "", way)
+            self.assertEqual({c.split()[1] for c in self.commands[self.commands.index(f"connect {moto}"):] if c.startswith("-s ")}, {moto}, way)
+            self.assertEqual(after_the_address, self.scan_of(moto), way)
+            self.assertEqual((out.count(self.PIXEL_SAYS), out.count(self.MOTO_SAYS), self.listed(out)), (1, 1, [self.GENIE]), way)
+
+    def test_after_a_switch_of_the_transport_the_commands_go_to_the_new_serial(self):
+        self.hardware["192.168.1.20:5555"] = "R58M12ABCDE"
+        self.answers["shell ip route"] = TestSwitchToWifi.ROUTE
+        for argv, target, serial in (((), "wireless", "192.168.1.20:5555"), (("--serial", "192.168.1.20:5555"), "usb", "R58M12ABCDE")):
+            self.commands.clear()
+            self.devices = [PIXEL]
+            out, err, after_the_switch = self.menu("s", target, None, "1", argv=argv)
+            self.assertEqual(err, "", target)
+            self.assertEqual(after_the_switch, self.scan_of(serial), target)
+            self.assertEqual((out.count(self.PIXEL_SAYS), self.listed(out)), (1, [self.TIPS]), target)  # the same phone: its rules stay
 
 
 if __name__ == "__main__":
