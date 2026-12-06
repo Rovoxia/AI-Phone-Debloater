@@ -18,7 +18,7 @@ tags: [Wireless ADB, Wireless debugging, QR pairing, Android 11]
 - A phone with Android 11 or newer. Wireless debugging with a pairing code or a QR code starts with that version.
 - The phone and the computer on the same Wi-Fi network.
 - Developer options switched on: Settings > About phone, tap Build number seven times.
-- AI Phone Debloater on the computer. The command-line tool needs Python 3.11 or newer and ADB. The one-line installers look for both and try to install them if they are missing.
+- AI Phone Debloater on the computer. The command-line tool needs Python 3.11 or newer and ADB. The one-line installers look for Python and ask before they install it. If ADB is missing, the tool they start downloads Google's platform-tools (Windows, macOS, x86-64 Linux) into its own folder and says so.
 
 You do not need a USB cable, root or an unlocked bootloader.
 
@@ -54,6 +54,8 @@ A phone that is already paired with this computer only needs to connect.
 3. On the phone, tap **Pair device with QR code** and scan it.
 4. The tool waits up to two minutes for the scan, pairs, and connects. It then prints the connected device.
 
+The QR code needs ADB's own network discovery (mDNS) on the computer. If ADB reports that it is not running, the tool prints no code. It tells you to pair with the six-digit code instead, or to pass `--wireless` for a phone that is already paired.
+
 On some networks the phone's connection port does not reach the computer on its own. The tool then asks you to type the port shown under "IP address & Port" on the Wireless debugging screen.
 
 Press Ctrl+C to cancel a pairing that is still waiting.
@@ -75,7 +77,7 @@ Press Ctrl+C to cancel a pairing that is still waiting.
 4. Type that address and the code into the tool.
 5. The tool then asks for the address to connect to. That is the one on the main Wireless debugging screen, under "IP address & Port". It is not the address from the pairing dialog.
 
-In the same wireless menu, `4` searches the network for phones with Wireless debugging on and lets you pick one from a list, so you do not have to type the address. It never connects on its own.
+In the same wireless menu, `4` searches the network for phones with Wireless debugging on and lets you pick one from a list, so you do not have to type the address. If it finds none, the tool asks before it tries TCP port 5555 on the 254 addresses of your network, and Enter means no. It never connects on its own.
 
 ## How do you connect to a phone that is already paired?
 
@@ -99,7 +101,7 @@ python cli/src/debloat_engine.py --wireless <IP>:<PORT> --tier 1
 
 The dry run prints the packages that Tier 1 would disable and changes nothing. The last command shows the list again, asks you to confirm, saves a snapshot to `~/AiPhoneDebloater/backups/` and then disables the packages. If the snapshot cannot be written, nothing is changed.
 
-If the phone is also plugged in by USB and you leave out `--wireless`, ADB sees two devices. The tool then asks which one to use, or, when it cannot ask, tells you to pass `--serial`. `--switch-transport usb` and `--switch-transport wireless` move the same phone from one connection to the other.
+If the phone is also plugged in by USB and you leave out `--wireless`, ADB sees two devices. The tool then asks which one to use, or, when it cannot ask, tells you to pass `--serial`. `--switch-transport usb` and `--switch-transport wireless` move the same phone from one connection to the other. After a switch to Wi-Fi the phone accepts ADB on TCP port 5555 until it restarts. `adb usb` or a restart of the phone ends that.
 
 What each tier covers is in [the safety tiers guide](/blog/adb-debloat-safety-tiers-explained). For the packages on your phone, see the guide for your brand, for example [Samsung Galaxy](/blog/samsung-galaxy-debloat-guide-one-ui-6) or [Xiaomi, Redmi and POCO](/blog/xiaomi-hyperos-debloat-guide).
 

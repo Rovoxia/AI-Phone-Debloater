@@ -61,7 +61,7 @@ const cliFlags: { flag: string; text: string }[] = [
     text: 'What to do with the planned packages. The default is disable. An uninstall leaves out packages that are not system apps.',
   },
   { flag: '--dry-run', text: 'Print the plan and change nothing.' },
-  { flag: '--restore [SNAPSHOT]', text: 'Restore a snapshot: the newest one if no name is given.' },
+  { flag: '--restore [SNAPSHOT]', text: 'Restore a snapshot: the newest one of the connected phone if no name is given.' },
   { flag: '--restore --package NAME', text: 'Bring one package back. No snapshot is needed. Repeat --package for more.' },
   { flag: '--list-snapshots', text: 'List snapshots, newest first. No phone needed.' },
 ];

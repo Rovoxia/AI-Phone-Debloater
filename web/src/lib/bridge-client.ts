@@ -544,8 +544,9 @@ export class LocalBridgeClient {
    * Changes the phone. The bridge's dry-run mode is not used by the web app. The time limit stays
    * above the bridge's worst case: before the first package it may wait for the adb server to come
    * up and for another apply to finish, then asks the phone for its system apps and for the apps
-   * in use (30 and 15 seconds), reads two properties and writes its snapshot (two adb commands of 30
-   * seconds, and one more for each package that one of its two lists lacks); each package is one
+   * in use (30 and 15 seconds), reads two properties (three for an uninstall) and writes its
+   * snapshot (two adb commands of 30 seconds, and one more for each package that one of its two
+   * lists lacks); each package is one
    * adb command of 30 seconds, and after a failed one the bridge reads the device list (15
    * seconds) to see whether the phone is still there. When the limit is reached all the same, the
    * phone may or may not have been changed: the error says 'request_timeout' and the caller must
