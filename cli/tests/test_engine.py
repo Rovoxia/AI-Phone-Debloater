@@ -482,15 +482,26 @@ class TestSnapshotOfAnotherPhone(EngineTestCase):
         code, _run, out, asked = self.restore(other, typed=["n"], serial="192.168.1.5:5555")
         self.assertEqual((code, asked), (1, [self.QUESTION]))
         self.assertIn(self.taken_on("Test TestPhone (serial HW2)", "TestPhone (serial 192.168.1.5:5555)"), out)
-        # A snapshot without one, taken on a cable: over Wi-Fi adb's serial differs, and the same model proves nothing.
+        # A snapshot without one, taken on a cable (an older release, the web app over USB), names the phone by its USB
+        # serial, and that is the hardware serial: over Wi-Fi it is still this phone's.
         old = self.snapshot(3, serial="HW1")
+        code, run, out, asked = self.restore(**wifi)
+        self.assertEqual((code, run["report"]["snapshot"], run["report"]["restored"], asked), (0, old, [BLOAT], []))
+        self.assertNotIn("This snapshot was taken on", out)
+        code, run, _out, asked = self.restore(old, terminal=False, **wifi)
+        self.assertEqual((code, asked, run["report"]["restored"]), (0, [], [BLOAT]))
+        # The same model alone still proves nothing: such a snapshot of another phone is asked about.
+        foreign = self.snapshot(4, serial="HW3")
         code, run, _out, asked = self.restore(**wifi)
-        self.assertEqual((run["report"]["snapshot"], asked), (mine, []))
-        code, _run, out, asked = self.restore(old, typed=["n"], **wifi)
-        self.assertEqual((code, asked), (1, [self.QUESTION]))
-        # It is this phone's snapshot, which nothing in the file shows: the two lines say what is known and call it no other phone.
-        self.assertIn(self.taken_on("Test TestPhone (serial HW1)", "TestPhone (serial 192.168.1.5:5555)"), out)
-        self.assertEqual(self.restore(old, terminal=False, **wifi)[1]["error"], self.NO_TERMINAL)
+        self.assertEqual((run["report"]["snapshot"], asked), (old, []))
+        code, _run, out, asked = self.restore(foreign, typed=["n"], **wifi)
+        self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []))
+        # The two lines say what is known and call it no other phone.
+        self.assertIn(self.taken_on("Test TestPhone (serial HW3)", "TestPhone (serial 192.168.1.5:5555)"), out)
+        self.assertEqual(self.restore(foreign, terminal=False, **wifi)[1]["error"], self.NO_TERMINAL)
+        # Nor does that serial with another model make it this phone's.
+        code, _run, _out, asked = self.restore(self.snapshot(5, serial="HW1", model="OtherPhone"), typed=["n"], **wifi)
+        self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []))
 
     def test_serial_of_this_phone_with_another_model_is_not_this_phones_snapshot(self):
         # Phones of two models can report one serial number (some makers give the same one to all of theirs), and a

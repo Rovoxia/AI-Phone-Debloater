@@ -1422,7 +1422,9 @@ class DebloatEngine:
         The same model is never enough: two phones can have it. Nor is the same serial: phones of two models can
         report one serial number, and a Wi-Fi address goes from one phone to the next."""
         theirs, mine = self._snapshot_serials(snap_dev)
-        return bool(theirs) and theirs == mine and snap_dev.get("model") == self.device.model
+        # A snapshot without a hardware serial that was taken on a cable names the phone by its USB serial, which is the
+        # hardware serial: it stays this phone's when adb calls the phone by an address now.
+        return bool(theirs) and theirs in (mine, self.device.hardware_serial) and snap_dev.get("model") == self.device.model
 
     def restore(self, ident=None, selected_pkgs=None):
         if ident is None:
