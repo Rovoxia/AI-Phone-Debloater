@@ -335,7 +335,9 @@ def write_run_report(path, exit_code, engine, error):
     """--report-json: what the run did, for scripts and agents. Written for a failed run too."""
     report = engine.report if engine else None
     data = {"schema": 1, "tool_version": __version__, "generated_at": datetime.now().isoformat(), "exit_code": exit_code, "error": error,
-            "device": engine.device.to_dict() if engine else None,
+            # The phone that the reported change was made on: in the menu, another phone can be connected by now.
+            # A run without a report (a scan, an error before the plan) names the phone that is connected.
+            "device": ((report and engine.report_device) or engine.device.to_dict()) if engine else None,
             # The user the run acted on: a restore from a snapshot uses the one the snapshot recorded, not --user.
             "user": (report or {}).get("user", engine.adb.user) if engine else None, "report": report}
     Path(path).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -723,6 +725,7 @@ class DebloatEngine:
         self.reboot_check = reboot_check  # True: restart the phone after a change; "ask": ask first (the menu)
         self.interrupted = False  # Ctrl+C ended a batch
         self.report = None  # what the current run has done so far; main() writes it also when the run is cut short
+        self.report_device = None  # the phone of that report, as to_dict() gives it: the menu can connect to another phone after a change
         self.timeout = timeout
         self.rules_dir = rules_dir
         self.manufacturer_override = manufacturer
@@ -814,8 +817,10 @@ class DebloatEngine:
     def connect(self, dev=None):
         """Make a phone the phone of the run: `dev` when a connection flow of this run chose it, else the one that is found.
 
-        A chosen phone is not searched for again. The search goes by the serial of the phone before, and it takes a
-        serial without a colon for a phone on USB: adb lists a phone that was paired by QR code under such a name.
+        A chosen phone is not searched for again: the search goes by the serial of the phone before.
+        A serial (--serial, $ANDROID_SERIAL, the phone before) is looked for in adb's own list first. There a phone that was
+        paired by QR code has an mDNS name and an emulator is "emulator-5554": neither is on USB, and neither is an address.
+        Only a name that adb does not list as ready is taken for an address to connect to (with a colon) or for a phone on USB.
         """
         self.logger.header("ADB Discovery & Device Detection")
         self._connected = False
@@ -826,9 +831,12 @@ class DebloatEngine:
             target = self.adb.serial
             with Progress(self.logger, f"Connecting to specified device {target}"):
                 try:
-                    if ":" in target:
+                    # adb's own list first: a device that it lists as ready under this name is the phone, whatever its transport.
+                    # Only that device is asked for its properties: the others on the list were not named.
+                    dev = next((d for d in self.connection_mgr.get_attached_devices(target) if d.is_authorized()), None)
+                    if not dev and ":" in target:  # an address that adb does not list as ready: "adb connect"
                         dev = self.connection_mgr.connect_wifi(target, timeout=self.timeout)
-                    else:
+                    elif not dev:  # not listed, or not ready: the USB search waits for the authorization, or says what is wrong
                         dev = self.connection_mgr.connect_usb(serial=target, timeout=self.timeout)
                 except Exception as exc:
                     raise AdbError(f"Failed to connect to specified device '{target}': {exc}") from exc
@@ -907,6 +915,8 @@ class DebloatEngine:
         self.device.hardware_serial = "" if dev.physical_id == shared else dev.physical_id
 
         self._connected = True
+        # A report that was started while no phone was connected is about this one: what it reports is done from here on.
+        if self.report is not None and self.report_device is None: self.report_device = self.device.to_dict()
         self.logger.ok(f"Connected: {self.device.summary()}")
 
     def switch_transport(self, target_transport: str, address=None):
@@ -1040,6 +1050,7 @@ class DebloatEngine:
         self.report = {"action": action, "total": total, "dry_run": self.dry_run, "cancelled": cancelled, "planned": [],
                        "executed": [], "failed": [], "skipped_protected": [], "not_attempted": [], "stopped": None,
                        "snapshot": None, "restarted": None}
+        self.report_device = self.device.to_dict() if self._connected else None  # None: connect() names the phone
         return self.report
 
     def _pm(self, change, pkg):
@@ -1295,6 +1306,8 @@ class DebloatEngine:
         recorded; a restore without a snapshot acts on --user."""
         self.report = {"snapshot": snapshot, "user": self.adb.user if user is None else user, "dry_run": self.dry_run, "restored": [],
                        "planned": [], "failed": [], "skipped": [], "not_attempted": [], "stopped": None, "cancelled": False}
+        # The restore list starts its report before it connects: connect() then names the phone.
+        self.report_device = self.device.to_dict() if self._connected else None
         return self.report
 
     def _restore_each(self, report, states):

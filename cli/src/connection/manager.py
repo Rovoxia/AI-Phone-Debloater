@@ -138,10 +138,13 @@ class ConnectionManager:
     # Device Query & Auto-Priority Detection
     # -----------------------------------------------------------------------
 
-    def get_attached_devices(self) -> list[DeviceInfo]:
+    def get_attached_devices(self, only: str | None = None) -> list[DeviceInfo]:
         """
         Query all attached ADB devices, deduplicate USB and Wi-Fi transports
         belonging to the same physical phone where possible, and return DeviceInfo records.
+
+        With `only`, just the device that adb lists under exactly that serial: a caller that was given
+        the name of one device asks no other device for its properties.
         """
         raw_list = self.adb.list_devices()
         devices: list[DeviceInfo] = []
@@ -149,7 +152,7 @@ class ConnectionManager:
         for d in raw_list:
             serial = d.get("serial", "")
             state = d.get("state", "unknown")
-            if not serial:
+            if not serial or (only and serial != only):
                 continue
             try:
                 info = self.identity.populate(serial, state=state)
@@ -311,25 +314,16 @@ class ConnectionManager:
 
     def reconnect_remembered(
         self,
-        physical_id: str | None = None,
+        physical_id: str,
         timeout: float = 15.0,
     ) -> DeviceInfo | None:
         """
-        Attempt automatic rediscovery and reconnection to a previously paired device.
+        Attempt automatic rediscovery and reconnection to the previously paired device with this id.
         Never assumes the IP/port remains static.
         """
         with self._state_lock:
-            remembered_list = self.registry.load_all()
-            if not remembered_list:
-                return None
-
-            target_record = None
-            if physical_id:
-                target_record = next((r for r in remembered_list if r.physical_id == physical_id), None)
-            else:
-                # Pick the most recently connected device
-                target_record = max(remembered_list, key=lambda r: r.last_connected)
-
+            # The caller names the phone. No phone is taken because it was the one connected last.
+            target_record = next((r for r in self.registry.load_all() if r.physical_id == physical_id), None)
             if not target_record:
                 return None
 
@@ -364,7 +358,7 @@ class ConnectionManager:
     def last_wifi_phone(self) -> tuple[str, str] | None:
         """(name, address) of the phone that was connected last, when that was at a Wi-Fi address connect_wifi() can reach.
 
-        It is the phone that reconnect_remembered() tries when it is given no physical_id. Nothing is sent to it.
+        Nothing is sent to it: the caller names it to the user, who can then ask for it.
         The name is the file's own word: the caller filters it before it prints it.
         """
         # str(): a file that was edited by hand can hold a date that is no text.
@@ -431,15 +425,18 @@ class ConnectionManager:
             if target_transport.lower() == "wireless":
                 # The address first, over the connection that is there: a phone that gives none is not touched.
                 _rc, out, _ = self.adb.run_shell("ip route", serial=current.serial)
+                # With mobile data on, the phone has a route of that network too ("dev rmnet_data0"), and nothing says
+                # that the one of Wi-Fi comes first. The line of a wlan interface wins; without one, the first address.
                 ip_match = None
                 for line in out.splitlines():
-                    if "src" in line:
-                        parts = line.split()
-                        if "src" in parts:
-                            idx = parts.index("src")
-                            if idx + 1 < len(parts):
-                                ip_match = parts[idx + 1]
-                                break
+                    parts = line.split()
+                    if "src" not in parts[:-1]:
+                        continue
+                    address = parts[parts.index("src") + 1]
+                    if "dev" in parts[:-1] and parts[parts.index("dev") + 1].startswith("wlan"):
+                        ip_match = address
+                        break
+                    ip_match = ip_match or address
 
                 if not ip_match:
                     _rc, out, _ = self.adb.run_shell("getprop dhcp.wlan0.ipaddress", serial=current.serial)

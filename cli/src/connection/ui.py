@@ -397,8 +397,8 @@ class ConnectionUI:
 
         name = _safe(target.friendly_name)
         dev = None
-        # An entry without an id (a file edited by hand) is not tried: the manager would take the phone that was
-        # connected last in its place, and no phone at the entry's address could be checked against it.
+        # An entry without an id (a file edited by hand) is not tried: no phone at the entry's address could be
+        # checked against it.
         if target.physical_id:
             print(cyan(f"Attempting to rediscover and connect to {name}..."))
             dev = self.mgr.reconnect_remembered(physical_id=target.physical_id)

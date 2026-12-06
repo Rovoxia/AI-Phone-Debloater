@@ -231,6 +231,28 @@ class TestDeviceStates(ConnectionCase):
         self.assertNotIn("\x1b", out + err)
         self.assertNotIn("\x07", out + err)
 
+    def test_a_service_that_is_announced_on_the_network_holds_no_control_character(self):
+        # Any device on the network can announce a name. An escape character, a bell, and a character that Python takes for a line end.
+        normal = "adb-R58M12ABCDE-a1b2c3\t_adb-tls-connect._tcp\t192.168.1.20:41234"
+        self.answers["mdns services"] = (0, "List of discovered mdns services\n"
+                                            "Pixel\x1b[2J\x07 8\x1eb\t_adb-tls-connect._tcp\x9b\t192.168.1.30\x1b:41235\n" + normal + "\n", "")
+        odd, plain = MdnsDiscovery(self.client()).discover_services()
+        self.assertEqual((odd.name, odd.service_type, odd.address, odd.port), ("Pixel?[2J? 8?b", "_adb-tls-connect._tcp?", "192.168.1.30?", 41235))
+        self.assertEqual(odd.raw, "Pixel?[2J? 8?b\t_adb-tls-connect._tcp?\t192.168.1.30?:41235")
+        self.assertEqual((plain.name, plain.service_type, plain.address, plain.port, plain.raw),
+                         ("adb-R58M12ABCDE-a1b2c3", "_adb-tls-connect._tcp", "192.168.1.20", 41234, normal))
+
+    def test_a_name_that_is_announced_on_the_network_cannot_send_control_characters_to_the_terminal(self):
+        announced = "adb-R58\x1b[2JM12\x07ABCDE\t_adb-tls-connect._tcp\t192.168.1.20:41234\n"
+        self.answers["mdns services"] = (0, "List of discovered mdns services\n" + announced, "")
+        # Menu option w, 4 and Enter. The wizard, which opens when no phone is attached: 3, 3 and Enter. The diagnostics.
+        for devices, argv, answers in (([PIXEL], (), ("w", "4", "", "0")), ([], (), ("3", "3", "", "0", "0")), ([PIXEL], ("--diagnostics",), ())):
+            self.devices = devices
+            _code, out, err = self.run_main(*argv, answers=answers)
+            self.assertIn("adb-R58?[2JM12?ABCDE @ 192.168.1.20:41234", out, answers)
+            self.assertNotIn("\x1b", out + err, answers)
+            self.assertNotIn("\x07", out + err, answers)
+
     def test_mdns_that_is_switched_off_is_not_reported_as_running(self):
         for answer, running in ((MDNS_OFF, False), (MDNS_UP, True),
                                 ((0, "", "mdns daemon version [10970003]\n"), True),
@@ -340,6 +362,24 @@ class TestSwitchToWifi(ConnectionCase):
             self.assertEqual(self.switch_commands()[:len(asked) + 3], [*asked, self.TCPIP, self.CONNECT, "-s 192.168.1.20:5555 get-state"])
             self.assertTrue(out.endswith("  [OK] Transport switched to wireless: 192.168.1.20:5555\n"
                                          "  [WARN] The phone accepts adb over Wi-Fi on TCP port 5555 until it restarts.\n"), out)
+
+    def test_the_address_of_the_wifi_interface_is_taken_and_not_that_of_the_mobile_network(self):
+        # With mobile data on, the phone has a route for it too, and nothing says that the one of Wi-Fi comes first.
+        mobile = "10.54.12.8/30 dev rmnet_data0 proto kernel scope link src 10.54.12.9\n"
+        for routes in (mobile + self.ROUTE[1], self.ROUTE[1] + mobile):
+            self.commands.clear()
+            self.devices, self.answers = [PIXEL], {"shell ip route": (0, routes, "")}
+            code, _out, err = self.run_main("--switch-transport", "wireless")
+            self.assertEqual((code, err), (0, ""), routes)
+            self.assertEqual(self.switch_commands()[:3], [self.ROUTES, self.TCPIP, self.CONNECT], routes)  # it was "connect 10.54.12.9:5555"
+
+    def test_without_a_wlan_interface_the_first_address_of_the_routes_is_taken_as_before(self):
+        routes = ("default via 192.168.1.1 dev eth0\n192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.20\n"
+                  "10.54.12.8/30 dev rmnet_data0 proto kernel scope link src 10.54.12.9\n")
+        self.answers["shell ip route"] = (0, routes, "")
+        code, _out, err = self.run_main("--switch-transport", "wireless")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.switch_commands()[:3], [self.ROUTES, self.TCPIP, self.CONNECT])
 
     def test_the_phone_gets_a_moment_to_restart_adbd_before_the_connect(self):
         self.answers["shell ip route"] = self.ROUTE
@@ -776,6 +816,23 @@ class TestQrPairingNeedsMdns(QrCase):
         self.assertEqual(self.pairing_commands(), ["mdns check", "mdns services", f"pair 192.168.1.30:37001 {password}", "mdns services"])
         self.assertIn(f"  Connection:  Wireless ({self.MOTO_ON_WIFI})\n", out)
 
+    def test_a_phone_that_announces_a_control_character_in_its_name_is_connected_to_by_its_address(self):
+        # C3: the name is read with "?" in the place of that character, and so is the phone's serial in adb's device list.
+        # adb does not know the phone by that spelling: taken from the list, the phone would answer no command.
+        paired = self.phone
+
+        def odd_phone(serial, bare):
+            rc, out, err = paired(serial, bare)
+            if bare.startswith("pair "):  # adb lists the phone it connects to by itself under the name that the phone announces
+                self.devices[-1] = self.devices[-1].replace("adb-ZY22", "adb-ZY22\x1b[2J")
+            return rc, out.replace("adb-ZY22", "adb-ZY22\x1b[2J") if bare == "mdns services" else out, err
+
+        self.phone = odd_phone
+        code, out, err = self.run_main("--qr-pair")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234")
+        self.assertIn("  Connection:  Wireless (192.168.1.30:41234)\n", out)
+
 
 class TestChosenPhone(QrCase):
     """D4: after a connection flow of the menu gave a phone, the run works on that phone: its serial, its summary, its rules."""
@@ -917,6 +974,128 @@ class TestChosenPhone(QrCase):
             self.assertEqual(err, "", target)
             self.assertEqual(after_the_switch, self.scan_of(serial), target)
             self.assertEqual((out.count(self.PIXEL_SAYS), self.listed(out)), (1, [self.TIPS]), target)  # the same phone: its rules stay
+
+    # -- B5: the file that --report-json writes names the phone that the reported change was made on
+
+    def report_of(self, answers):
+        """What --report-json wrote for a session at the menu: `answers` are typed, then the menu is left."""
+        path = self.tmp / "run.json"
+        code, _out, _err = self.run_main("--report-json", str(path), answers=itertools.chain(answers, ("0",)))
+        self.assertEqual(code, 0)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_the_report_names_the_phone_that_its_change_was_made_on(self):
+        self.devices = [PIXEL, MOTO]
+        # The Pixel at the start. Menu option 3, Tier 1: disable, yes, no restart of the phone. Then the wizard: the moto g.
+        run = self.report_of(("1", "3", "d", "y", "n", "c", "2"))
+        self.assertEqual(run["report"]["executed"], [{"package": self.TIPS, "status": "success"}])
+        self.assertEqual((run["device"]["serial"], run["device"]["model"]), ("R58M12ABCDE", "Pixel 8"))  # not the moto g: nothing was changed on it
+
+    def test_a_restore_list_that_connects_by_itself_is_reported_with_the_phone_it_connected_to(self):
+        self.devices = []  # no phone at the start: the wizard opens
+
+        def typed():
+            yield "0"  # out of the wizard, to the menu
+            self.devices = [PIXEL]  # the Pixel is plugged in
+            yield from ("9", "a", "", "y")  # the restore list starts its report, then connects: every row, Enter, yes
+            self.devices = [PIXEL, MOTO]
+            yield from ("c", "2")  # the wizard: the moto g
+
+        run = self.report_of(typed())
+        self.assertEqual(sorted(run["report"]["restored"]), sorted([self.TIPS, self.GENIE]))
+        self.assertEqual((run["device"]["serial"], run["device"]["model"]), ("R58M12ABCDE", "Pixel 8"))
+
+    def test_a_restore_on_a_connected_phone_is_reported_with_that_phone(self):
+        self.devices = [PIXEL, MOTO]
+        # The Pixel at the start, and a change on it. The wizard: the moto g, and its restore list: every row, Enter, yes.
+        # Then the wizard again: the Pixel.
+        run = self.report_of(("1", "3", "d", "y", "n", "c", "2", "9", "a", "", "y", "c", "1"))
+        self.assertEqual(sorted(run["report"]["restored"]), sorted([self.TIPS, self.GENIE]))
+        # Not the Pixel: it is the phone of the report before, and the phone that is connected at the end.
+        self.assertEqual((run["device"]["serial"], run["device"]["model"]), ("ZY22ABCDEF", "moto g"))
+
+    def test_a_run_without_a_report_names_the_phone_that_is_connected(self):
+        answer = self.phone
+        # The moto g does not say which apps are in use: a plan for it ends before it starts, and such a plan has no report.
+        self.phone = lambda serial, bare: ((1, "", "error: closed") if serial == "ZY22ABCDEF" and bare.startswith("shell echo @0")
+                                           else answer(serial, bare))
+        # A scan of the Pixel, or a change on it. Then the wizard: the moto g. After the change, Tier 1 for the moto g as well.
+        for on_the_pixel, on_the_moto in ((("1",), ()), (("3", "d", "y", "n"), ("3", "d"))):
+            self.devices = [PIXEL, MOTO]
+            run = self.report_of(("1", *on_the_pixel, "c", "2", *on_the_moto))
+            self.assertEqual((run["report"], run["device"]["serial"], run["device"]["model"]), (None, "ZY22ABCDEF", "moto g"), on_the_pixel)
+
+
+class TestNamedPhone(ConnectionCase):
+    """B3: --serial, or $ANDROID_SERIAL, names the device that adb lists under exactly that name, whatever its transport."""
+
+    PAIRED = "adb-R58M12345-AbCdEf._adb-tls-connect._tcp"  # as adb lists a phone that was paired by QR code: no address, and not on USB
+    MOTO_SAYS = "  [OK] Connected: motorola moto g (Android 14, SDK 34)\n"
+
+    def attach(self, name, state="device"):
+        """A moto g that adb lists under `name`, beside the Pixel on the cable."""
+        self.devices = [PIXEL, f"{name} {state} product:lake model:moto_g device:lake transport_id:7"]
+        self.props[name] = {"ro.product.manufacturer": "motorola", "ro.product.model": "moto g"}
+
+    def scan(self, *argv):
+        """A scan without a terminal. Returns the exit code, stdout, stderr and the serials that a command was sent to."""
+        code, out, err = self.run_main(*argv, "--scan", tty=False)
+        return code, out, err, {c.split()[1] for c in self.commands if c.startswith("-s ")}
+
+    def test_a_phone_paired_by_qr_code_is_reached_under_the_name_adb_lists(self):
+        self.attach(self.PAIRED)
+        code, out, err, asked = self.scan("--serial", self.PAIRED)
+        self.assertEqual((code, err), (0, ""))  # it was "USB device with serial '...' was not found."
+        self.assertIn(self.MOTO_SAYS, out)
+        self.assertIn(f"-s {self.PAIRED} shell pm list packages --user 0", self.commands)  # the scan ran there
+        self.assertEqual(asked, {self.PAIRED})
+
+    def test_an_emulator_is_reached_under_its_name(self):
+        self.attach("emulator-5554")
+        code, out, err, asked = self.scan("--serial", "emulator-5554")
+        self.assertEqual((code, err, asked), (0, "", {"emulator-5554"}))
+        self.assertIn(self.MOTO_SAYS, out)
+
+    def test_a_phone_on_the_cable_is_reached_by_its_serial_and_no_other_phone_is_asked_anything(self):
+        self.attach("ZY22ABCDEF")
+        code, out, err, asked = self.scan("--serial", "ZY22ABCDEF")
+        self.assertEqual((code, err, asked), (0, "", {"ZY22ABCDEF"}))  # nothing went to the Pixel, which the run did not name
+        self.assertIn(self.MOTO_SAYS, out)
+
+    def test_an_address_that_adb_lists_as_ready_is_taken_from_the_list(self):
+        self.attach("192.168.1.5:5555")
+        code, out, err, asked = self.scan("--serial", "192.168.1.5:5555")
+        self.assertEqual((code, err, asked), (0, "", {"192.168.1.5:5555"}))
+        self.assertIn(self.MOTO_SAYS, out)
+        self.assertEqual([c for c in self.commands if c.startswith("connect")], [])  # adb is connected to it: nothing to connect to
+
+    def test_the_name_can_come_from_the_environment(self):
+        self.attach(self.PAIRED)
+        with patch.dict(os.environ, {"ANDROID_SERIAL": self.PAIRED}):
+            code, out, err, asked = self.scan()
+        self.assertEqual((code, err, asked), (0, "", {self.PAIRED}))
+        self.assertIn(self.MOTO_SAYS, out)
+
+    def test_a_name_that_adb_does_not_list_ends_with_the_message_it_had(self):
+        for name in ("ZY22ABCDEF", self.PAIRED):
+            self.commands.clear()
+            code, _out, err, asked = self.scan("--serial", name)  # only the Pixel is attached
+            self.assertEqual((code, asked), (1, set()), name)
+            self.assertEqual(err, f"  [ERR] Failed to connect to specified device '{name}': USB device with serial '{name}' was not found.\n")
+
+    def test_a_named_phone_that_is_not_authorized_yet_is_still_waited_for(self):
+        self.attach("ZY22ABCDEF", state="unauthorized")
+        listed = self.phone
+
+        def accepting_phone(serial, bare):  # the user accepts "Allow USB debugging?" while the tool asks adb for the third time
+            if bare == "devices -l" and self.commands.count("devices -l") == 3:
+                self.attach("ZY22ABCDEF")
+            return listed(serial, bare)
+
+        self.phone = accepting_phone
+        code, out, err, asked = self.scan("--serial", "ZY22ABCDEF")
+        self.assertEqual((code, err, asked), (0, "", {"ZY22ABCDEF"}))
+        self.assertIn(self.MOTO_SAYS, out)
 
 
 if __name__ == "__main__":

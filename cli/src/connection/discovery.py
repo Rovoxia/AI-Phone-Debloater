@@ -219,7 +219,9 @@ class MdnsDiscovery:
             )
 
         services: list[DiscoveredService] = []
-        for line in stdout.splitlines():
+        # Any device on the network can announce a name, and the name is printed. As in list_devices(), a character
+        # that is not printable becomes "?" before the lines are split. So a name with "?" can differ from the one adb knows.
+        for line in "".join(ch if ch.isprintable() or ch in "\t\r\n" else "?" for ch in stdout).splitlines():
             line = line.strip()
             if not line or line.startswith("List of"):
                 continue

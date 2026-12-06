@@ -873,7 +873,7 @@ class TestConnectionManager(unittest.TestCase):
         self.assertEqual(reason, "")
 
     @patch("connection.manager.AdbClient")
-    def test_reconnect_picks_most_recent_device(self, mock_client_cls):
+    def test_reconnect_takes_the_phone_that_was_named_and_none_without_a_name(self, mock_client_cls):
         from connection.models import RememberedDevice
 
         mock_client_cls.return_value = MagicMock()
@@ -882,12 +882,13 @@ class TestConnectionManager(unittest.TestCase):
         new = RememberedDevice("NEW456", "New", "Google", "Pixel 9", "usb", "", "2026-01-01T00:00:00")
         registry.load_all.return_value = [old, new]
         mgr = ConnectionManager(adb_path="dummy_adb", registry=registry)
-        mgr.mdns = MagicMock()
-        mgr.mdns.get_connect_services.return_value = []
-        attached = DeviceInfo(serial="NEW456", state="device", physical_id="NEW456", model="Pixel 9")
-        with patch.object(mgr, "get_attached_devices", return_value=[attached]):
-            dev = mgr.reconnect_remembered(timeout=1.0)
-        self.assertIs(dev, attached)
+        attached = [DeviceInfo(serial=serial, state="device", physical_id=serial) for serial in ("NEW456", "OLD123")]
+        with patch.object(mgr, "get_attached_devices", return_value=attached):
+            with self.assertRaises(TypeError):  # without the id of a phone it took the one that was connected last
+                mgr.reconnect_remembered(timeout=1.0)
+            self.assertIsNone(mgr.active_device)
+            dev = mgr.reconnect_remembered(physical_id="OLD123", timeout=1.0)
+        self.assertIs(dev, attached[1])  # the phone that was named, not the one that was connected last
 
     @patch("connection.manager.AdbClient")
     def test_reconnect_identity_mismatch_does_not_touch_registry(self, mock_client_cls):
@@ -906,7 +907,7 @@ class TestConnectionManager(unittest.TestCase):
             serial="192.168.1.50:5555", state="device", physical_id="OTHER999"
         )
         with patch.object(mgr, "get_attached_devices", return_value=[]):
-            dev = mgr.reconnect_remembered(timeout=1.0)
+            dev = mgr.reconnect_remembered(physical_id="MINE123", timeout=1.0)
 
         self.assertIsNone(dev)
         self.assertIsNone(mgr.active_device)
