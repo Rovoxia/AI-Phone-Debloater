@@ -125,6 +125,15 @@ class TestVersionSSOT(unittest.TestCase):
         """A VERSION that CHANGELOG.md has no entries for would fail the release: --check says so first."""
         self.assertTrue(any("CHANGELOG.md" in error for error in sync_version.check_all("99.99.99")))
 
+    def test_a_section_without_an_entry_gives_no_release_notes(self):
+        """A heading alone is no release note: --check and the release workflow fail on such a section."""
+        with tempfile.TemporaryDirectory() as tmp:
+            changelog = Path(tmp) / "CHANGELOG.md"
+            changelog.write_text("## [1.1.0] - 2026-01-02\n\n### Fixed\n\n## [1.0.0] - 2026-01-01\n\n- a\n", encoding="utf-8")
+            with patch.object(sync_version, "CHANGELOG_FILE", changelog):
+                self.assertEqual(sync_version.release_notes("1.1.0"), "")
+                self.assertEqual(sync_version.release_notes("1.0.0"), "- a")
+
 
 SECURITY_ROWS = "| 1.4.x   | :white_check_mark: |\n| < 1.4   | :x: |\n"
 SECURITY_TEXT = (
