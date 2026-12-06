@@ -25,7 +25,7 @@ if str(CLI_SRC) not in sys.path:
 import adb_tools
 import debloat_engine as eng
 import safety
-from connection import ConnectionManager
+from connection import AdbClient, ConnectionManager
 
 BLOAT = "com.example.bloat"        # tier 1 rule, app name "Example Bloat"
 NORULE = "com.example.norule"      # installed, no rule
@@ -706,7 +706,7 @@ class TestPhoneIdentity(EngineTestCase):
         self.phone = {"state": "device", "ro.product.manufacturer": "TestMaker", "ro.product.model": "TestPhone", "ro.serialno": "SERIAL1"}
         self.at: dict[str, dict] = {}  # part of a command line -> what the phone changes to when that command arrives
         for p in (patch.object(eng, "ConnectionManager", ConnectionManager),
-                  patch.object(eng.AdbClient, "run_cmd", lambda _client, cmd, timeout=None: self.fake_run_cmd(cmd)),
+                  patch.object(AdbClient, "run_cmd", lambda _client, cmd, timeout=None: self.fake_run_cmd(cmd)),
                   # Nothing leaves the test: adb's server is not looked for on this computer, and the list of known phones is not the one in the home folder.
                   patch("socket.create_connection", side_effect=OSError("no adb server in a test")),
                   patch("connection.device_registry.DEFAULT_REGISTRY_DIR", self.tmp / "registry")):
