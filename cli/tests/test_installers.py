@@ -175,21 +175,43 @@ class TestInstallers(StubBin, unittest.TestCase):
                 self.assertEqual(sorted(path.name for path in self.installed.rglob("*")), ["module_of_the_old_version.py", "src"])
                 self.assertEqual((list(self.scratch.iterdir()), self.calls()), ([], []))
 
-    def test_install_folder_that_is_a_link_is_cleaned_like_a_folder(self):
-        """find does not go into a start folder that is a link. A file that the new version no longer has would stay: the
-        engine reads every rule file that lies in rules/."""
+    def old_install(self, version, folder):
+        """What an earlier start left: files that the new version no longer has, a snapshot that an older version saved,
+        and the platform-tools that the engine downloaded."""
+        for name, text in (("VERSION", version + "\n"), ("src/module_of_an_old_version.py", ""), ("rules/rule_file_of_an_old_version.json", "{}"),
+                           ("backups/snapshot.json", "{}"), ("tools/platform-tools/adb", "")):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+
+    def scripts(self):
+        return (("run.sh", self.run_sh()), ("bridge.sh", self.bridge_sh(self.closed_port())))
+
+    def test_an_update_removes_the_files_of_the_old_version_and_keeps_the_snapshots(self):
+        """The engine reads every rule file that lies in rules/: one that the new version no longer has must not stay.
+        The platform-tools stay only when the version is the same."""
+        for name, script in self.scripts():
+            for version, tools_kept in ((VERSION, True), ("0.0.1", False)):
+                with self.subTest(script=name, installed=version):
+                    shutil.rmtree(self.installed, ignore_errors=True)
+                    self.old_install(version, self.installed)
+                    self.pipe_to_bash(script)
+                    self.assert_installed()
+                    left = {str(path.relative_to(self.installed)) for path in self.installed.rglob("*_old_version.*")}
+                    self.assertEqual((left, (self.installed / "backups" / "snapshot.json").read_text(encoding="utf-8"),
+                                      (self.installed / "tools" / "platform-tools" / "adb").is_file()), (set(), "{}", tools_kept))
+
+    def test_an_install_folder_that_is_a_link_keeps_what_else_lies_behind_the_link(self):
+        """The folder behind a link that the user made can hold more than the tool: nothing is deleted through the link."""
         real = self.tmp / "other disk"
-        (real / "backups").mkdir(parents=True)
-        (real / "backups" / "snapshot.json").write_text("{}", encoding="utf-8")
-        self.installed.symlink_to(real)
-        for script in (self.run_sh(), self.bridge_sh(self.closed_port())):
-            old = real / "rules" / "rule_file_of_the_old_version.json"
-            old.parent.mkdir(exist_ok=True)
-            old.write_text("{}", encoding="utf-8")
-            self.pipe_to_bash(script)
-            self.assert_installed()
-            self.assertEqual((old.exists(), self.installed.is_symlink(), (real / "backups" / "snapshot.json").read_text(encoding="utf-8")),
-                             (False, True, "{}"))
+        self.old_install(VERSION, real)
+        (real / "file of the user.txt").write_text("mine", encoding="utf-8")
+        self.installed.symlink_to(real, target_is_directory=True)
+        for name, script in self.scripts():
+            with self.subTest(script=name):
+                self.pipe_to_bash(script)
+                self.assert_installed()
+                self.assertEqual((self.installed.is_symlink(), (real / "file of the user.txt").read_text(encoding="utf-8"),
+                                  (real / "backups" / "snapshot.json").read_text(encoding="utf-8")), (True, "mine", "{}"))
 
     def test_run_sh_in_a_terminal_window_opens_the_menu_on_the_terminal(self):
         code, shown = self.on_terminal([BASH], script=self.run_sh())
@@ -219,6 +241,7 @@ class TestInstallers(StubBin, unittest.TestCase):
         self.assertIn("neither 'unzip' nor 'python3' is installed", result.stderr)
         self.assertNotIn("command not found", result.stderr)
         self.assertFalse(self.installed.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [], "the script left temporary files behind")
 
     def assert_bridge_started(self, result):
         """The launcher was run once for its version, without the token. Only then the app was opened, once, and the
@@ -248,9 +271,11 @@ class TestInstallers(StubBin, unittest.TestCase):
         taken = self.tmp / "input of the opener"
         self.link("cat")
         # This opener reads its input to the end. It returns when the bridge has started, or after 10 seconds.
-        self.recorder("xdg-open", f"cat > {shlex.quote(str(taken))}\n" + self.until_logged("--bridge") + self.record("opener-returns"))
+        self.recorder("xdg-open", f"echo OPENER-NOISE; echo OPENER-NOISE >&2\ncat > {shlex.quote(str(taken))}\n"
+                                  + self.until_logged("--bridge") + self.record("opener-returns"))
         result = self.pipe_to_bash(self.bridge_sh(self.closed_port()))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("OPENER-NOISE", result.stdout + result.stderr, "the opener wrote into the output of the script")
         end = time.monotonic() + 10  # the opener may write its last line after the script has ended
         while len(self.calls()) < 4 and time.monotonic() < end:
             time.sleep(0.01)
