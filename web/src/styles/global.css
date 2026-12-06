@@ -3,17 +3,20 @@
 /* Dark theme. The page follows the OS, and the header toggle can pin one scheme: it writes "light"
    or "dark" into <meta name="color-scheme"> (Navbar.astro; SeoHead.astro before first paint).
    `dark:` and `@variant dark` match in both cases, so no style waits for a script.
-   The selectors need :has() (Chrome 105, Firefox 121, Safari 15.4). A browser that reads this
-   style sheet without it (Chrome 99 to 104, Firefox 97 to 120) keeps the light colours of the
-   page, and its native UI still follows the OS: `color-scheme: light dark` below needs no :has().
-   The toggle changes no colour of the page there. It stores the choice and writes theme-color,
-   the colour of the browser's toolbar. */
+   Reading the pin needs :has() (Chrome 105, Firefox 121, Safari 15.4). A browser that reads this
+   style sheet without it (Chrome 99 to 104, Firefox 97 to 120) cannot see the pin, so the
+   `@supports` branch gives it the scheme of the OS, which its native UI follows as well:
+   `color-scheme: light dark` below needs no :has(). The toggle changes no colour of the page
+   there. It stores the choice and writes theme-color, the colour of the browser's toolbar. */
 @custom-variant dark {
   &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]), :root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
     @slot;
   }
   @media (prefers-color-scheme: dark) {
     &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"])), :root:not(:has(> head > meta[name="color-scheme"][content="light"])) *) {
+      @slot;
+    }
+    @supports not selector(:has(*)) {
       @slot;
     }
   }
@@ -141,8 +144,7 @@
 
 @layer base {
   :root {
-    /* Native UI (canvas, scrollbars, form controls) follows the same scheme as the tokens, in a
-       browser that knows :has(). */
+    /* Native UI (canvas, scrollbars, form controls) follows the same scheme as the tokens. */
     color-scheme: light dark;
 
     &:has(> head > meta[name="color-scheme"][content="dark"]) {
