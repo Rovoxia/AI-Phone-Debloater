@@ -322,12 +322,33 @@ def read_package_names(path) -> list[str]:
 
 def writable(path) -> None:
     """DebloatError when no file can be written at `path`; its folder is made. For a file that the command line names,
-    before the run: a path that cannot be used must stop the run before the phone is changed, not after."""
+    before the run: a path that cannot be used must stop the run before the phone is changed, not after.
+
+    The system is asked by doing what the write will do. os.access() answers from the file's attributes on Windows: it
+    says yes for a folder that the user may not write to, and for a file that another program holds open."""
     target = Path(path)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        if target.is_dir() or not os.access(target if target.exists() else target.parent, os.W_OK):
-            raise OSError("it is a folder, or it cannot be written")
+        if target.is_dir(): raise OSError("it is a folder, or it cannot be written")
+        try:
+            # O_EXCL: the file is made here or not at all, in one step. So a file that was there is never removed or emptied.
+            # Nor is a file made through a link. Linux and macOS refuse that by themselves. Windows makes the file that the
+            # link points to, and unlink() below would then remove the link, which this check did not make.
+            if target.is_symlink(): raise FileExistsError
+            os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+        except FileExistsError:
+            # A file is opened as the write will open it, but not emptied: what it holds stays. A FIFO or a device is not
+            # opened: a FIFO makes the opener wait for a reader, and it ends what a reader is reading. There os.access()
+            # decides, as it did: Linux and macOS check the user's rights in it.
+            if target.is_file():
+                os.close(os.open(target, os.O_WRONLY))
+            elif not os.access(target if target.exists() else target.parent, os.W_OK):
+                raise OSError("it is a folder, or it cannot be written") from None
+        else:
+            try:
+                target.unlink()  # made by this check a moment ago
+            except OSError:
+                pass  # the file could be made, which was the question: the write will find it there, empty
     except OSError as exc:
         raise DebloatError(f"Cannot write {path}: {exc}") from exc
 
@@ -610,10 +631,17 @@ class SnapshotManager:
         self.logger = logger
 
     def check_folder(self):
-        """DebloatError when the folder cannot be made or written to. For a run that will write there, before it changes the phone."""
+        """DebloatError when the folder cannot be made or written to. For a run that will write there, before it changes the phone.
+
+        The system is asked by doing: a file is made in the folder and removed again, which is what a snapshot needs.
+        os.access() says yes for every folder on Windows, also for one that the user may not write to."""
         try:
             self.backups_dir.mkdir(parents=True, exist_ok=True)
-            if not os.access(self.backups_dir, os.W_OK): raise OSError("it cannot be written to")
+            # A name that no file of the folder has. Not tempfile: on Windows the one of Python 3.11 tries name after name
+            # when the folder refuses the file, and the run would wait there instead of ending.
+            probe = self.backups_dir / f".write-check-{os.urandom(8).hex()}"
+            os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            probe.unlink()
         except OSError as exc:
             raise DebloatError(f"The folder {self.backups_dir} cannot be used: {exc.strerror or exc}. "
                                "The tool writes its snapshots and its exports there. Nothing was changed.") from exc
@@ -1459,9 +1487,15 @@ class DebloatEngine:
         The same model is never enough: two phones can have it. Nor is the same serial: phones of two models can
         report one serial number, and a Wi-Fi address goes from one phone to the next."""
         theirs, mine = self._snapshot_serials(snap_dev)
+        hardware = self.device.hardware_serial
+        # adb's serial says which phone it is only on a cable. An address and an emulator name say where a phone is, and the
+        # next phone gets them. An mDNS name is what a device on the network says of itself. A snapshot that names its phone
+        # by one of those is not known to be this phone's.
+        # A phone that names no serial number is the exception: adb's name for it is all that is known of it.
+        says_which = not hardware or TransportType.from_serial(self.device.serial) is TransportType.USB
         # A snapshot without a hardware serial that was taken on a cable names the phone by its USB serial, which is the
         # hardware serial: it stays this phone's when adb calls the phone by an address now.
-        return bool(theirs) and theirs in (mine, self.device.hardware_serial) and snap_dev.get("model") == self.device.model
+        return bool(theirs) and (theirs == hardware or (says_which and theirs == mine)) and snap_dev.get("model") == self.device.model
 
     def restore(self, ident=None, selected_pkgs=None):
         if ident is None:
@@ -1490,8 +1524,15 @@ class DebloatEngine:
             # _safe(): what a snapshot file says must not drive the terminal, here and wherever else it is printed.
             # The two phones as they are known, and not "another phone": a snapshot of this phone that an older release
             # took on a cable has another serial than the phone has over Wi-Fi.
+            here = f"The connected phone is {self.device.model} (serial {mine or self.device.serial})."
+            if theirs == mine and snap_dev.get("model") == self.device.model:
+                # The same model under the same name, and still not known to be this phone's: see _own_snapshot().
+                # Shown on both sides the name would tell the user nothing, so the line says why it proves nothing.
+                kind = ("emulator name" if TransportType.from_serial(theirs) is TransportType.EMULATOR
+                        else "network address" if ":" in theirs else "network name")  # the last: an mDNS name
+                here = f"It names its phone only by that {kind}. Another phone can have that {kind} now."
             self.logger.warning(_safe(f"This snapshot was taken on {snap_dev.get('manufacturer') or '?'} {snap_dev.get('model') or '?'} "
-                                      f"(serial {theirs or '?'}). The connected phone is {self.device.model} (serial {mine or self.device.serial})."))
+                                      f"(serial {theirs or '?'}). {here}"))
             # Another phone's snapshot would switch on what the owner of this phone has switched off. A dry run changes
             # nothing and asks nothing.
             if not (self.dry_run or self._confirmed or self._tty()):

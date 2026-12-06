@@ -474,7 +474,7 @@ class ConnectionManager:
                 except BaseException as exc:
                     # The phone listens on the network now, or may, for a switch that did not happen.
                     if tcpip_on is not False:
-                        self._note_open_tcp_port(exc, sure=bool(tcpip_on))
+                        self._note_open_tcp_port(exc, current.serial, sure=bool(tcpip_on))
                     raise
 
             elif target_transport.lower() == "usb":
@@ -498,15 +498,17 @@ class ConnectionManager:
                 raise SecurityValidationError(f"Unknown transport type: {target_transport}")
 
     @staticmethod
-    def _note_open_tcp_port(exc: BaseException, sure: bool) -> None:
+    def _note_open_tcp_port(exc: BaseException, serial: str, sure: bool) -> None:
         """Say how the phone is left by a switch to Wi-Fi that failed with `exc`, in the text of that error.
 
         `adb usb` would take `adb tcpip` back, but it restarts adbd a second time and was never tried on a phone
         right after the first: the user is told how to end it instead.
+        `serial` is the one the phone has on the cable. The command names it: adb can list the phone a second time
+        by now, at its address, and it then refuses a command that names no serial.
         `sure` is False when adb never said that the phone took `adb tcpip`.
         """
         note = (f"The phone {'accepts' if sure else 'may accept'} adb on TCP port 5555 until it restarts. "
-                '"adb usb" or a restart of the phone ends that.')
+                f'"adb -s {serial} usb" or a restart of the phone ends that.')
         if isinstance(exc, Exception):
             text = str(exc).rstrip()
             if text and not text.endswith((".", "!", "?")):

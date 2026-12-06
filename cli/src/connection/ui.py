@@ -214,7 +214,9 @@ class ConnectionUI:
                 else:
                     print(yellow(f"Invalid option '{choice}'"))
             except (ConnectionError, DeviceNotFoundError, DeviceUnauthorizedError, PairingError) as exc:
-                print(f"\n  {red('[ERR]')} {_safe(exc)}")  # the text can quote what adb or a phone said
+                # The text can quote what adb or a phone said, so each line of it is filtered. The line break stays, as in the
+                # error lines of the engine: what adb says when a command fails can have several lines.
+                print(f"\n  {red('[ERR]')} " + "\n".join(map(_safe, str(exc).split("\n"))))
                 print(f"  {dim('Tip: Select [5] to run Connection Diagnostics for troubleshooting.')}\n")
             except OperationCancelledError:
                 print(f"\n  {yellow('Operation cancelled.')}\n")
@@ -239,9 +241,10 @@ class ConnectionUI:
         self.mgr.initialize()
         # The phone that scans the code announces itself over mDNS. Without it the wait below could only run out.
         if not self.mgr.mdns.check_mdns():
+            # This text is shown in the main menu and in the menu of connection_wizard(), and the keys differ: both ways are named.
             raise DiscoveryError(
                 "adb reports no running mDNS service. The QR code cannot work without it. "
-                "Pair with the 6-digit code instead (menu option w, then 3), "
+                "Pair with the 6-digit code instead (main menu: w, then 3; connection menu: 3, then 2), "
                 "or pass --wireless IP:PORT for a phone that is already paired."
             )
 

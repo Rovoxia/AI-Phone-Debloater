@@ -274,7 +274,9 @@ class TestSwitchToWifi(ConnectionCase):
 
     ROUTE = (0, "192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.20\n", "")
     NO_ADDRESS = "Could not automatically detect the phone's Wi-Fi IP address. Check Wi-Fi settings on the phone or use mDNS discovery."
-    TCP_OPEN = 'The phone accepts adb on TCP port 5555 until it restarts. "adb usb" or a restart of the phone ends that.'
+    # The command names the phone by the serial it has on the cable: after a switch that failed, adb can list the phone a
+    # second time, at its address, and "adb usb" without a serial is then refused ("more than one device/emulator").
+    TCP_OPEN = 'The phone accepts adb on TCP port 5555 until it restarts. "adb -s R58M12ABCDE usb" or a restart of the phone ends that.'
     TCP_MAYBE_OPEN = TCP_OPEN.replace("accepts", "may accept")
     REFUSED = (0, "failed to connect to '192.168.1.20:5555': Connection refused\n", "")
     ROUTES, DHCP = "-s R58M12ABCDE shell ip route", "-s R58M12ABCDE shell getprop dhcp.wlan0.ipaddress"
@@ -572,6 +574,16 @@ class TestConnectionTexts(ConnectionCase):
         self.assertNotIn("\x1b", out + err)
         self.assertNotIn("\x07", out + err)
 
+    def test_an_error_of_two_lines_is_shown_in_two_lines_by_the_wizard(self):
+        # What adb says when a command fails can have several lines. The wizard printed "?" in the place of the line break;
+        # the menu, which shows the same error for w, 4, never did. A character that could drive the terminal is still "?".
+        self.devices = []  # no phone attached: the wizard opens
+        self.answers["mdns services"] = (1, "", "* daemon not running; starting now at tcp:5037\x1b[2J\nerror: closed\n")
+        _code, out, err = self.run_main(answers=["3", "3", "0", "0"])  # Wi-Fi by hand (3): search the network (3). Then out.
+        self.assertIn("\n  [ERR] adb mdns services failed (rc=1): * daemon not running; starting now at tcp:5037?[2J\n"
+                      "error: closed\n  Tip: Select [5] to run Connection Diagnostics for troubleshooting.\n", out)
+        self.assertNotIn("\x1b", out + err)
+
     def diagnostics_on(self, system):
         """The --diagnostics report of a computer where every hint is due: no adb server, no phone, mDNS off."""
         self.devices = []
@@ -782,13 +794,21 @@ class QrCase(ConnectionCase):
 class TestQrPairingNeedsMdns(QrCase):
     """D3: the phone that scans the QR code announces itself over adb's mDNS discovery. When that is off, the flow stops before it starts."""
 
+    # The hint is printed in the menu and in the wizard (the connection menu), and the way to the pairing code is not the same in the two.
     NO_MDNS = ("adb reports no running mDNS service. The QR code cannot work without it. Pair with the 6-digit code instead "
-               "(menu option w, then 3), or pass --wireless IP:PORT for a phone that is already paired.")
+               "(main menu: w, then 3; connection menu: 3, then 2), or pass --wireless IP:PORT for a phone that is already paired.")
 
     def mdns_off(self):
         self.answers["mdns check"] = MDNS_OFF
         # Were the flow to start all the same, its first look for the phone would end it here, not after two minutes.
         self.answers["mdns services"] = KeyboardInterrupt()
+
+    def follow_the_hint(self, menu, *then):
+        """A session in which the user types the two keys that the hint names for this menu, then what the phone shows
+        under "Pair device with pairing code", then `then`. Returns the commands of a pairing that adb was sent."""
+        keys = re.search(rf"{menu}: (\w), then (\w)", self.NO_MDNS).groups()
+        self.run_main(answers=[*keys, "192.168.1.30:37001", "123456", *then])
+        return self.pairing_commands()
 
     def test_qr_pair_ends_at_once_with_the_reason_and_the_ways_that_work(self):
         self.mdns_off()
@@ -813,6 +833,16 @@ class TestQrPairingNeedsMdns(QrCase):
         self.assertEqual(self.pairing_commands(), ["mdns check"])
         self.assertNotIn(self.QR_SCREEN, out)
         self.assertEqual(out.count("[2] CONNECT VIA WI-FI (QR Code Pairing)"), 2)
+
+    def test_in_the_menu_the_keys_that_the_hint_names_lead_to_the_pairing_code(self):
+        # Enter: no address to connect to after the pairing. Then out of the menu.
+        self.assertEqual(self.follow_the_hint("main menu", "", "0"), ["pair 192.168.1.30:37001 123456"])
+
+    def test_in_the_wizard_the_keys_that_the_hint_names_lead_to_the_pairing_code(self):
+        self.devices = []  # no phone attached: the wizard opens
+        # Enter: no address to connect to after the pairing. The wizard then finds the phone that adb connected to by itself:
+        # Enter takes it. Then out of the menu.
+        self.assertEqual(self.follow_the_hint("connection menu", "", "", "0"), ["pair 192.168.1.30:37001 123456"])
 
     def test_a_check_that_adb_does_not_answer_counts_as_off(self):
         self.mdns_off()

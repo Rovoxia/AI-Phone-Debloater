@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -503,6 +504,49 @@ class TestSnapshotOfAnotherPhone(EngineTestCase):
         code, _run, _out, asked = self.restore(self.snapshot(5, serial="HW1", model="OtherPhone"), typed=["n"], **wifi)
         self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []))
 
+    def test_snapshot_that_names_its_phone_only_by_an_address_or_an_emulator_name_is_not_known_to_be_this_phones(self):
+        # A release that knew no hardware serial named a phone on Wi-Fi by its address and an emulator by its slot. The next
+        # phone of that model gets the address, and the next emulator the slot: such a snapshot was restored to it without a question.
+        for name, kind in (("192.168.1.20:5555", "network address"), ("emulator-5554", "emulator name"),
+                           ("adb-HW0-a1b2c3._adb-tls-connect._tcp", "network name")):  # the last: as adb lists a phone that was paired by QR code
+            here = {"serial": name, "hardware_serial": "HW1"}
+            path = self.snapshot(2, serial=name)
+            code, run, _out, asked = self.restore(**here)
+            self.assertEqual((code, asked, self.mutating()), (1, [], []), name)
+            self.assertEqual(run["error"], f"No backup snapshot found for this device ({name}). Run --list-snapshots and pass one to --restore.")
+            # Named, it is asked about. The warning does not show the same name twice: it says why that name proves nothing.
+            code, _run, out, asked = self.restore(path, typed=["n"], **here)
+            self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []), name)
+            self.assertIn(f"  [WARN] This snapshot was taken on Test TestPhone (serial {name}). It names its phone only by that {kind}. "
+                          f"Another phone can have that {kind} now.\n  [WARN] Cancelled; nothing restored.\n", out)
+            code, run, _out, asked = self.restore(path, terminal=False, **here)
+            self.assertEqual((code, asked, self.mutating(), run["error"]), (1, [], [], self.NO_TERMINAL), name)
+            # The menu does not mark it, and Enter does not take it.
+            restored, out, asked = self.menu_restore("", **here)
+            self.assertEqual((restored, asked), (None, [self.NO_DEFAULT]), name)
+            self.assertNotIn("[this phone]", out, name)
+
+    def test_cable_serial_and_the_name_of_a_phone_without_a_serial_number_still_say_whose_snapshot_it_is(self):
+        # adb's serial of a phone on a cable says which phone it is, also where the phone itself reports another serial number.
+        old = self.snapshot(1)  # written by a release that knew no hardware serial
+        for hardware in ("SERIAL1", "HW1"):
+            code, run, out, asked = self.restore(hardware_serial=hardware)
+            self.assertEqual((code, run["report"]["snapshot"], run["report"]["restored"], asked), (0, old, [BLOAT], []), hardware)
+            self.assertNotIn("This snapshot was taken on", out, hardware)
+        # A phone that names no serial number has nothing but adb's name for it: its snapshot is found by that name, as before.
+        nameless = {"serial": "192.168.1.20:5555"}
+        at = self.snapshot(2, serial="192.168.1.20:5555")
+        code, run, out, asked = self.restore(**nameless)
+        self.assertEqual((code, run["report"]["snapshot"], run["report"]["restored"], asked), (0, at, [BLOAT], []))
+        self.assertNotIn("This snapshot was taken on", out)
+        self.assertEqual(self.restore(at, terminal=False, **nameless)[0], 0)
+
+    def test_snapshot_that_names_another_address_than_the_phone_has_keeps_the_line_with_the_two_names(self):
+        path = self.snapshot(2, serial="192.168.1.20:5555")
+        code, _run, out, asked = self.restore(path, typed=["n"], serial="192.168.1.9:5555", hardware_serial="HW1")
+        self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []))
+        self.assertIn(self.taken_on("Test TestPhone (serial 192.168.1.20:5555)", "TestPhone (serial 192.168.1.9:5555)"), out)
+
     def test_serial_of_this_phone_with_another_model_is_not_this_phones_snapshot(self):
         # Phones of two models can report one serial number (some makers give the same one to all of theirs), and a
         # Wi-Fi address goes from one phone to the next.
@@ -527,11 +571,12 @@ class TestSnapshotOfAnotherPhone(EngineTestCase):
         self.assertEqual((restored, asked), (None, [self.NO_DEFAULT]))
         self.assertIn("  [1] snapshot_TestPhone_20260102_000000.json — Test ?, serial SERIAL1 (1 pkgs, 2026-01-02T00:00:00)\n", out)
 
-    def menu_restore(self, *typed):
-        """Menu option 8 with these answers. Returns the snapshot it restored from (None when it restored nothing), what
-        it printed and what it asked."""
+    def menu_restore(self, *typed, **phone):
+        """Menu option 8 with these answers, on a phone as restore() takes it. Returns the snapshot it restored from (None
+        when it restored nothing), what it printed and what it asked."""
         engine = self.make_engine()
         engine._confirmed = False  # the menu runs without --yes
+        vars(engine.device).update(phone)
         self.commands.clear()
         with patch("builtins.input", side_effect=[*typed, AssertionError("a question more than the test answers")]) as asked, \
                 patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", out), patch.object(eng.DebloatEngine, "_tty", return_value=True):
@@ -622,10 +667,13 @@ class TestBackupsFolder(EngineTestCase):
     def test_folder_that_is_there_but_cannot_be_written_stops_a_change_too(self):
         self.backups = self.tmp / "backups"
         engine = self.make_engine()
-        with patch.object(eng.os, "access", return_value=False), self.assertRaises(eng.DebloatError) as ctx:
+        # The tool asks by doing: it makes a file in the folder. Here the system says no to that, as it does where the user may not write.
+        with patch.object(eng.os, "open", side_effect=PermissionError(13, "Permission denied")) as opened, self.assertRaises(eng.DebloatError) as ctx:
             engine.debloat_tier(1)
-        self.assertEqual(str(ctx.exception), f"The folder {self.backups} cannot be used: it cannot be written to. "
+        self.assertEqual(str(ctx.exception), f"The folder {self.backups} cannot be used: Permission denied. "
                                              "The tool writes its snapshots and its exports there. Nothing was changed.")
+        (file, flags, _mode), = (asked.args for asked in opened.call_args_list)  # asked once: for a file of its own, made in that folder
+        self.assertEqual((file.parent, flags), (self.backups, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
         self.assertEqual(self.mutating(), [])
 
 
@@ -1584,9 +1632,11 @@ class TestRunFiles(EngineTestCase):
         # A folder in the place of the file, and a file that cannot be written, are found out as early.
         self.assertEqual(self.main("--tier", "1", "--report-json", str(self.tmp / "new")), 1)
         engine = self.make_engine()
-        with patch.object(eng.os, "access", return_value=False) as access:
+        # The file of the first run is there, so the tool makes none: it asks the system for the file as the write will, and the system says no.
+        with patch.object(eng.os, "open", side_effect=[FileExistsError(17, "File exists"), PermissionError(13, "Permission denied")]) as opened:
             self.assertEqual(self.main("--tier", "1", "--report-json", str(path), engine=engine), 1)
-        access.assert_called_once_with(path, os.W_OK)
+        self.assertEqual([(asked.args, asked.kwargs) for asked in opened.call_args_list],
+                         [((path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), {}), ((path, os.O_WRONLY), {})])
         self.assertEqual(self.commands, [])
 
     def test_export_path_that_cannot_be_used_stops_the_run_before_the_phone_is_changed(self):
@@ -1602,7 +1652,7 @@ class TestRunFiles(EngineTestCase):
                 self.assertRegex(run["error"], rf"^Cannot write {re.escape(str(bad))}: .")
                 report.unlink()
             engine = self.make_engine()
-            with patch.object(eng.os, "access", return_value=False):  # a file, or a folder, that the user may not write
+            with patch.object(eng.os, "open", side_effect=PermissionError(13, "Permission denied")):  # a folder that the user may not write to
                 self.assertEqual(self.main("--tier", "1", "--yes", flag, str(self.tmp / "out"), engine=engine), 1, flag)
             self.assertEqual(self.commands, [], flag)
         # A path that can be used: its folder is made, and the file is written after the change.
@@ -1610,6 +1660,82 @@ class TestRunFiles(EngineTestCase):
         self.assertEqual(self.main("--tier", "1", "--yes", *(part for flag, path in paths.items() for part in (flag, str(path)))), 0)
         self.assertEqual(self.mutating(), [f"shell pm disable-user --user 0 {BLOAT}"])
         self.assertEqual([path.is_file() for path in paths.values()], [True, True, True])
+
+    def test_check_of_a_path_leaves_no_file_behind_and_a_file_that_is_there_as_it_was(self):
+        # To find out whether a file can be made, the tool makes it and takes it away again. A file that is there was not made
+        # by the check: it is not taken away, and nothing in it is changed.
+        new, old = self.tmp / "new.json", self.tmp / "old.csv"
+        old.write_text("kept", encoding="utf-8")
+        # The third path is a folder, so the run ends at its check: the run itself wrote neither of the two files before it.
+        self.assertEqual(self.main("--tier", "1", "--yes", "--export-json", str(new), "--export-csv", str(old), "--export-ai", str(self.tmp)), 1)
+        self.assertEqual((new.exists(), old.read_text(encoding="utf-8"), self.commands), (False, "kept", []))
+
+    def test_path_where_the_file_of_the_check_cannot_be_taken_away_is_still_used(self):
+        # On Windows another program can hold a file that was made a moment ago, and the system then removes it for nobody.
+        # The file could be made, which is all the export needs: the run goes on and writes into it.
+        out = self.tmp / "scan.json"
+        with patch.object(Path, "unlink", side_effect=PermissionError(13, "Permission denied")):
+            self.assertEqual(self.main("--scan", "--export-json", str(out)), 0)
+        self.assertEqual(len(json.loads(out.read_text(encoding="utf-8"))["packages"]), len(INSTALLED))
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "the mode of a folder does not stop root, and on Windows it stops nobody")
+    def test_folder_that_the_system_closes_stops_the_run_before_the_phone_is_changed(self):
+        # Nothing stands in for the system here: it refuses the file itself. os.access(), which the tool asked before, says
+        # yes on Windows for every folder, also for one where the write then fails.
+        closed, report = self.tmp / "closed", self.tmp / "run.json"
+        closed.mkdir()
+        closed.chmod(0o500)
+        self.addCleanup(closed.chmod, 0o700)  # the test folder is removed afterwards
+        self.assertEqual(self.main("--tier", "1", "--yes", "--report-json", str(closed / "run.json")), 1)
+        for flag in ("--export-ai", "--export-json", "--export-csv"):
+            self.assertEqual(self.main("--tier", "1", "--yes", flag, str(closed / "out"), "--report-json", str(report)), 1, flag)
+            self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["error"],
+                             f"Cannot write {closed / 'out'}: [Errno 13] Permission denied: '{closed / 'out'}'", flag)
+        self.assertEqual(self.commands, [])  # the phone was neither asked nor changed
+        self.backups = closed  # the folder of the snapshots: found out when the plan is made, before the question and the change
+        self.assertEqual(self.main("--tier", "1", "--yes", "--report-json", str(report), engine=self.make_engine()), 1)
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["error"],
+                         f"The folder {closed} cannot be used: Permission denied. "
+                         "The tool writes its snapshots and its exports there. Nothing was changed.")
+        self.assertEqual((self.mutating(), list(closed.iterdir())), ([], []))
+
+    @unittest.skipUnless(os.name == "nt", "only Windows lets a program keep a file from the others")
+    def test_file_that_another_program_holds_stops_the_run_before_the_phone_is_changed(self):
+        # A table that is open in a spreadsheet program. The file is not read-only, so os.access() says yes, and Windows
+        # then refuses the write. While it is open, Windows lets a temporary file be opened only by one who shares the
+        # right to delete it, which the check does not, as the write does not.
+        with tempfile.NamedTemporaryFile(dir=self.tmp) as held:
+            self.assertTrue(os.access(held.name, os.W_OK))
+            self.assertEqual(self.main("--tier", "1", "--yes", "--report-json", held.name), 1)
+            self.assertEqual(self.main("--tier", "1", "--yes", "--export-csv", held.name), 1)
+        self.assertEqual(self.commands, [])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "this system has no FIFO")
+    def test_check_does_not_open_a_fifo(self):
+        # Opened for writing, a FIFO makes the tool wait until a reader comes, and it ends what a reader is reading.
+        fifo = self.tmp / "fifo"
+        os.mkfifo(fifo)
+        outcome = []
+        check = threading.Thread(target=lambda: outcome.append(eng.writable(fifo)), daemon=True)
+        check.start()
+        check.join(5)
+        waits = check.is_alive()
+        if waits:  # a reader lets a check that waits go on, so that no thread is left behind
+            os.close(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
+            check.join(5)
+        self.assertEqual((waits, outcome), (False, [None]))  # it came back by itself, and it let the path pass
+
+    def test_check_makes_no_file_through_a_link(self):
+        # A link that points to a file that is not there. Windows makes that file for whoever opens the link to make a file,
+        # and the check would then take away the link in the place of the file. So the check opens no link, on any system.
+        link, behind = self.tmp / "link.json", self.tmp / "behind.json"
+        try:
+            link.symlink_to(behind)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system lets this user make no link")
+        with patch.object(eng.os, "open", side_effect=AssertionError("the check opened the link")):
+            eng.writable(link)  # the folder of the link decides, as before
+        self.assertEqual((link.is_symlink(), behind.exists()), (True, False))
 
     def test_flag_with_an_empty_value_is_wrong_usage(self):
         # An unset shell variable. Read as "flag not given", the run would take another phone or write no file.
