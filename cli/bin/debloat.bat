@@ -17,7 +17,7 @@ if exist "%CLI_DIR%\VERSION" (
     pushd "%ROOT_DIR%"
 ) else (
     echo [ERROR] VERSION file not found at "%CLI_DIR%\VERSION" or "%ROOT_DIR%\VERSION"
-    exit /b 1
+    goto :end_1
 )
 
 title AI-Phone-Debloater v%APP_VERSION%
@@ -47,26 +47,28 @@ if not defined PY call :find_console
 
 :: If Python is not found, offer to install it via PowerShell. The launcher asks first, and only at the console.
 :: Without a console it says how to go on and ends at once. No "pause" there: it would wait for a key.
-:: At the console the answer defaults to Y: set /p keeps the value at Enter. It keeps it at the end of the input
-:: too, so a question asked where the input is not the console would install without a yes.
+:: At the console only a line that starts with y is a yes. The answer defaults to N, and set /p keeps that value
+:: when it reads no text: at Enter alone, at the end of the input, and after Ctrl+C when the user then answers N
+:: to the "Terminate batch job" question of cmd.exe. A batch file cannot tell these three apart, and it cannot
+:: drop keys that were typed before the question showed. So none of them is a yes.
 if not defined PY (
     echo [INFO] Python 3.11 or newer was not found.
     if not defined CONSOLE (
         echo [ERROR] This launcher asks before it installs Python, and it found no console to ask at. Nothing was installed.
         echo [INFO] Install Python 3.11 or newer from https://www.python.org/downloads/ and start the tool again.
         echo [INFO] Or start this launcher in a Command Prompt or PowerShell window. There it asks before it installs Python.
-        exit /b 1
+        goto :end_1
     )
     echo [INFO] This launcher can download the Python 3.12.7 installer from python.org and run it.
     echo [INFO] The installer puts Python into your user profile and adds it to your PATH. Windows may ask for permission.
-    set "INSTALL_PY=Y"
-    set /p "INSTALL_PY=Install Python 3.12.7 now? [Y/n] "
+    set "INSTALL_PY=N"
+    set /p "INSTALL_PY=Install Python 3.12.7 now? Enter alone means no. [y/N] "
     echo.
     if /i not "!INSTALL_PY:~0,1!"=="y" (
         echo [INFO] Python was not installed.
         echo [INFO] Install Python 3.11 or newer from https://www.python.org/downloads/ and start the tool again in a new terminal window.
         pause
-        exit /b 1
+        goto :end_1
     )
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
         "$ErrorActionPreference = 'Stop';" ^
@@ -95,7 +97,7 @@ if not defined PY (
     echo [ERROR] Python 3.11 or newer could not be found or installed.
     echo Please install Python 3.11 or newer manually from https://www.python.org/downloads/
     pause
-    exit /b 1
+    goto :end_1
 )
 echo [OK] Python runtime: %PY%
 
@@ -136,3 +138,9 @@ exit /b %RC%
 set "CONSOLE="
 (type nul >CON) 2>nul && powershell -NoProfile -InputFormat None -Command "exit [int]([Console]::IsInputRedirected -ne $false)" >nul 2>&1 && set "CONSOLE=1"
 exit /b 0
+
+:: The error ends of the ( ) blocks above jump here. From inside a block, "exit /b 1" sets the error level, but
+:: cmd.exe can still end with exit code 0 when the block holds further commands and the launcher was started
+:: without "call", as PowerShell and Python start it. Outside every block the exit code arrives.
+:end_1
+exit /b 1
