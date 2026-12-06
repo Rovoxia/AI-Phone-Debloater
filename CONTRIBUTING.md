@@ -40,7 +40,7 @@ Not ready to open a pull request? Use an issue form instead: [request a rule](ht
   - `web/public/llms.txt` and `web/public/pricing.md`: the total and each tier.
   - `web/public/llms-full.txt`: "Key facts" (total, each tier, Tiers 1 to 3 together), the tier table of section 2, and the table of section 5 (each file, with its split by tier).
 
-  After check 2, the unit tests name some stale numbers with file and line (`cli/tests/test_docs.py`). They check no number under `50`, so compare every place above.
+  After check 2, the unit tests fail for a stale number in these places (`cli/tests/test_docs.py`): they compare the total, the count of each tier and the count of each file with the rule files. For any other number on a line about rules they know only that a number of `50` or more must be some current count, so a count that you add in a new place or in a new form needs your own look.
 - **The protected list.** The list in section 4 of `web/public/llms-full.txt` must hold the same packages as `cli/rules/critical-do-not-touch.json`. After check 2, the unit tests fail when the two differ.
 - **A new rule file** also needs:
   - An entry in `COPY` in `web/src/data/brands.ts`, under the file's `oemId` in the dataset, with the `manufacturers` words that load the file. The unit tests fail without it. A header `manufacturer` of more than one word first needs a one-word `oemId` in `OEM_MAP` in `cli/generate_rules_dataset.py`. Add the `oemId` to `ORDER` in `brands.ts` too, or the site lists the brand after the protected list.

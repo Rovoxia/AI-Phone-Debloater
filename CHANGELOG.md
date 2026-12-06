@@ -51,6 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - CI: shellcheck reads `run.sh` and `bridge.sh` as they are served, together with the launcher, and the lint job uses the shellcheck that the runner image ships
 - CI: the Windows test job runs `test_all.bat`, and the lint job parses `run.ps1` and `bridge.ps1` with the PowerShell parser
 - CI: `test_all.bat` lints with `python -m ruff` and prints its version, checks before the unit tests that the web dataset matches the rule files, runs the unit tests with `-b`, skips the web build when `web\node_modules` is missing, shows the output of the launcher step, and reports `ALL CHECKS PASSED` only when no step failed and none was skipped
+- CI: the unit tests compare the rule counts in the documents with the rule files by name: the total, the count of each tier and the count of each rule file, in `README.md`, `llms.txt`, `llms-full.txt` and `pricing.md`. Until now a number passed when it was any current count, and no number under `50` was checked. They also compare the ruff version that `CONTRIBUTING.md` and `test_all.bat` name with the one that CI installs
 - CI: Dependabot opens its pull requests for GitHub Actions against `QA`
 - CI: the issue templates name only labels that the repository has (`bug`, `enhancement`)
 - CI: the unit test that fails when a brand file in `cli/rules/` has no `manufacturers` words for the site names the file to edit, `web/src/data/brands.ts`
