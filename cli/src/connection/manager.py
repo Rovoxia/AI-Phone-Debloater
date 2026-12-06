@@ -279,12 +279,22 @@ class ConnectionManager:
         self.qr_pairing.cancel()
         self._set_state(ConnectionState.CANCELLED)
 
-    def discover_wireless_devices(self) -> list[DiscoveredService]:
-        """Discover connectable wireless ADB services via mDNS and LAN probe."""
+    def discover_wireless_devices(
+        self,
+        confirm_sweep: Callable[[str], bool] | None = None,
+    ) -> list[DiscoveredService]:
+        """Discover connectable wireless ADB services via mDNS.
+
+        When mDNS lists none, TCP port 5555 can be tried on the 254 addresses of the computer's
+        /24 network. That opens a connection to every one of them, so it runs only when
+        `confirm_sweep(prefix)` says yes: the caller asks the user there. Without it, nothing is tried.
+        """
         services = self.mdns.get_connect_services()
-        if not services:
-            # Secondary LAN scan
-            lan_endpoints = self.lan.scan_lan_port(5555, timeout=0.2)
+        if services or not confirm_sweep:
+            return services
+        prefix = self.lan.local_subnet()
+        if confirm_sweep(prefix):
+            lan_endpoints = self.lan.scan_lan_port(5555, timeout=0.2, prefix=prefix)
             for ep in lan_endpoints:
                 host, port = ep.split(":")
                 services.append(
@@ -400,58 +410,66 @@ class ConnectionManager:
             logger.info(f"Switching transport from {current.transport_type} to {target_transport}...")
 
             if target_transport.lower() == "wireless":
-                # Enable TCP/IP on device via current transport
-                self.wireless.enable_tcpip(5555, serial=current.serial)
-                time.sleep(1.0)
+                # None: adb gave no answer (time-out, Ctrl+C), so the phone may have taken the command.
+                tcpip_on: bool | None = None
+                try:
+                    # Enable TCP/IP on device via current transport
+                    tcpip_on = self.wireless.enable_tcpip(5555, serial=current.serial)
+                    time.sleep(1.0)
 
-                # Query device IP address over shell, with fallback to mDNS
-                new_endpoint = None
+                    # Query device IP address over shell, with fallback to mDNS
+                    new_endpoint = None
 
-                # Try shell-based IP detection first
-                _rc, out, _ = self.adb.run_shell("ip route", serial=current.serial)
-                ip_match = None
-                for line in out.splitlines():
-                    if "src" in line:
-                        parts = line.split()
-                        if "src" in parts:
-                            idx = parts.index("src")
-                            if idx + 1 < len(parts):
-                                ip_match = parts[idx + 1]
+                    # Try shell-based IP detection first
+                    _rc, out, _ = self.adb.run_shell("ip route", serial=current.serial)
+                    ip_match = None
+                    for line in out.splitlines():
+                        if "src" in line:
+                            parts = line.split()
+                            if "src" in parts:
+                                idx = parts.index("src")
+                                if idx + 1 < len(parts):
+                                    ip_match = parts[idx + 1]
+                                    break
+
+                    if not ip_match:
+                        _rc, out, _ = self.adb.run_shell("getprop dhcp.wlan0.ipaddress", serial=current.serial)
+                        ip_match = out.strip()
+
+                    if ip_match:
+                        new_endpoint = f"{ip_match}:5555"
+
+                    # Fallback: check mDNS for existing connect services
+                    if not new_endpoint:
+                        connect_services = self.mdns.get_connect_services()
+                        for s in connect_services:
+                            if s.address == current.serial or s.address == current.endpoint.split(":")[0]:
+                                new_endpoint = s.endpoint
                                 break
 
-                if not ip_match:
-                    _rc, out, _ = self.adb.run_shell("getprop dhcp.wlan0.ipaddress", serial=current.serial)
-                    ip_match = out.strip()
+                    if not new_endpoint:
+                        raise ConnectionError(
+                            "Could not automatically detect the phone's Wi-Fi IP address. "
+                            "Check Wi-Fi settings on the phone or use mDNS discovery."
+                        )
 
-                if ip_match:
-                    new_endpoint = f"{ip_match}:5555"
+                    new_device = self._open_wifi(new_endpoint)
 
-                # Fallback: check mDNS for existing connect services
-                if not new_endpoint:
-                    connect_services = self.mdns.get_connect_services()
-                    for s in connect_services:
-                        if s.address == current.serial or s.address == current.endpoint.split(":")[0]:
-                            new_endpoint = s.endpoint
-                            break
+                    # Verify same physical device before activating (which also remembers it)
+                    if not self.identity.is_same_physical_device(current, new_device):
+                        self.wireless.disconnect(new_endpoint)
+                        raise ConnectionError(
+                            "Safety check failed: The wireless device does not match the USB phone!"
+                        )
 
-                if not new_endpoint:
-                    raise ConnectionError(
-                        "Could not automatically detect the phone's Wi-Fi IP address. "
-                        "Check Wi-Fi settings on the phone or use mDNS discovery."
-                    )
-
-                new_device = self._open_wifi(new_endpoint)
-
-                # Verify same physical device before activating (which also remembers it)
-                if not self.identity.is_same_physical_device(current, new_device):
-                    self.wireless.disconnect(new_endpoint)
-                    raise ConnectionError(
-                        "Safety check failed: The wireless device does not match the USB phone!"
-                    )
-
-                self.set_active_device(new_device)
-                logger.info(f"Successfully switched transport to Wireless: {new_endpoint}")
-                return new_device
+                    self.set_active_device(new_device)
+                    logger.info(f"Successfully switched transport to Wireless: {new_endpoint}")
+                    return new_device
+                except BaseException as exc:
+                    # The phone listens on the network now, or may, for a switch that did not happen.
+                    if tcpip_on is not False:
+                        self._back_to_usb(current.serial, exc, sure=bool(tcpip_on))
+                    raise
 
             elif target_transport.lower() == "usb":
                 # Connect USB device matching physical_id
@@ -472,6 +490,27 @@ class ConnectionManager:
 
             else:
                 raise SecurityValidationError(f"Unknown transport type: {target_transport}")
+
+    def _back_to_usb(self, serial: str, exc: BaseException, sure: bool) -> None:
+        """`adb usb` after a switch to Wi-Fi that failed with `exc`: its text then says how the phone is left.
+
+        `sure` is False when adb never said that the phone took `adb tcpip`.
+        Never raises: the error of the switch is the one the user must see.
+        """
+        try:
+            restored = self.wireless.disable_tcpip(serial)
+        except BaseException:  # noqa: BLE001 - whatever stops the clean-up, a second Ctrl+C included
+            restored = False
+        note = "The phone is back in USB mode." if restored else (
+            f"The phone could not be put back in USB mode: it {'accepts' if sure else 'may accept'} adb on "
+            'TCP port 5555 until it restarts. "adb usb" or a restart of the phone ends that.')
+        if isinstance(exc, Exception):
+            text = str(exc).rstrip()
+            if text and not text.endswith((".", "!", "?")):
+                text += "."
+            exc.args = (f"{text} {note}".lstrip(),)
+        if note not in str(exc):  # Ctrl+C has no text to add to, and some errors do not show their args
+            logger.warning(note)
 
     # -----------------------------------------------------------------------
     # Diagnostics & Status

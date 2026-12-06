@@ -102,6 +102,15 @@ class WirelessConnectionHandler:
         rc, out, err = self.adb.run_adb(["tcpip", str(port)], serial=serial, timeout=15.0)
         return rc == 0 and ("restarting in tcp mode" in (out + err).lower() or rc == 0)
 
+    def disable_tcpip(self, serial: str | None = None) -> bool:
+        """
+        Restart adbd on the target device listening on USB only (`adb usb`): the end of what
+        `adb tcpip` started. True only when adb says that the restart is under way.
+        """
+        logger.info(f"Switching device {serial or 'default'} back to USB mode...")
+        rc, out, err = self.adb.run_adb(["usb"], serial=serial, timeout=15.0)
+        return rc == 0 and "restarting in usb mode" in (out + err).lower()
+
     def verify_and_get_info(self, endpoint: str) -> DeviceInfo:
         """
         Confirm that the wireless device at endpoint is in 'device' state and

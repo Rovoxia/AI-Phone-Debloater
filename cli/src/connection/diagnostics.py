@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .adb_client import AdbClient
+from .adb_client import AdbClient, no_permissions_hint
 from .discovery import LanDiscovery, MdnsDiscovery
 from .exceptions import ConnectionError
 from .models import DiagnosticItem, DiagnosticReport
@@ -153,7 +153,10 @@ class ConnectionDiagnostics:
                         name="ADB Server Daemon",
                         status="FAIL",
                         message="ADB server is not responding on port 5037.",
-                        details="Another program may be blocking port 5037, or antivirus/security software is blocking adb.exe.",
+                        details=(
+                            "Another program may be blocking port 5037, or antivirus/security software is blocking "
+                            f"{'adb.exe' if platform.system() == 'Windows' else 'adb'}."
+                        ),
                     )
                 )
                 log("FAIL: ADB server could not be started.")
@@ -214,8 +217,11 @@ class ConnectionDiagnostics:
                     message="No USB Android devices detected.",
                     details=(
                         "1. Ensure your phone is connected with a USB data cable (not charge-only).\n"
-                        "2. Unlock phone and enable 'USB Debugging' in Developer Options.\n"
-                        "3. Verify that OEM USB drivers (Google/Samsung/etc.) are installed in Windows Device Manager."
+                        "2. Unlock phone and enable 'USB Debugging' in Developer Options."
+                        + (
+                            "\n3. Verify that OEM USB drivers (Google/Samsung/etc.) are installed in Windows Device Manager."
+                            if platform.system() == "Windows" else ""  # only Windows needs a driver for adb
+                        )
                     ),
                 )
             )
@@ -267,6 +273,16 @@ class ConnectionDiagnostics:
                     )
                 )
                 log(f"WARN: USB device {dev_label} offline.")
+            elif state == "no_permissions":
+                items.append(
+                    DiagnosticItem(
+                        category="usb",
+                        name=f"Device {serial}",
+                        status="WARN",
+                        message=no_permissions_hint(serial),
+                    )
+                )
+                log(f"WARN: USB device {dev_label} has no permissions.")
             else:
                 items.append(
                     DiagnosticItem(
@@ -322,7 +338,10 @@ class ConnectionDiagnostics:
                     name="ADB mDNS Discovery Service",
                     status="WARN",
                     message="Native ADB mDNS discovery is not reporting active.",
-                    details="mDNS discovery may be disabled or blocked by Windows Firewall / security software.",
+                    details=(
+                        "mDNS discovery may be disabled or blocked by "
+                        f"{'Windows Firewall' if platform.system() == 'Windows' else 'a firewall'} / security software."
+                    ),
                 )
             )
             log("WARN: adb mdns check reported false or inactive.")

@@ -45,7 +45,8 @@ def _supports_color() -> bool:
         except (OSError, AttributeError):
             pass
         return False
-    return sys.stdout.isatty()
+    # A bridge started with its output closed has no stdout, and it loads this package.
+    return sys.stdout is not None and sys.stdout.isatty()
 
 
 USE_COLOR = _supports_color()
@@ -319,8 +320,8 @@ class ConnectionUI:
                 return dev
 
         elif sub == "3":
-            print(cyan("Scanning for wireless ADB services via mDNS and LAN..."))
-            services = self.mgr.discover_wireless_devices()
+            print(cyan("Scanning for wireless ADB services via mDNS..."))
+            services = self.mgr.discover_wireless_devices(self.confirm_lan_sweep)
             if not services:
                 print(yellow("No wireless ADB services discovered on local network."))
                 return None
@@ -334,7 +335,24 @@ class ConnectionUI:
                 self.print_connected_device_banner(dev)
                 return dev
 
+        elif sub:
+            print(yellow(f"Invalid option '{sub}'"))
+
         return None
+
+    def confirm_lan_sweep(self, prefix: str) -> bool:
+        """Ask before TCP port 5555 is tried on every address of the network that starts with `prefix`.
+
+        Only a yes typed at a terminal counts: the search opens 254 connections on a network that
+        may not be the user's own, and no flag answers for them.
+        """
+        if not sys.stdin.isatty():
+            print(yellow("No phone found by mDNS. The 254 addresses of this network were not tried: "
+                         "that needs a yes at a terminal."))
+            return False
+        question = ("No phone found by mDNS. Try TCP port 5555 on the 254 addresses of this network "
+                    f"({prefix}1-254)? [y/N]: ")
+        return ask(question).strip().lower() in ("y", "yes")
 
     def handle_reconnect_remembered_flow(self) -> DeviceInfo | None:
         """Display remembered devices and attempt auto-reconnect."""

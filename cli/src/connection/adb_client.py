@@ -112,6 +112,91 @@ class _LoggerAdapter:
                 pass
 
 
+# ---------------------------------------------------------------------------
+# What adb prints: read here for the CLI and for the bridge alike
+# ---------------------------------------------------------------------------
+
+# Every state adb prints as one word, its own "unknown" included. "no permissions" is a
+# sentence and is handled apart. A word that is not listed here is reported as "unknown" too.
+DEVICE_STATES = frozenset({
+    "device", "unauthorized", "authorizing", "connecting", "offline", "recovery",
+    "sideload", "bootloader", "rescue", "host", "detached", "unknown",
+})
+_NO_PERMISSIONS = "no permissions"
+_NO_PERMISSIONS_RE = re.compile(r"\sno permissions\b")
+_DEVICE_FIELDS = ("product", "model", "device", "transport_id")
+
+
+def parse_device_line(line: str) -> dict[str, str] | None:
+    """One line of `adb devices [-l]` as a device entry, or None if it is not a device.
+
+    The state is found by its known words, not as "the second word": a serial can hold
+    spaces ("(no serial number)", an mDNS name ending in " (2)") and so can the state
+    ("no permissions (...); see [...]"). The short form is serial<TAB>state; the long form is
+    serial, spaces, state, then optional fields that end with transport_id:N.
+    """
+    line = line.rstrip()
+    # Daemon start-up and version-mismatch notes belong on stderr; old adb mixes them in.
+    if not line.strip() or line.lstrip().startswith(("*", "adb server")):
+        return None
+
+    serial, tab, rest = line.partition("\t")
+    if not tab:
+        no_perm = _NO_PERMISSIONS_RE.search(line)
+        words = list(re.finditer(r"\S+", line))
+        # From the right: nothing after the state is a bare state word, a serial may hold one.
+        state_at = next((w.start() for w in reversed(words[1:]) if w.group() in DEVICE_STATES), None)
+        if no_perm:
+            cut = no_perm.start() + 1
+        elif state_at is not None:
+            cut = state_at
+        elif len(words) > 1:  # a state this code does not know: take the second word
+            cut = words[1].start()
+        else:
+            return None
+        serial, rest = line[:cut], line[cut:]
+    serial, rest = serial.strip(), rest.strip()
+    if not serial or not rest:
+        return None
+
+    entry = {"serial": serial, "state": "unknown", "raw_state": "", "detail": "", "model": "",
+             "product": "", "device": "", "transport_id": ""}
+    if rest.startswith(_NO_PERMISSIONS):
+        entry["state"], entry["raw_state"] = "no_permissions", _NO_PERMISSIONS
+        rest = rest[len(_NO_PERMISSIONS):]
+        end = rest.rfind("]")  # the sentence ends with "see [URL]"; fields may follow it
+        if end >= 0:
+            detail, fields = rest[:end + 1], rest[end + 1:].split()
+        else:
+            fields = [w for w in rest.split() if w.startswith("transport_id:")]
+            detail = " ".join(w for w in rest.split() if w not in fields)
+        entry["detail"] = detail.strip().lstrip(";").strip()
+    else:
+        raw_state, *fields = rest.split()
+        entry["raw_state"] = raw_state
+        if raw_state in DEVICE_STATES:
+            entry["state"] = raw_state
+    for field in fields:  # the unnamed device path (usb:1-1) is skipped
+        key, sep, value = field.partition(":")
+        if sep and key in _DEVICE_FIELDS:
+            entry[key] = value
+    return entry
+
+
+def no_permissions_hint(serial: str) -> str:
+    """What to tell the user about a device in state "no_permissions".
+
+    adb's own sentence is not repeated: it can name the user's account.
+    """
+    return (f"This computer does not let adb use the USB device {serial}. On Linux, install the "
+            "Android udev rules (or add your user to the plugdev group) and plug the cable in again.")
+
+
+def mdns_daemon_runs(check_output: str) -> bool:
+    """Whether adb's mDNS discovery runs, by what `adb mdns check` printed. It exits 0 either way."""
+    return "mdns daemon version" in check_output
+
+
 class AdbClient:
     """Safe wrapper around the ``adb`` executable.
 
@@ -305,9 +390,12 @@ class AdbClient:
     def list_devices(self) -> list[dict[str, str]]:
         """Run ``adb devices -l`` (without ``-s``) and parse the listing.
 
-        Returns a list of dicts with keys: ``serial``, ``state``, ``model``,
-        ``device``, ``product``, ``transport_id``. Missing properties default
-        to the empty string.
+        Returns a list of dicts with keys: ``serial``, ``state``, ``raw_state``,
+        ``detail``, ``model``, ``device``, ``product``, ``transport_id`` (see
+        :func:`parse_device_line`). Missing properties default to the empty string.
+
+        A character that is not printable comes back as "?": a serial is the phone's own word, and it is
+        printed in menus and messages, where an escape sequence would drive the terminal.
         """
         rc, stdout, stderr = self.run_adb(["devices", "-l"], timeout=15.0)
         if rc != 0:
@@ -315,32 +403,10 @@ class AdbClient:
                 f"adb devices -l failed (rc={rc}): {stderr.strip() or stdout.strip()}"
             )
 
-        devices: list[dict[str, str]] = []
-        for line in stdout.splitlines():
-            line = line.strip()
-            if not line or line.startswith("List of devices attached"):
-                continue
-            # Format: <serial>\t<state> <prop1>:<val1> <prop2>:<val2> ...
-            parts = line.split()
-            if len(parts) < 2:
-                continue
-            serial, state = parts[0], parts[1]
-            props: dict[str, str] = {}
-            for token in parts[2:]:
-                if ":" in token:
-                    key, _, value = token.partition(":")
-                    props[key] = value
-            devices.append(
-                {
-                    "serial": serial,
-                    "state": state,
-                    "model": props.get("model", ""),
-                    "device": props.get("device", ""),
-                    "product": props.get("product", ""),
-                    "transport_id": props.get("transport_id", ""),
-                }
-            )
-        return devices
+        lines = "".join(ch if ch.isprintable() or ch in "\t\r\n" else "?" for ch in stdout).splitlines()
+        # Everything up to the header is noise. Output without a header is read line by line.
+        start = next((i + 1 for i, line in enumerate(lines) if line.startswith("List of devices")), 0)
+        return [entry for line in lines[start:] if (entry := parse_device_line(line))]
 
     def get_device_state(self, serial: str) -> str:
         """Return the state string for a single serial via ``adb -s <serial>

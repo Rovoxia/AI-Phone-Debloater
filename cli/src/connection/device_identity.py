@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from .adb_client import AdbClient
+from .adb_client import AdbClient, no_permissions_hint
 from .exceptions import DeviceNotFoundError
 from .models import DeviceInfo, TransportType
 
@@ -116,6 +116,8 @@ class DeviceIdentityManager:
             current_state = self.adb.get_device_state(target.serial)
         except DeviceNotFoundError:
             return False, f"Target device {target.serial} was disconnected from ADB."
+        if current_state == "no_permissions":
+            return False, no_permissions_hint(target.serial)
         if current_state != "device":
             return False, (
                 f"Target device {target.serial} is in state '{current_state}', not 'device' (authorized)."

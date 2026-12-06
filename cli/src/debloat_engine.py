@@ -50,6 +50,7 @@ try:
         ConnectionManager,
         ConnectionUI,
         TransportType,
+        no_permissions_hint,
     )
 except ImportError:
     from .connection import (
@@ -57,6 +58,7 @@ except ImportError:
         ConnectionManager,
         ConnectionUI,
         TransportType,
+        no_permissions_hint,
     )
 
 try:
@@ -248,6 +250,7 @@ class Progress:
 
 class DebloatError(RuntimeError): pass
 class AdbError(DebloatError): pass
+class SeveralDevicesError(AdbError): pass  # more than one phone is ready, and there is no terminal to ask at
 
 # Android package names: dot-separated Java identifiers ("android" has no dot).
 # Anything else is rejected before it can reach a device shell command line.
@@ -730,9 +733,10 @@ class DebloatEngine:
     def auto_discover(self):
         """Interactive only: the user must pick/confirm the endpoint, never auto-connect to an unknown LAN host."""
         if not self._tty():
+            self.logger.warning("Auto-discover needs a terminal: nothing was searched.")
             return None
         try:
-            services = self.connection_mgr.discover_wireless_devices()
+            services = self.connection_mgr.discover_wireless_devices(self.connection_ui.confirm_lan_sweep)
         except OSError as exc:
             self.logger.warning(f"Wireless discovery failed: {exc}")
             return None
@@ -800,7 +804,7 @@ class DebloatEngine:
                 self.connection_mgr.set_active_device(dev)
             elif len(ready) > 1:
                 if not self._tty():
-                    raise AdbError(
+                    raise SeveralDevicesError(
                         "Multiple devices attached; pass --serial (one of: "
                         + ", ".join(d.serial for d in ready)
                         + ")"
@@ -813,6 +817,9 @@ class DebloatEngine:
                     raise AdbError(
                         f"Device {unauth[0].serial} is unauthorized. Accept the USB debugging prompt on the phone."
                     )
+                denied = [d for d in attached if d.state == "no_permissions"]
+                if denied:
+                    raise AdbError(no_permissions_hint(denied[0].serial))
                 raise AdbError(
                     "No usable device: "
                     + ", ".join(f"{d.serial} is {d.state}" for d in attached)
@@ -860,10 +867,12 @@ class DebloatEngine:
         self.ensure_connected()
         with Progress(self.logger, f"Switching connection transport to {target_transport}"):
             new_dev = self.connection_mgr.switch_transport(target_transport)
+        tcpip_sent = target_transport == "wireless" and new_dev.serial != self.adb.serial  # not for a phone that was on Wi-Fi already
         self.adb.serial = new_dev.serial
         self.device.serial = new_dev.serial
         self.device.state = new_dev.state
         self.logger.ok(f"Transport switched to {target_transport}: {new_dev.serial}")
+        if tcpip_sent: self.logger.warning("The phone accepts adb over Wi-Fi on TCP port 5555 until it restarts.")
         return new_dev
 
     def load_rules(self, manufacturer=None):
@@ -1515,6 +1524,8 @@ class DebloatEngine:
                 self._reconnect_wireless(ask("Connect IP:Port: ").strip())
         elif sub == "4":
             self._reconnect_wireless(self.auto_discover())
+        elif sub:
+            self.logger.warning(f"Unknown option '{sub}'")
 
     def _menu_switch_transport(self):
         target = ask("Switch to transport [usb/wireless]: ").strip().lower()
@@ -1564,7 +1575,10 @@ class DebloatEngine:
             self.ensure_ready()
         except (DebloatError, ConnectionError, OSError) as exc:
             self.logger.warning(f"Initial connection: {exc}")
-            self.logger.info("Tip: Select 'w' to connect wirelessly.")
+            if isinstance(exc, SeveralDevicesError):  # no menu option can choose between them without a terminal
+                self.logger.info("Tip: Select '0' to exit, then start again with --serial and one of these serials.")
+            else:
+                self.logger.info("Tip: Select 'w' to connect wirelessly.")
 
         menu = self._menu()
         handlers = {key: handler for _heading, items in menu for key, _label, handler in items}

@@ -6,7 +6,7 @@ Exposes ConnectionManager, connection handlers, models, exceptions,
 diagnostics, and terminal UI.
 """
 
-from .adb_client import AdbClient
+from .adb_client import AdbClient, no_permissions_hint
 from .device_identity import DeviceIdentityManager
 from .device_registry import DeviceRegistry
 from .diagnostics import ConnectionDiagnostics
@@ -87,6 +87,7 @@ __all__ = [
     # QR Code Utilities
     "generate_android_qr_payload",
     "generate_qr_matrix",
+    "no_permissions_hint",
     "render_qr_for_terminal",
     "validate_endpoint",
     "validate_host",

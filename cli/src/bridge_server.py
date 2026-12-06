@@ -114,6 +114,12 @@ except ImportError:
         write_snapshot,
     )
 
+# What adb prints is read by the same code as in the CLI.
+try:
+    from connection.adb_client import mdns_daemon_runs, parse_device_line
+except ImportError:
+    from .connection.adb_client import mdns_daemon_runs, parse_device_line
+
 # A device model or home directory in a log line must not abort a request.
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -414,17 +420,6 @@ def wait_for_adb() -> None:
 # Device list
 # ---------------------------------------------------------------------------
 
-# Every state adb prints as one word, its own "unknown" included. "no permissions" is a
-# sentence and is handled apart. A word that is not listed here is reported as "unknown" too.
-DEVICE_STATES = frozenset({
-    "device", "unauthorized", "authorizing", "connecting", "offline", "recovery",
-    "sideload", "bootloader", "rescue", "host", "detached", "unknown",
-})
-_NO_PERMISSIONS = "no permissions"
-_NO_PERMISSIONS_RE = re.compile(r"\sno permissions\b")
-_DEVICE_FIELDS = ("product", "model", "device", "transport_id")
-
-
 def device_transport(serial: str) -> str:
     """usb, wifi or emulator, read off the serial (adb prints no better field).
 
@@ -441,64 +436,8 @@ def device_transport(serial: str) -> str:
     return "usb"
 
 
-def parse_device_line(line: str) -> dict[str, str] | None:
-    """One line of `adb devices [-l]` as a device entry, or None if it is not a device.
-
-    The state is found by its known words, not as "the second word": a serial can hold
-    spaces ("(no serial number)", an mDNS name ending in " (2)") and so can the state
-    ("no permissions (...); see [...]"). The short form is serial<TAB>state; the long form is
-    serial, spaces, state, then optional fields that end with transport_id:N.
-    """
-    line = line.rstrip()
-    # Daemon start-up and version-mismatch notes belong on stderr; old adb mixes them in.
-    if not line.strip() or line.lstrip().startswith(("*", "adb server")):
-        return None
-
-    serial, tab, rest = line.partition("\t")
-    if not tab:
-        no_perm = _NO_PERMISSIONS_RE.search(line)
-        words = list(re.finditer(r"\S+", line))
-        # From the right: nothing after the state is a bare state word, a serial may hold one.
-        state_at = next((w.start() for w in reversed(words[1:]) if w.group() in DEVICE_STATES), None)
-        if no_perm:
-            cut = no_perm.start() + 1
-        elif state_at is not None:
-            cut = state_at
-        elif len(words) > 1:  # a state this code does not know: take the second word
-            cut = words[1].start()
-        else:
-            return None
-        serial, rest = line[:cut], line[cut:]
-    serial, rest = serial.strip(), rest.strip()
-    if not serial or not rest:
-        return None
-
-    entry = {"serial": serial, "state": "unknown", "raw_state": "", "detail": "", "model": "",
-             "product": "", "device": "", "transport_id": "", "transport": device_transport(serial)}
-    if rest.startswith(_NO_PERMISSIONS):
-        entry["state"], entry["raw_state"] = "no_permissions", _NO_PERMISSIONS
-        rest = rest[len(_NO_PERMISSIONS):]
-        end = rest.rfind("]")  # the sentence ends with "see [URL]"; fields may follow it
-        if end >= 0:
-            detail, fields = rest[:end + 1], rest[end + 1:].split()
-        else:
-            fields = [w for w in rest.split() if w.startswith("transport_id:")]
-            detail = " ".join(w for w in rest.split() if w not in fields)
-        entry["detail"] = detail.strip().lstrip(";").strip()
-    else:
-        raw_state, *fields = rest.split()
-        entry["raw_state"] = raw_state
-        if raw_state in DEVICE_STATES:
-            entry["state"] = raw_state
-    for field in fields:  # the unnamed device path (usb:1-1) is skipped
-        key, sep, value = field.partition(":")
-        if sep and key in _DEVICE_FIELDS:
-            entry[key] = value
-    return entry
-
-
 def parse_devices(output: str) -> list[dict[str, str]]:
-    """The device entries in the standard output of `adb devices [-l]`.
+    """The device entries in the standard output of `adb devices [-l]`, each with its "transport".
 
     Everything up to the "List of devices attached" header is noise. Output without the
     header is not a device list at all, and is reported instead of being read as devices.
@@ -508,7 +447,8 @@ def parse_devices(output: str) -> list[dict[str, str]]:
     if header is None:
         shown = " ".join(output.split())[:200] or "no output"
         raise AdbError(f"adb devices -l printed no device list: {shown}")
-    return [entry for line in lines[header + 1:] if (entry := parse_device_line(line))]
+    return [{**entry, "transport": device_transport(entry["serial"])}
+            for line in lines[header + 1:] if (entry := parse_device_line(line))]
 
 
 def adb_devices(adb_path: str) -> list[dict[str, str]]:
@@ -700,7 +640,7 @@ def take_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[st
 
 
 # ---------------------------------------------------------------------------
-# Wi-Fi: mDNS, pairing by code, connect (plain adb calls, no connection package)
+# Wi-Fi: mDNS, pairing by code, connect (plain adb calls)
 # ---------------------------------------------------------------------------
 
 _MDNS_KINDS = (("_adb-tls-connect", "connect"), ("_adb-tls-pairing", "pairing"), ("_adb._tcp", "legacy"))
@@ -753,7 +693,7 @@ def phone_host(*texts: Any) -> str | None:
 def adb_mdns_available(adb_path: str) -> bool:
     """True if adb's mDNS discovery runs. `adb mdns check` exits 0 either way: its text decides."""
     _, out, err = run_adb(["mdns", "check"], adb_path, timeout=10.0)
-    return "mdns daemon version" in f"{out}\n{err}"
+    return mdns_daemon_runs(f"{out}\n{err}")
 
 
 def parse_mdns_services(output: str) -> list[dict[str, Any]]:
@@ -943,11 +883,7 @@ def pair_by_code(adb_path: str, host: str, port: int, code: str) -> dict[str, An
 # ---------------------------------------------------------------------------
 
 def new_pairing_manager(adb_path: str) -> Any:
-    """Return the CLI's QrPairingManager, bound to the adb this bridge resolved.
-
-    The connection package is imported here, not at the top, so the rest of the
-    bridge keeps working without it.
-    """
+    """Return the CLI's QrPairingManager, bound to the adb this bridge resolved."""
     from connection.adb_client import AdbClient
     from connection.exceptions import AdbNotFoundError as ClientNotFoundError
     from connection.qr_pairing import QrPairingManager
