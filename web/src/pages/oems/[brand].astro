@@ -71,13 +71,15 @@ const description = brand.critical
   ? `The ${brand.count} packages ${SITE_NAME} never changes and the reason for each: core Android packages, stock home screen, keyboard, phone and SMS apps, and others.`
   : firstThatFits(
       [
-        `${brand.listName} bloatware list: ${plural(brand.count, 'package rule')} (${tierSplitShort(brand)}) with the package name, what each app does and the recommended ADB action.`,
-        `${brand.listName} bloatware list: ${plural(brand.count, 'package rule')} (${tierSplitShort(brand)}) with package name, purpose and recommended ADB action.`,
+        `${brand.listName} bloatware list: ${plural(brand.count, 'package rule')} (${tierSplitShort(brand)}) with the package name, what each app does and the rule file's suggested action.`,
+        `${brand.listName} bloatware list: ${plural(brand.count, 'package rule')} (${tierSplitShort(brand)}) with package name, purpose and the rule file's suggested action.`,
       ],
       160,
     );
 
-// "The recommended action is disable for 35 and uninstall for 9."
+// "The rule file's suggested action is disable for 35 and uninstall for 9." The counts are those of
+// the rule file's `recommended_action` field, which the CLI and the web app do not use: the
+// sentence after it on the page says so.
 const actionParts = [
   brand.disableCount ? `disable for ${brand.disableCount === brand.count ? `all ${brand.count}` : brand.disableCount}` : '',
   brand.uninstallCount
@@ -153,7 +155,8 @@ const brandDataset: JsonLdNode = {
               {categorySplitText(brand)}.
             </p>
             <p class="measure mt-stack text-muted">
-              {brand.scope} The recommended action is {joinList(actionParts)}.
+              {brand.scope} The rule file's suggested action is {joinList(actionParts)}. The CLI and the web app
+              do not use it. Both disable unless you choose uninstall.
               {brand.id === 'universal' ? (
                 <>
                   The CLI loads this list for every phone, next to the rule files of the phone's own brand.
@@ -309,9 +312,9 @@ const brandDataset: JsonLdNode = {
               <p class="eyebrow">Rules</p>
               <h2 class="h2">{brand.name} packages by tier</h2>
               <p class="lead">
-                Disable switches a package off and keeps it on the phone. Uninstall removes it for the current user
-                profile only; the system partition is not written to. An uninstall is refused for a package that is
-                not a system app, because restore could not bring it back.
+                "Suggested action" is the rule file's note. Disable switches a package off and keeps it on the phone.
+                Uninstall removes it for the current user profile only; the system partition is not written to. An
+                uninstall is refused for a package that is not a system app, because restore could not bring it back.
               </p>
             </div>
 
@@ -335,7 +338,7 @@ const brandDataset: JsonLdNode = {
                           <th scope="col" class="min-[75rem]:w-[28%]">Package</th>
                           <th scope="col" class="min-[75rem]:w-[17%]">App</th>
                           <th scope="col" class="min-[75rem]:w-[9.5rem]">Category</th>
-                          <th scope="col" class="min-[75rem]:w-[6.5rem]">Action</th>
+                          <th scope="col" class="min-[75rem]:w-[6.5rem]">Suggested <br />action</th>
                           <th scope="col">What it does</th>
                         </tr>
                       </thead>
@@ -347,7 +350,7 @@ const brandDataset: JsonLdNode = {
                               <th scope="row">{rule.package}</th>
                               <td>{rule.name}</td>
                               <td>{categoryLabel(rule)}</td>
-                              <td data-label="Action">{actionLabel(rule)}</td>
+                              <td data-label="Suggested action">{actionLabel(rule)}</td>
                               <td>{rule.description}</td>
                             </tr>
                           ))}
@@ -366,7 +369,8 @@ const brandDataset: JsonLdNode = {
               <p class="eyebrow">Apply</p>
               <h2 class="h2">How to apply the {brand.name} list</h2>
               <p class="lead">
-                Both ways save a snapshot before every disable or uninstall and refuse the {RULE_STATS.critical} critical packages.
+                Both ways refuse the {RULE_STATS.critical} critical packages. By default they save a snapshot before every
+                disable or uninstall.
               </p>
             </div>
 

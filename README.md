@@ -42,7 +42,7 @@ Key technical facts and specifications:
 | Question | Direct Answer & Technical Specification |
 | :--- | :--- |
 | **What is AI-Phone-Debloater?** | An open-source, rootless Android bloatware removal engine powered by Python stdlib and standard ADB commands. |
-| **Is root required?** | **No root required.** Operates strictly via Android user-space (`User 0`) permissions (`pm disable-user`, `pm uninstall -k`). |
+| **Is root required?** | **No root required.** Operates strictly via Android user-space permissions (`pm disable-user`, `pm uninstall -k`), for `User 0` unless you pass `--user N` to the CLI. |
 | **Does it trip Samsung Knox or void warranty?** | It does not root the phone, unlock the bootloader, flash anything or write to the system partition. Whether that matters for Knox or for a warranty is for the manufacturer and the seller to say, so this project cannot promise how they treat a debloated phone. |
 | **Do banking apps and Google Pay continue working?** | This project does not test Play Integrity results or individual banking apps, so it makes no promise about them. An app that depends on a package you disabled can stop working; if that happens, restore the package from the snapshot. |
 | **Are package removals reversible?** | **They can be undone.** A timestamped JSON snapshot is written to `~/AiPhoneDebloater/backups/` before every disable or uninstall (unless `--no-backup` is passed), and `--restore` puts each package of a snapshot back. |
@@ -55,7 +55,7 @@ Key technical facts and specifications:
 
 **AI-Phone-Debloater** is an open-source, rootless Android optimization engine designed to safely disable (freeze) and uninstall preloaded carrier bloatware, aggressive OEM surveillance daemons, and background telemetry services without root, an unlocked bootloader or any write to the system partition.
 
-Unlike legacy debloating scripts that execute unvetted package removal commands blindly, AI-Phone-Debloater introduces a **4-Tier Safety Model**, a **sentinel blacklist of 142 Tier 4 critical packages**, and an **automatic JSON rollback snapshot manager**. It operates strictly in Android user-space (`User 0`) with zero external pip dependencies — running entirely on Python's standard library and the official Android Debug Bridge (`adb`).
+Unlike legacy debloating scripts that execute unvetted package removal commands blindly, AI-Phone-Debloater introduces a **4-Tier Safety Model**, a **sentinel blacklist of 142 Tier 4 critical packages**, and an **automatic JSON rollback snapshot manager**. It operates strictly in Android user-space (`User 0` unless you pass `--user N` to the CLI) with zero external pip dependencies — running entirely on Python's standard library and the official Android Debug Bridge (`adb`).
 
 ### 🚀 Key Benefits & Safeguards
 - **⚡ Less Background Activity:** Disabling preinstalled apps stops their background services, which frees memory and reduces background battery and data use. The gain depends on the phone and on what was running; this project does not publish measurements.
@@ -64,7 +64,7 @@ Unlike legacy debloating scripts that execute unvetted package removal commands 
 
 > [!WARNING]
 > ### ⚠️ Safety & Best Practices Notice • `No Root Required`
-> Uses safe User 0 commands (`disable-user` / `uninstall -k`) with the protected (Tier 4) packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
+> Uses safe per-user commands (`disable-user` / `uninstall -k`, for User 0 unless you pass `--user N` to the CLI) with the protected (Tier 4) packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
 
 ---
 
@@ -84,6 +84,8 @@ Unlike legacy debloating scripts that execute unvetted package removal commands 
 - [🔄 Rollback & Disaster Recovery](#rollback-disaster-recovery)
 - [❓ Frequently Asked Questions](#frequently-asked-questions)
 - [🤝 Contributing & Community](#contributing-community)
+
+More documents: [QUICKSTART.md](QUICKSTART.md) (the short way to a first run), [SAFETY_GUIDELINES.md](SAFETY_GUIDELINES.md), [SECURITY.md](SECURITY.md) (how to report a vulnerability), [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -120,7 +122,7 @@ irm https://debloater.rovoxia.com/run.ps1 | iex
 curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 ```
 
-*What this does:* Downloads the lightweight engine into `$HOME/.ai-phone-debloater`, verifies Python 3.11+, checks ADB connectivity, and launches the interactive terminal menu.
+*What this does:* Downloads the lightweight engine into `$HOME/.ai-phone-debloater`, verifies Python 3.11+, checks ADB connectivity, and launches the interactive terminal menu. Without Python 3.11 or newer, the launcher asks before it installs Python; where it cannot ask, it installs nothing and ends with exit code `1`. When the CLI finds no adb, it downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into `$HOME/.ai-phone-debloater/tools`. To forbid the download, run `export AI_PHONE_DEBLOATER_FETCH_ADB=0` first (in PowerShell: `$env:AI_PHONE_DEBLOATER_FETCH_ADB = "0"`).
 
 ---
 
@@ -142,11 +144,11 @@ bash cli/bin/debloat.sh
 ```
 
 #### 📶 Wireless ADB Mode (No USB Cable Required)
-Connect your phone and PC to the same Wi-Fi network, enable **Wireless Debugging** in Developer Options, and run:
+Connect your phone and PC to the same Wi-Fi network, enable **Wireless Debugging** in Developer Options, and pair the phone with the PC first: run `python cli/src/debloat_engine.py --qr-pair`, or press `w` in the interactive menu. Then give `--wireless` the address that the main Wireless Debugging screen shows under **IP address & Port**, not the address from the pairing dialog. Add an action such as `--scan`: without one, the command opens the interactive menu on that phone, and where there is no terminal it is wrong usage.
 ```bash
-python cli/src/debloat_engine.py --wireless 192.168.1.50:5555
+python cli/src/debloat_engine.py --wireless <IP>:<PORT> --scan
 ```
-*(On Android 11+ the engine can also discover wireless debugging endpoints via mDNS and list them for you to choose; pairing still requires the pairing code or a QR code via `--qr-pair`).*
+*(On Android 11+ the engine can also discover wireless debugging endpoints via mDNS and list them for you to choose; pairing still requires the pairing code or a QR code via `--qr-pair`. The QR code needs the mDNS discovery of adb: when adb reports none, `--qr-pair` prints no code and ends with an error that names the pairing code).*
 
 ---
 
@@ -163,6 +165,7 @@ Audit and debloat your phone visually directly inside your browser at **[debloat
     ```bash
     curl -fsSL https://debloater.rovoxia.com/bridge.sh | bash
     ```
+  - Each command stops when a bridge is already running on this computer. As under Option B, the launcher asks before it installs Python, and the bridge downloads Android platform-tools when it finds no adb.
 - **Package table:** The page lists every package of the phone with its tier and status. It opens on the filter **Bloat found**, which shows the Tier 1 to 3 packages that are still enabled, or on **All** when the phone cannot say which packages are installed. The bloat tile of the device panel has a button that clears the other filters and shows those packages. **Select the N shown** selects the Tier 1 packages shown that the chosen action would change, or those of Tier 2 or Tier 3 while that tier's filter is chosen. **Export CSV** downloads the package list that the filters show.
 - **Freeze, Uninstall and Restore:** **Freeze** runs `pm disable-user --user 0`, and **Uninstall** runs `pm uninstall -k --user 0`. **Restore** installs the package for user 0 again and enables it. From a row or for the selected packages, each of the three opens a confirmation dialog that lists each package with its app name. A row's Freeze is switched off on a package that is already disabled or uninstalled, and its Uninstall on one that is already uninstalled, because neither would change anything. A run of several packages leaves such packages out and says how many. For a Freeze or an Uninstall the dialog also says what stops working, when the package's rule says so. The page saves a snapshot in the browser first. If it cannot save it, it changes nothing. The web app has no dry-run mode; for a dry run, use the CLI's `--dry-run` flag.
 - **Three checks before a Freeze or an Uninstall:** Over WebUSB the page makes them itself. Through the bridge the bridge makes them.
@@ -180,7 +183,7 @@ In the web app, the three checks, Stop and the reconnect were tried on a simulat
 #### 🔑 Bridge session token
 The bridge listens on `127.0.0.1:53123`, accepts only a loopback `Host` and allowlisted web origins, and requires a per-session token on every route except `GET /health`. Requests without a matching `X-Bridge-Token` header get `401`.
 - The one-click scripts generate a fresh random token per run, pass it to the bridge in `AIPD_BRIDGE_TOKEN`, and open `https://debloater.rovoxia.com/app?bridge=1#token=<token>`. The token sits in the URL fragment, which browsers do not send to servers; the web app moves it to `sessionStorage` and removes it from the address bar.
-- If you start the bridge yourself (`python cli/src/bridge_server.py` or `python cli/src/debloat_engine.py --bridge`), it generates a token and prints the URL to open. If the web app asks for a token, paste that URL. Treat it as a password for that session.
+- If you start the bridge yourself (`python cli/src/bridge_server.py` or `python cli/src/debloat_engine.py --bridge`), it generates a token and prints the URL to open. If the web app asks for a token, paste that URL. Treat it as a password for that session. Both commands take `--adb-path`. Started this way, the bridge downloads no platform-tools unless `AI_PHONE_DEBLOATER_FETCH_ADB` is `1`: without adb it still starts and says so. With `--port` it listens on another port, which only direct callers can use: the web app connects only to port 53123.
 - To set your own token, `AIPD_BRIDGE_TOKEN` must be at least 16 characters from `A-Z a-z 0-9 . _ ~ -`.
 - For `npm run dev`, allow the dev origin: `python cli/src/bridge_server.py --allow-origin http://localhost:4321` (repeatable; also works with `--bridge`).
 - Direct callers send the header:
@@ -210,7 +213,7 @@ Every package that has a rule in AI-Phone-Debloater is classified strictly into 
 
 > [!WARNING]
 > ### ⚠️ Safety & Best Practices Notice • `No Root Required`
-> Uses safe User 0 commands (`disable-user` / `uninstall -k`) with the protected (Tier 4) packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
+> Uses safe per-user commands (`disable-user` / `uninstall -k`, for User 0 unless you pass `--user N` to the CLI) with the protected (Tier 4) packages hard-blocked. Because OEM skins vary, Tier 2/3 removal may disrupt dependent features. **Always back up important photos, chats, and data before modifying packages.**
 
 ### ⚙️ How Safety Tiers Work (Engine Decision Pipeline)
 
@@ -283,9 +286,10 @@ adb shell pm disable-user --user 0 <package_name>
 # or
 adb shell pm uninstall -k --user 0 <package_name>
 ```
+With `--user N`, the CLI runs these commands for that Android user instead of user 0.
 
 ### 2. Physical Partitions Remain Untouched (`dm-verity` Intact)
-Modern Android devices store system APKs inside read-only partitions (`/system`, `/product`, `/vendor`, `/system_ext`) protected by **dm-verity** (kernel-level cryptographic verification). Modifying these partitions requires bootloader unlocking and trips safety hashes. AI-Phone-Debloater **never** modifies `/system`. It only alters the application registration database for User 0, ensuring bootloader integrity remains untouched.
+Modern Android devices store system APKs inside read-only partitions (`/system`, `/product`, `/vendor`, `/system_ext`) protected by **dm-verity** (kernel-level cryptographic verification). Modifying these partitions requires bootloader unlocking and trips safety hashes. AI-Phone-Debloater **never** modifies `/system`. It only alters the application registration database for one Android user (User 0 unless you pass `--user N` to the CLI), ensuring bootloader integrity remains untouched.
 
 ### 3. Application Data Directory Preservation (`-k` Flag)
 When executing uninstalls, the `-k` parameter instructs Android's Package Manager to preserve the app's private data directory located in `/data/user/0/<package_name>/`. If an application is re-installed or re-enabled later, accounts, local preferences, and session tokens are preserved.
@@ -334,10 +338,11 @@ python cli/src/debloat_engine.py --tier 1 --action disable --yes --report-json r
 # After a change, restart the phone and wait until it has started (USB only)
 python cli/src/debloat_engine.py --tier 1 --action disable --reboot-check
 
-# Connect to device over Wireless ADB
-python cli/src/debloat_engine.py --wireless 192.168.1.100:5555
+# Scan a phone over Wireless ADB. Pair it first (--qr-pair, or w in the interactive menu).
+# <IP>:<PORT> is the address under "IP address & Port" on the phone's Wireless Debugging screen
+python cli/src/debloat_engine.py --wireless <IP>:<PORT> --scan
 
-# Target specific device when multiple phones are connected
+# Target specific device when multiple phones are connected (--serial takes the name that "adb devices" lists, whatever the connection)
 python cli/src/debloat_engine.py --serial R58M123456X --tier 1 --action disable
 
 # Preview one named package (repeatable; with --tier, only if it is in that tier)
@@ -389,12 +394,15 @@ Notes:
 - `--restore` cannot be combined with `--tier`, `--scan`, `--action`, `--category`, `--reboot-check`, `--no-backup` or an export flag, and `--restore SNAPSHOT` cannot be combined with `--pick`. It refuses a scan export, which records no change to undo. [Rollback & Disaster Recovery](#rollback-disaster-recovery) says what each form of it does.
 - `--user N`: snapshots record the user, and `--restore` uses the user stored in the snapshot.
 - The plan and the confirmation list show the app name beside each package id.
-- `--report-json PATH` writes one JSON file about the run, also when the run fails or is interrupted with Ctrl+C: the exit code, the error message if there was one, the device, the Android user the run acted on, and what happened to each package (done, failed, skipped as protected, not attempted). A change and a restore each write a fixed set of keys: one that does not apply holds `null` or an empty list. `report`, the part about the packages, is `null` for a scan, and when an error or Ctrl+C ends the run before its plan. The engine checks `PATH` before the run; if it cannot write the file there, the run ends with an error and changes nothing on the phone. Wrong usage (exit code `2`) writes no file. The file holds the phone's serial number.
+- `--report-json PATH` writes one JSON file about the run, also when the run fails or is interrupted with Ctrl+C: the exit code, the error message if there was one, the device, the Android user the run acted on, and what happened to each package (done, failed, skipped as protected, not attempted). A change and a restore each write a fixed set of keys: one that does not apply holds `null` or an empty list. `report`, the part about the packages, is `null` for a scan, and when an error or Ctrl+C ends the run before its plan. The device is the phone that the reported change or restore was made on, and with a `report` of `null` the phone that is connected. The engine checks `PATH` before the run; if it cannot write the file there, the run ends with an error and changes nothing on the phone. It checks the path of `--export-json`, `--export-csv` and `--export-ai` in the same way. Wrong usage (exit code `2`) writes no file. The file holds the phone's serial number.
 - `--export-ai [PATH]` writes one Markdown file for an AI assistant, alone or next to `--scan`, `--tier`, `--package`, `--packages-from` or `--pick`; menu option `6` writes the same file. It lists the packages that have a Tier 1-3 rule and, of the packages without a rule, only the system apps. It holds no serial number. Without a path it goes to `~/AiPhoneDebloater/backups/`. Next to a run that changes packages, this file and the scan exports show the state before the change.
+- Each time the CLI connects to a phone, also for a scan or a dry run, it writes `~/AiPhoneDebloater/known_devices.json`: the serial number, manufacturer and model of each phone it has connected to, with the time and kind (USB or Wi-Fi) of the last connection and, for Wi-Fi, the phone's address on the network. The CLI reads this file to reconnect to such a phone when you choose that in its connection menu. A run without a terminal that finds no phone connects to none by itself: it reads the file only to name in its error the phone that was connected last, when that was over Wi-Fi, with the `--wireless` address to pass. You can delete the file: the next connection writes it again.
+- `--switch-transport usb|wireless` switches the connection of the phone between USB and Wi-Fi and exits. After a switch to Wi-Fi the phone accepts adb on TCP port `5555` until it restarts, also after a switch back to USB. With `--dry-run` the command sends nothing to the phone and ends with an error.
 - `--reboot-check`: after a change that succeeded, the engine restarts the phone and waits until it has started. If it does not, the engine prints the `--restore` flags that undo the run and exits with `1`. USB only. Outside the interactive menu the flag needs `--tier`, `--package`, `--packages-from` or `--pick`; without one of them it is wrong usage. `--yes` does not imply it; the interactive menu asks instead. This check, the in-use check, the limit of uninstalls to system apps and the early stop were tried on a simulated phone only: they are not yet confirmed on a real phone.
 - Exit codes: `0` done, also when a `--tier` or `--pick` run skipped packages as protected; `1` a package failed, a package named with `--package` or `--packages-from` was skipped as protected, the run was cancelled or stopped, or an error; `2` wrong usage; `130` interrupted with Ctrl+C. In the `--pick` list and during `--qr-pair`, Ctrl+C cancels: exit code `1`.
-- A flag cut short, such as `--dry` for `--dry-run`, is wrong usage. An empty value for `--serial`, `--adb-path`, `--manufacturer`, `--report-json`, `--restore`, `--wireless` or an export flag, for example from an unset shell variable, is an error: the flag never counts as not given.
-- The launchers (`cli/bin/debloat.sh`, `cli\bin\debloat.bat`) accept the same flags.
+- A flag cut short, such as `--dry` for `--dry-run`, is wrong usage. So is `--bridge`, `--list-snapshots`, `--diagnostics`, `--qr-pair` or `--switch-transport` beside another action (`--scan`, `--tier`, `--package`, `--packages-from`, `--pick`, `--restore`, an export flag or another of these five); `--wireless IP:PORT` beside `--switch-transport` is allowed and names the phone. `--action` or `--no-backup` without `--tier`, `--package`, `--packages-from` or `--pick` is wrong usage too. An empty value for `--serial`, `--adb-path`, `--manufacturer`, `--report-json`, `--restore`, `--wireless` or an export flag, for example from an unset shell variable, is an error: the flag never counts as not given. `--bridge`, `--list-snapshots`, `--diagnostics` and `--qr-pair` do not read `--wireless`, whatever its value.
+- adb: the engine and the bridge run the adb that `--adb-path` names, else the one that the variable `AI_PHONE_DEBLOATER_ADB_PATH` names, else the first one they find: in the tool's own `tools/platform-tools` folder (`cli/tools/platform-tools` in a clone) when the adb there starts, in the folders of the `PATH`, then in the usual install folders. A `--adb-path` or an `AI_PHONE_DEBLOATER_ADB_PATH` that names no adb ends the run with an error, and no other adb is used in its place. When a command needs adb and none is found, the tool downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into that folder, but only when the variable `AI_PHONE_DEBLOATER_FETCH_ADB` is `1`. The launchers set it to `1` unless it is already set, so `AI_PHONE_DEBLOATER_FETCH_ADB=0` forbids the download. The engine and the bridge, started without a launcher and without the variable, download nothing.
+- The launchers (`cli/bin/debloat.sh`, `cli\bin\debloat.bat`) accept the same flags. Started without arguments, they open the interactive menu; where there is no terminal (for `debloat.bat`: where its input is not the console), they end with the usage error of the engine, exit code `2`. Without Python 3.11 or newer they ask before they install Python. `debloat.sh` shows the install command and asks at the terminal: no answer within `60` seconds means no. `debloat.bat` asks at a console, not when its input is a pipe, a file or `NUL`. Where a launcher cannot ask, it installs nothing and ends with exit code `1`.
 
 ---
 
@@ -404,7 +412,7 @@ Notes:
 Every change AI-Phone-Debloater makes can be undone, from its snapshot or by hand:
 
 ### 1. Automated Snapshot Restore (1-Click)
-Before a disable or an uninstall, the engine creates a timestamped JSON snapshot under `~/AiPhoneDebloater/backups/`:
+Before a disable or an uninstall (unless `--no-backup` is passed), the engine creates a timestamped JSON snapshot under `~/AiPhoneDebloater/backups/`:
 ```bash
 python cli/src/debloat_engine.py --restore <SNAPSHOT_FILENAME>
 # or, with no value, the newest snapshot of the connected phone:
@@ -416,7 +424,7 @@ python cli/src/debloat_engine.py --restore --package <package_name>
 # or tick them in a checklist of the packages that are uninstalled or disabled now:
 python cli/src/debloat_engine.py --restore --pick
 ```
-`--restore` puts each package of the snapshot back: one that was enabled before the run is put back and enabled, and one that was already disabled is put back but not enabled. If the run uninstalled such a package, Android can bring it back enabled. Packages that are not in the snapshot are left as they are. With `--dry-run` a restore prints what it would do and changes nothing. `--restore` also reads a snapshot file downloaded from the web app.
+`--restore` puts each package of the snapshot back: one that was enabled before the run is put back and enabled, and one that was already disabled is put back but not enabled. If the run uninstalled such a package, Android can bring it back enabled. Packages that are not in the snapshot are left as they are. With `--dry-run` a restore prints what it would do and changes nothing. `--restore` also reads a snapshot file downloaded from the web app. A snapshot records the phone's serial number and model. `--restore` with no value takes only a snapshot of the connected phone, which it knows by both. A snapshot that names its phone only by a Wi-Fi address, an mDNS name or an emulator name is not known to be this phone's, because another phone can have that name later. Release 1.4.0 and older wrote such snapshots over Wi-Fi, and the web app writes them for a phone that the bridge reaches over Wi-Fi. `--restore <SNAPSHOT_FILENAME>` of a snapshot that is not known to be this phone's says which phone the snapshot was taken on. It then names the connected phone, or says that the snapshot names its phone only by an address or a name that another phone can have now. Unless `--yes` is passed, it asks `Restore it to this phone?` before it changes anything. Without a terminal and without `--yes` it changes nothing and ends with an error. A dry run asks nothing and needs no terminal.
 
 ### 2. Manual Raw ADB Single-Package Recovery
 If you ever need to restore an individual app without running the full engine:
@@ -436,12 +444,12 @@ adb shell cmd package install-existing --user 0 <package_name>
 
 <details>
 <summary><strong>Do I need root access to debloat my phone?</strong></summary>
-<p><strong>No.</strong> AI-Phone-Debloater operates 100% rootless using standard Android Debug Bridge (ADB) User 0 permissions. It does not root the phone, unlock the bootloader or write to the system partition.</p>
+<p><strong>No.</strong> AI-Phone-Debloater operates 100% rootless using standard Android Debug Bridge (ADB) commands for one Android user (User 0 unless you pass <code>--user N</code> to the CLI). It does not root the phone, unlock the bootloader or write to the system partition.</p>
 </details>
 
 <details>
 <summary><strong>Will debloating affect OTA system software updates?</strong></summary>
-<p><strong>No, with one exception.</strong> Because debloating operates at the User 0 level without altering read-only system partitions (dm-verity remains intact), official manufacturer OTA updates continue to download and install normally. The exception is one Tier 3 rule, the Transsion OTA updater (<code>com.transsion.otaupdate</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again. An update can also turn some disabled packages back on; run the tool again afterwards.</p>
+<p><strong>No, with one exception.</strong> Because debloating operates at the level of one Android user (User 0 unless you pass <code>--user N</code> to the CLI) without altering read-only system partitions (dm-verity remains intact), official manufacturer OTA updates continue to download and install normally. The exception is one Tier 3 rule, the Transsion OTA updater (<code>com.transsion.otaupdate</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again. An update can also turn some disabled packages back on; run the tool again afterwards.</p>
 </details>
 
 <details>
@@ -451,7 +459,7 @@ adb shell cmd package install-existing --user 0 <package_name>
 
 <details>
 <summary><strong>Can I restore an uninstalled app later?</strong></summary>
-<p><strong>Yes.</strong> The tool uninstalls only system apps. They stay on the read-only system image and are only unregistered for User 0, so you can re-register one with <code>adb shell cmd package install-existing --user 0 &lt;package&gt;</code>, with <code>--restore --package &lt;package&gt;</code> or with a snapshot restore.</p>
+<p><strong>Yes.</strong> The tool uninstalls only system apps. They stay on the read-only system image and are only unregistered for one Android user (User 0 unless you pass <code>--user N</code> to the CLI), so you can re-register one with <code>adb shell cmd package install-existing --user 0 &lt;package&gt;</code>, with <code>--restore --package &lt;package&gt;</code> or with a snapshot restore. After a run with <code>--user N</code>, put that number in place of <code>0</code>, and pass <code>--user N</code> to <code>--restore --package</code> too.</p>
 </details>
 
 <details>
@@ -480,7 +488,7 @@ Contributions are welcomed! We actively accept pull requests for new OEM rule da
 2. Validate any proposed rule changes locally using our test suite (the same commands CI runs):
    ```bash
    python cli/tests/validate_rules.py
-   python -m unittest discover -s cli/tests
+   python -m unittest discover -s cli/tests -b
    python cli/sync_version.py --check
    ```
 3. Open a Pull Request against the `QA` branch, referencing the OEM model and Android version tested.

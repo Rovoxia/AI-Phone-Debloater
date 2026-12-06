@@ -6,7 +6,8 @@ A package may appear in one rule file only; a second entry is an error, and the 
 says so when the two entries also disagree on the tier.
 Every package id must be one the engine accepts. Every entry has a description; it and the name are
 printable text on one line. A rule has a tier and one of the CATEGORIES; an entry of the critical blacklist has no tier.
-Optional fields are checked when present: `applies_to` and `setup` in a file header, `breaks` on a rule.
+Optional fields are checked when present: `applies_to` and `setup` in a file header, `breaks` on a rule, and on every
+entry `recommended_action` (`disable` or `uninstall`; `never` on the critical blacklist) and `safe_to_remove` (true or false).
 A Tier 2 or Tier 3 rule must have a `breaks` sentence, and no `breaks` sentence is longer than BREAKS_MAX characters.
 Cross-platform: works identically on Windows, Linux, and macOS.
 """
@@ -147,6 +148,12 @@ def main() -> int:
                     errors.append(f"{r.name}[{idx}] ({pkg}): '{field}' must be printable text on one line")
             if r != critical_file and entry.get("category") not in CATEGORIES:
                 errors.append(f"{r.name}[{idx}] ({pkg}): invalid category {entry.get('category')!r} (must be one of {', '.join(CATEGORIES)})")
+            actions = ("disable", "uninstall") if r != critical_file else ("never",)
+            if "recommended_action" in entry and entry["recommended_action"] not in actions:
+                errors.append(f"{r.name}[{idx}] ({pkg}): invalid recommended_action {entry['recommended_action']!r} (must be {' or '.join(actions)})")
+            if "safe_to_remove" in entry and not isinstance(entry["safe_to_remove"], bool):
+                # The web dataset reads any text as true: "no" and "false" too.
+                errors.append(f"{r.name}[{idx}] ({pkg}): 'safe_to_remove' must be true or false")
             if pkg is not None:
                 if pkg in seen:
                     errors.append(duplicate_error(pkg, seen[pkg], (r.name, tier)))

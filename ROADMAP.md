@@ -11,7 +11,7 @@ The themes below are ordered by priority. They are not tied to version numbers o
 **Theme**: Complete the in-browser WebADB workspace and harden the landing experience.
 
 ### Must-Have
-- [x] **Finish `/app` WebApp page** — Full WebADB terminal in the browser (currently marked "soon" on landing page)
+- [x] **Finish `/app` WebApp page** — The web app at `/app` reaches the phone over WebUSB or through the local bridge
   - [x] Wireless ADB pairing flow via QR code (Android 11+) — through the local bridge, with pairing by six-digit code as well
   - [x] Live package scan with tier badges
   - [x] Execute / rollback from browser, each change after a confirmation dialog (the browser's dry-run switch was removed in 1.3.0; dry run is the CLI's `--dry-run`)
@@ -21,7 +21,7 @@ The themes below are ordered by priority. They are not tied to version numbers o
 - [ ] **OEM rule count badge** — Dynamic badge showing live rule count from `cli/rules/` *(partial: the README badge is still a fixed number; `cli/tests/test_docs.py`, run in CI, fails when it differs from the rule total)*
 
 ### Should-Have
-- [x] **Dark/light theme persistence** — Already implemented in index.astro; ensure `/app` inherits it
+- [x] **Dark/light theme persistence** — The header toggle keeps the chosen scheme in `localStorage`, and every page, `/app` included, applies it before first paint
 - [ ] **Copy-to-clipboard feedback** — Toast notifications on all copy actions
 - [ ] **Keyboard shortcuts** — `?` for help, `/` for search in rules explorer
 
@@ -94,7 +94,7 @@ The themes below are ordered by priority. They are not tied to version numbers o
 
 ## Contributing to the Roadmap
 
-- **Issues** — File a GitHub issue with the `roadmap` label
+- **Issues** — Open a [feature request](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=feature_request.md)
 - **Discussions** — Use GitHub Discussions (to be enabled) for design debates
 - **PRs** — Contributions welcome; see `CONTRIBUTING.md`
 

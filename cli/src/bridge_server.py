@@ -28,6 +28,8 @@ Endpoints (API level 2; every route also answers under /api/...):
 Every request must be addressed to 127.0.0.1/localhost (Host header) and, when
 it carries an Origin, come from an allowed web origin (see ALLOWED_ORIGINS).
 Every route except /health also needs the per-session token in X-Bridge-Token.
+A request with another method than GET, POST or OPTIONS passes the same three checks
+and is then answered 501 not_implemented; the answer to a HEAD request has no body.
 
 Changing packages. /execute takes mode "dry-run" or "apply" and action "disable", "uninstall" or
 "enable"; /restore installs packages again for user 0 (`cmd package install-existing`, which Android
@@ -63,11 +65,17 @@ phone refused at its first package is removed again.
 Every error answer is {"success": false, "error": <text>, "code": <code>} with one of:
     forbidden_host 403, origin_not_allowed 403, unsupported_media_type 415, token_required 401,
     bad_request 400, not_found 404, busy 409, adb_not_found 502, adb_timeout 504, adb_failed 502,
-    pair_failed 502, connect_failed 502.
+    pair_failed 502, connect_failed 502, not_implemented 501.
 "mdns_unavailable" is not an error: GET /mdns answers 200 with it when adb's mDNS is off.
 """
 
 from __future__ import annotations
+
+import sys
+
+# Before every other import, as in debloat_engine.py. An older Python would start the bridge and fail inside a request.
+if sys.version_info < (3, 11):  # noqa: UP036 - runtime guard for users on older Python, not dead code
+    sys.exit(f"[bridge] AI-Phone-Debloater needs Python 3.11 or newer (found {sys.version.split()[0]}).")
 
 import hmac
 import ipaddress
@@ -77,38 +85,48 @@ import os
 import re
 import secrets
 import select
-import shutil
 import signal
 import socket
+import socketserver
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 try:
+    from adb_tools import TOOLS_DIR, AdbChoiceError, NoAdbError, find_adb, get_adb
     from safety import (
         UNINSTALL_REFUSED,
         failure_text,
         in_use_packages,
+        listed_packages,
         pm_succeeded,
         protected_reason,
         run_each,
+        write_snapshot,
     )
 except ImportError:
+    from .adb_tools import TOOLS_DIR, AdbChoiceError, NoAdbError, find_adb, get_adb
     from .safety import (
         UNINSTALL_REFUSED,
         failure_text,
         in_use_packages,
+        listed_packages,
         pm_succeeded,
         protected_reason,
         run_each,
+        write_snapshot,
     )
+
+# What adb prints is read by the same code as in the CLI.
+try:
+    from connection.adb_client import mdns_daemon_runs, parse_device_line
+except ImportError:
+    from .connection.adb_client import mdns_daemon_runs, parse_device_line
 
 # A device model or home directory in a log line must not abort a request.
 for _stream in (sys.stdout, sys.stderr):
@@ -129,7 +147,8 @@ CRITICAL_FILE = RULES_DIR / "critical-do-not-touch.json"
 DEFAULT_PORT = 53123
 
 def load_version() -> str:
-    for cand in (PROJECT_ROOT / "VERSION", SCRIPT_DIR.parent / "VERSION", Path.cwd() / "VERSION"):
+    # Installed flat layout (VERSION beside src/) first, then the repo root.
+    for cand in (SCRIPT_DIR.parent / "VERSION", PROJECT_ROOT / "VERSION"):
         if cand.is_file():
             try:
                 val = cand.read_text(encoding="utf-8").strip()
@@ -140,7 +159,6 @@ def load_version() -> str:
     return "1.0.0"
 
 VERSION = load_version()
-TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"
 
 BACKUPS_DIR = Path.home() / "AiPhoneDebloater" / "backups"
 
@@ -215,7 +233,15 @@ _ADB_READY.set()
 # ---------------------------------------------------------------------------
 
 def _log(msg: str) -> None:
-    print(f"[bridge] {msg}", flush=True)
+    # Many lines hold what a phone or adb said. A character that is not printable becomes "?", so that such text
+    # cannot drive the terminal that the bridge runs in. The line break stays.
+    try:
+        print("[bridge] " + "".join(ch if ch.isprintable() or ch == "\n" else "?" for ch in str(msg)), flush=True)
+    except (OSError, ValueError):
+        # The output is gone: the bridge was started with "&" and its terminal was closed, the program that read its pipe
+        # has ended, or the stream is closed (ValueError). The line is dropped. Raised from here, the error would end a
+        # request between a change on the phone and its answer.
+        pass
 
 
 def load_critical_packages() -> set[str]:
@@ -259,62 +285,24 @@ def session_token() -> str:
     return token
 
 
-def safe_filename(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "unknown")
-
-
 # ---------------------------------------------------------------------------
-# ADB resolution & execution (stdlib-only, mirrors the engine's discovery)
+# ADB resolution & execution
 # ---------------------------------------------------------------------------
 
-def discover_adb(explicit: str | None = None) -> str:
-    """Resolve the adb executable path through an ordered candidate chain."""
-    candidates: list[str] = []
+ADB_PATH: str | None = None  # --adb-path of this bridge; start_bridge() sets it
 
-    if explicit:
-        candidates.append(explicit)
 
-    env_path = os.environ.get("AI_PHONE_DEBLOATER_ADB_PATH", "").strip()
-    if env_path:
-        candidates.append(env_path)
+def discover_adb() -> str:
+    """The adb that a request runs: the search that the engine uses (adb_tools.find_adb).
 
-    bundled = SCRIPT_DIR.parent / "tools" / "platform-tools"
-    candidates.extend([str(bundled / "adb.exe"), str(bundled / "adb")])
-    # PATH, one directory at a time. A bare "adb" is never used: on Windows both
-    # shutil.which and CreateProcess look in the current working directory
-    # first, so a planted adb.exe there would win.
-    # Windows names adb.exe outright: before Python 3.12, shutil.which skips PATHEXT for a path with a directory.
-    adb_name = "adb.exe" if os.name == "nt" else "adb"
-    candidates.extend(os.path.join(d, adb_name) for d in os.get_exec_path())
-    candidates.extend(
-        [
-            r"C:\platform-tools\adb.exe",
-            r"C:\Android\platform-tools\adb.exe",
-            os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"),
-            os.path.expandvars(r"%LOCALAPPDATA%\Android\sdk\platform-tools\adb.exe"),
-            os.path.expandvars(r"%PROGRAMFILES%\Android\platform-tools\adb.exe"),
-            "/usr/local/bin/adb",
-            "/usr/bin/adb",
-            "/opt/homebrew/bin/adb",
-            "/opt/android-sdk/platform-tools/adb",
-        ]
-    )
-
-    for cand in candidates:
-        # Only a path the user chose may be relative to the working directory.
-        if not cand or (not os.path.isabs(cand) and cand not in (explicit, env_path)):
-            continue
-        p = Path(cand)
-        try:
-            if p.is_file() and (os.name == "nt" or os.access(str(p), os.X_OK)):
-                return str(p)
-            resolved = shutil.which(cand)
-            if resolved and Path(resolved).is_file() and (os.name == "nt" or os.access(resolved, os.X_OK)):
-                return resolved
-        except (OSError, ValueError):
-            continue
-
-    return str(bundled / "adb")  # not found; run_adb reports this path in a clear error
+    Never None: without an adb the bridge still runs, and this names a path that does not start, which
+    run_adb reports in a clear error. A path that the user chose is that path also when it has stopped
+    being a file: no other adb runs in its place.
+    """
+    try:
+        return find_adb(ADB_PATH) or str(TOOLS_DIR / "platform-tools" / "adb")
+    except AdbChoiceError as exc:
+        return exc.path
 
 
 class AdbError(RuntimeError):
@@ -448,17 +436,6 @@ def wait_for_adb() -> None:
 # Device list
 # ---------------------------------------------------------------------------
 
-# Every state adb prints as one word, its own "unknown" included. "no permissions" is a
-# sentence and is handled apart. A word that is not listed here is reported as "unknown" too.
-DEVICE_STATES = frozenset({
-    "device", "unauthorized", "authorizing", "connecting", "offline", "recovery",
-    "sideload", "bootloader", "rescue", "host", "detached", "unknown",
-})
-_NO_PERMISSIONS = "no permissions"
-_NO_PERMISSIONS_RE = re.compile(r"\sno permissions\b")
-_DEVICE_FIELDS = ("product", "model", "device", "transport_id")
-
-
 def device_transport(serial: str) -> str:
     """usb, wifi or emulator, read off the serial (adb prints no better field).
 
@@ -475,64 +452,8 @@ def device_transport(serial: str) -> str:
     return "usb"
 
 
-def parse_device_line(line: str) -> dict[str, str] | None:
-    """One line of `adb devices [-l]` as a device entry, or None if it is not a device.
-
-    The state is found by its known words, not as "the second word": a serial can hold
-    spaces ("(no serial number)", an mDNS name ending in " (2)") and so can the state
-    ("no permissions (...); see [...]"). The short form is serial<TAB>state; the long form is
-    serial, spaces, state, then optional fields that end with transport_id:N.
-    """
-    line = line.rstrip()
-    # Daemon start-up and version-mismatch notes belong on stderr; old adb mixes them in.
-    if not line.strip() or line.lstrip().startswith(("*", "adb server")):
-        return None
-
-    serial, tab, rest = line.partition("\t")
-    if not tab:
-        no_perm = _NO_PERMISSIONS_RE.search(line)
-        words = list(re.finditer(r"\S+", line))
-        # From the right: nothing after the state is a bare state word, a serial may hold one.
-        state_at = next((w.start() for w in reversed(words[1:]) if w.group() in DEVICE_STATES), None)
-        if no_perm:
-            cut = no_perm.start() + 1
-        elif state_at is not None:
-            cut = state_at
-        elif len(words) > 1:  # a state this code does not know: take the second word
-            cut = words[1].start()
-        else:
-            return None
-        serial, rest = line[:cut], line[cut:]
-    serial, rest = serial.strip(), rest.strip()
-    if not serial or not rest:
-        return None
-
-    entry = {"serial": serial, "state": "unknown", "raw_state": "", "detail": "", "model": "",
-             "product": "", "device": "", "transport_id": "", "transport": device_transport(serial)}
-    if rest.startswith(_NO_PERMISSIONS):
-        entry["state"], entry["raw_state"] = "no_permissions", _NO_PERMISSIONS
-        rest = rest[len(_NO_PERMISSIONS):]
-        end = rest.rfind("]")  # the sentence ends with "see [URL]"; fields may follow it
-        if end >= 0:
-            detail, fields = rest[:end + 1], rest[end + 1:].split()
-        else:
-            fields = [w for w in rest.split() if w.startswith("transport_id:")]
-            detail = " ".join(w for w in rest.split() if w not in fields)
-        entry["detail"] = detail.strip().lstrip(";").strip()
-    else:
-        raw_state, *fields = rest.split()
-        entry["raw_state"] = raw_state
-        if raw_state in DEVICE_STATES:
-            entry["state"] = raw_state
-    for field in fields:  # the unnamed device path (usb:1-1) is skipped
-        key, sep, value = field.partition(":")
-        if sep and key in _DEVICE_FIELDS:
-            entry[key] = value
-    return entry
-
-
 def parse_devices(output: str) -> list[dict[str, str]]:
-    """The device entries in the standard output of `adb devices [-l]`.
+    """The device entries in the standard output of `adb devices [-l]`, each with its "transport".
 
     Everything up to the "List of devices attached" header is noise. Output without the
     header is not a device list at all, and is reported instead of being read as devices.
@@ -542,7 +463,8 @@ def parse_devices(output: str) -> list[dict[str, str]]:
     if header is None:
         shown = " ".join(output.split())[:200] or "no output"
         raise AdbError(f"adb devices -l printed no device list: {shown}")
-    return [entry for line in lines[header + 1:] if (entry := parse_device_line(line))]
+    return [{**entry, "transport": device_transport(entry["serial"])}
+            for line in lines[header + 1:] if (entry := parse_device_line(line))]
 
 
 def adb_devices(adb_path: str) -> list[dict[str, str]]:
@@ -642,23 +564,13 @@ def await_device(adb_path: str, serial: str, seconds: float) -> str:
 PACKAGE_VIEWS = {"all": ("-u",), "installed": (), "disabled": ("-d",), "system": ("-s", "-u")}
 
 
-def pm_list(adb_path: str, serial: str, *flags: str, name: str = "") -> list[str]:
-    """`pm list packages` with these flags, for user 0. With `name`, only the packages whose name holds it."""
-    rc, out, err = run_adb(["shell", "pm", "list", "packages", *flags, "--user", "0", *([name] if name else [])],
-                           adb_path, serial=serial, timeout=30.0)
-    names = [line.strip()[len("package:"):].strip() for line in out.splitlines() if line.strip().startswith("package:")]
-    # pm prints some errors with exit code 0: without one package, such an answer is no list.
-    if rc != 0 or not (names or pm_succeeded(rc, out, err)):
-        raise AdbError(f"pm list packages failed: {err.strip() or out.strip() or f'exit {rc}'}")
-    return names
-
-
-def pm_set(adb_path: str, serial: str, *flags: str) -> set[str]:
-    """`pm_list` as a set, for a list that every phone has packages in. An empty one is a failed read:
-    read as a list, it says that nothing is a system app, or that nothing is installed."""
-    names = set(pm_list(adb_path, serial, *flags))
-    if not names:
-        raise AdbError("pm list packages failed: the phone listed no package")
+def pm_list(adb_path: str, serial: str, *flags: str, name: str = "", needed: bool = False) -> list[str]:
+    """`pm list packages` with these flags, for user 0. With `name`, only the packages whose name holds it.
+    With `needed`, a list without a package is a failed read too (safety.listed_packages)."""
+    names, failed = listed_packages(*run_adb(["shell", "pm", "list", "packages", *flags, "--user", "0", *([name] if name else [])],
+                                             adb_path, serial=serial, timeout=30.0), is_valid_package, needed)
+    if failed:
+        raise AdbError(failed)
     return names
 
 
@@ -726,23 +638,10 @@ def run_batch(packages: list[str], command: str, adb_path: str, serial: str,
 # Snapshots
 # ---------------------------------------------------------------------------
 
-def snapshot_path(model: str, ts: str | None = None) -> Path:
-    ts = ts or datetime.now().strftime(TIMESTAMP_FORMAT)
-    path = BACKUPS_DIR / f"snapshot_{safe_filename(model)}_{ts}.json"
-    n = 1
-    while path.exists():
-        path = BACKUPS_DIR / f"snapshot_{safe_filename(model)}_{ts}_{n}.json"
-        n += 1
-    return path
-
-
-def write_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[str], action: str) -> Path:
-    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime(TIMESTAMP_FORMAT)
-    path = snapshot_path(model, ts)
+def take_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[str], action: str) -> Path:
     # A snapshot that could not read the device state is worthless for restore:
     # raise (the caller aborts) instead of recording every package as absent.
-    user0_set, enabled_set = (pm_set(adb_path, serial, *flags) for flags in ((), ("-e",)))
+    user0_set, enabled_set = (set(pm_list(adb_path, serial, *flags, needed=True)) for flags in ((), ("-e",)))
     # A restore skips a package recorded as absent and does not enable one recorded as disabled. A list that came
     # back cut short records both. The CLI sees that from its plan; the bridge has none, so a package that a list
     # lacks is asked for by name: when the phone lists it then, the list was not whole. One question for a package:
@@ -752,26 +651,21 @@ def write_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[s
             continue
         if name in pm_list(adb_path, serial, *(("-e",) if name in user0_set else ()), name=name):
             raise AdbError(f"pm list packages failed: the phone's list came back without {name}")
-    # tier, reason and source belong to the snapshot format; the bridge has no rule data to fill them from.
-    entries = [{"name": name, "enabled": name in enabled_set, "installed_user0": name in user0_set,
-                "tier": 0, "reason": "", "source": ""} for name in targeted_pkgs]
-    snapshot = {
-        "created_at": datetime.now().isoformat(),
-        "timestamp": ts,
-        "device": {"serial": serial, "model": model},
-        "action": action,
-        "package_count": len(entries),
-        "packages": entries,
-    }
-    tmp = path.with_suffix(".json.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(snapshot, fh, indent=2)
-    os.replace(tmp, path)
-    return path
+    device = {"serial": serial, "model": model}
+    # The phone's own serial number, when it names one: by it the CLI's --restore knows the phone on a cable and over
+    # Wi-Fi alike, where `serial` is an address. The CLI reads these properties in this order (connection/device_identity.py):
+    # the first that names a serial is the one that both write.
+    for key in ("ro.serialno", "ro.boot.serialno", "persist.adb.wifi.guid"):
+        hardware = getprop(adb_path, serial, key)
+        if hardware and hardware.lower() != "unknown":
+            device["hardware_serial"] = hardware
+            break
+    # Without rule data and without a user: the bridge has no rules, and it changes user 0 only.
+    return write_snapshot(BACKUPS_DIR, device, action, targeted_pkgs, user0_set, enabled_set)
 
 
 # ---------------------------------------------------------------------------
-# Wi-Fi: mDNS, pairing by code, connect (plain adb calls, no connection package)
+# Wi-Fi: mDNS, pairing by code, connect (plain adb calls)
 # ---------------------------------------------------------------------------
 
 _MDNS_KINDS = (("_adb-tls-connect", "connect"), ("_adb-tls-pairing", "pairing"), ("_adb._tcp", "legacy"))
@@ -824,7 +718,7 @@ def phone_host(*texts: Any) -> str | None:
 def adb_mdns_available(adb_path: str) -> bool:
     """True if adb's mDNS discovery runs. `adb mdns check` exits 0 either way: its text decides."""
     _, out, err = run_adb(["mdns", "check"], adb_path, timeout=10.0)
-    return "mdns daemon version" in f"{out}\n{err}"
+    return mdns_daemon_runs(f"{out}\n{err}")
 
 
 def parse_mdns_services(output: str) -> list[dict[str, Any]]:
@@ -1014,11 +908,7 @@ def pair_by_code(adb_path: str, host: str, port: int, code: str) -> dict[str, An
 # ---------------------------------------------------------------------------
 
 def new_pairing_manager(adb_path: str) -> Any:
-    """Return the CLI's QrPairingManager, bound to the adb this bridge resolved.
-
-    The connection package is imported here, not at the top, so the rest of the
-    bridge keeps working without it.
-    """
+    """Return the CLI's QrPairingManager, bound to the adb this bridge resolved."""
     from connection.adb_client import AdbClient
     from connection.exceptions import AdbNotFoundError as ClientNotFoundError
     from connection.qr_pairing import QrPairingManager
@@ -1027,8 +917,8 @@ def new_pairing_manager(adb_path: str) -> Any:
         client = AdbClient(adb_path=adb_path)
     except ClientNotFoundError:
         client = None
-    # AdbClient searches on its own when the path is unusable, and that search
-    # tries a bare "adb" (the current directory, on Windows). Never run that one.
+    # AdbClient resolves the path once more, and a name without a folder or without its Windows
+    # extension resolves to another file. Never run that one.
     if client is None or client.adb_path != adb_path:
         raise AdbNotFoundError(f"adb executable not found: {adb_path}")
     return QrPairingManager(client)
@@ -1105,6 +995,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if isinstance(code, int) and code >= 400:
             super().log_request(code, size)
 
+    def log_message(self, format: str, *args: Any) -> None:
+        # Every line of http.server goes through here to sys.stderr. One that cannot be written is dropped, as in _log():
+        # the output is gone, or the bridge was started without the stream (sys.stderr is None). The answer is still sent.
+        try:
+            super().log_message(format, *args)
+        except (AttributeError, OSError, ValueError):
+            pass
+
     # -- request plumbing ---------------------------------------------------
 
     def _gate(self) -> bool:
@@ -1146,7 +1044,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self._send_cors()
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":  # the answer to a HEAD request ends with its headers
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             # The client left (closed tab, aborted fetch, often during a held /devices
             # request). There is nobody to answer, and it is not worth a traceback.
@@ -1191,6 +1090,18 @@ class BridgeHandler(BaseHTTPRequestHandler):
         return body if isinstance(body, dict) else None
 
     # -- routing -----------------------------------------------------------
+
+    def __getattr__(self, name: str) -> Any:
+        # http.server looks for do_<METHOD> and, when there is none, answers with a page of its own before any check
+        # has run. Every method that has no do_ below (HEAD, PUT, a word that is no method) gets this one.
+        if name.startswith("do_"):
+            return self._refuse_method
+        raise AttributeError(name)
+
+    def _refuse_method(self) -> None:
+        self._read_body()  # before the answer, as in do_POST
+        if self._gate() and self._token_ok():
+            self._send_error(501, "not_implemented", "method not supported: the bridge serves GET, POST and OPTIONS")
 
     def do_OPTIONS(self) -> None:
         if not self._gate():
@@ -1459,7 +1370,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             # off, and only a system app is uninstalled, because restore cannot bring another one back.
             # A phone that does not answer one of the two questions is not changed.
             try:
-                system = pm_set(adb_path, serial, *PACKAGE_VIEWS["system"]) if action == "uninstall" else set()
+                system = set(pm_list(adb_path, serial, *PACKAGE_VIEWS["system"], needed=True)) if action == "uninstall" else set()
             except RuntimeError as exc:
                 self._send_failure(exc, "cannot tell which packages are system apps, nothing changed: ")
                 return
@@ -1499,7 +1410,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
         snap: Path | None = None
         if action != "enable":
             try:
-                snap = write_snapshot(getprop(adb_path, serial, "ro.product.model") or "unknown", adb_path, serial, actionable, action)
+                snap = take_snapshot(getprop(adb_path, serial, "ro.product.model") or "unknown", adb_path, serial, actionable, action)
                 _log(f"snapshot written: {snap}")
             except (OSError, RuntimeError) as exc:
                 message = f"snapshot failed, nothing changed: {exc}"
@@ -1595,17 +1506,34 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     daemon_threads = True
 
+    def server_bind(self) -> None:
+        # Not HTTPServer.server_bind: it asks the system resolver for the name of the address (socket.getfqdn) to fill
+        # server_name, which nothing reads. A slow resolver would hold up every start of the bridge.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
-def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list[str] = ()) -> None:
+
+def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list[str] = (), adb_path: str | None = None) -> None:
     """Start the bridge on 127.0.0.1:``port``; exits non-zero if it cannot start safely."""
     if not CRITICAL_PACKAGES:
         sys.exit(f"[bridge] refusing to start: no critical packages loaded from {CRITICAL_FILE}")
+    if valid_port(port) is None:  # port 0 too: the system would choose a port that no line of the bridge names
+        sys.exit(f"[bridge] refusing to start: port {port} is outside 1 to 65535")
     ALLOWED_ORIGINS.update(o.rstrip("/") for o in allow_origins)
-    global BRIDGE_TOKEN
+    global ADB_PATH, BRIDGE_TOKEN
     BRIDGE_TOKEN = session_token()
+    ADB_PATH = adb_path
+    try:
+        get_adb(adb_path, _log)  # here, not for a request: a download takes longer than the web app waits for an answer
+    except AdbChoiceError as exc:
+        sys.exit(f"[bridge] refusing to start: {exc}")
+    except NoAdbError as exc:  # the bridge runs without adb, and /health reports adb_available false
+        _log(str(exc))
+    except KeyboardInterrupt:  # Ctrl+C while the download runs: the handler below is not registered yet
+        sys.exit(130)
     try:
         httpd = ReusableThreadingHTTPServer(("127.0.0.1", port), BridgeHandler)
-    except (OSError, OverflowError) as err:
+    except OSError as err:
         sys.exit(f"[bridge] port {port} in use — is the bridge already running? ({err})")
 
     _log(f"AI-Phone-Debloater Local ADB Bridge running at http://127.0.0.1:{port} (v{VERSION})")
@@ -1613,6 +1541,9 @@ def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list
     _log("Open this URL to connect (it carries this session's token, so do not share it):")
     for origin in sorted(ALLOWED_ORIGINS):
         _log(f"  {origin}/app?bridge=1#token={BRIDGE_TOKEN}")
+    if port != DEFAULT_PORT:  # the lines above stay: nothing else shows the token, which a direct caller needs
+        _log(f"The web app at debloater.rovoxia.com connects only to port {DEFAULT_PORT}, so a page opened from its address "
+             "cannot reach this bridge.")
 
     # The port is bound and announced; now start the adb server without making anyone wait
     # for it. Requests that need adb queue behind this (_ADB_READY), /health does not.
@@ -1657,12 +1588,16 @@ def main() -> int:
     parser.add_argument("--port", "-p", type=int, default=DEFAULT_PORT, help=f"HTTP server port (default: {DEFAULT_PORT})")
     parser.add_argument("--allow-origin", action="append", default=[], metavar="URL",
                         help="Extra web origin allowed to call the bridge, e.g. https://my-fork.example (repeatable)")
+    parser.add_argument("--adb-path",
+                        help="Path to the adb executable (default: $AI_PHONE_DEBLOATER_ADB_PATH, then the platform-tools beside the tool, the PATH and the usual install folders)")
     parser.add_argument("--strict-port", action="store_true", help=argparse.SUPPRESS)  # no-op, kept for old launch scripts
     parser.add_argument("--version", "-v", action="version", version=f"AI-Phone-Debloater Bridge Server v{VERSION}")
     args = parser.parse_args()
+    if args.adb_path == "":  # an unset shell variable: read as "flag not given", another adb would run
+        parser.error("--adb-path needs a value")
 
     try:
-        start_bridge(port=args.port, allow_origins=args.allow_origin)
+        start_bridge(port=args.port, allow_origins=args.allow_origin, adb_path=args.adb_path)
         return 0
     except (OSError, RuntimeError) as exc:
         _log(f"Server error: {exc}")

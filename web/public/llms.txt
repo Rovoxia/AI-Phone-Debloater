@@ -1,6 +1,6 @@
 # AI Phone Debloater
 
-> AI Phone Debloater is a free, open-source (MIT) tool by Rovoxia that removes preinstalled Android apps over ADB without root. It checks every package against curated rules in four safety tiers, refuses to touch the packages on its critical list, and saves a restore snapshot before each disable or uninstall.
+> AI Phone Debloater is a free, open-source (MIT) tool by Rovoxia that removes preinstalled Android apps over ADB without root. It checks every package against curated rules in four safety tiers, refuses to touch the packages on its critical list, and saves a restore snapshot before each disable or uninstall (the CLI can skip it with `--no-backup`).
 
 It has two front ends that share one rule set: a Python 3.11+ CLI (standard library only, no pip install) and a web app at /app that reaches the phone over WebUSB (Chromium browsers) or a local ADB bridge on 127.0.0.1:53123 that needs a per-session token. The rule set has 403 rules: 182 Tier 1 (Safe), 72 Tier 2 (Advanced), 7 Tier 3 (Extreme) and 142 Tier 4 (Critical, blocked). It covers Samsung, Xiaomi, Google Pixel, OnePlus, Oppo, Vivo, Realme, Motorola, Huawei (with Honor), Transsion (Tecno, Infinix, itel) and apps found on many brands. Tier 3 holds packages whose loss also reaches people who never open them, such as the Transsion OTA updater, whose removal stops system updates. Changes are made with `pm disable-user` and `pm uninstall -k` for one Android user and can be undone; the system partition is not modified. An uninstall is only run on a system app, and the app in use as home screen, keyboard, phone app or SMS app is left alone; these two checks are not yet confirmed on a real phone. Dry run is a CLI flag (`--dry-run`); the web app has no dry run and asks for confirmation before every Freeze (its name for a disable) and every Uninstall. Run it with `irm https://debloater.rovoxia.com/run.ps1 | iex` (Windows) or `curl -fsSL https://debloater.rovoxia.com/run.sh | bash` (macOS, Linux).
 
@@ -15,7 +15,7 @@ It has two front ends that share one rule set: a Python 3.11+ CLI (standard libr
 
 - [Home](https://debloater.rovoxia.com): what the tool does, the safety tiers, the one-line installers and the FAQ
 - [Web app](https://debloater.rovoxia.com/app): debloat from the browser over WebUSB or the local bridge; every Freeze and Uninstall is confirmed first
-- [OEM rule list](https://debloater.rovoxia.com/oems): searchable list of every package rule with brand, tier and action
+- [OEM rule list](https://debloater.rovoxia.com/oems): searchable list of every package rule with brand, tier and suggested action
 - [Blog](https://debloater.rovoxia.com/blog): debloat guides by phone brand, plus ADB setup and safety tiers
 - [How to debloat a Samsung Galaxy phone without root](https://debloater.rovoxia.com/blog/samsung-galaxy-debloat-guide-one-ui-6)
 - [How to debloat Xiaomi, Redmi and POCO phones without root](https://debloater.rovoxia.com/blog/xiaomi-hyperos-debloat-guide)

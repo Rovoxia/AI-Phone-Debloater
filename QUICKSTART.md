@@ -47,7 +47,7 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 3. Go back to **Settings** > **System** (or **Developer Options**).
 4. Turn **ON** **USB Debugging**.
 5. Connect your phone to your PC via USB cable.
-6. When prompted on your phone screen with **"Allow USB Debugging?"**, check **"Always allow from this computer"** and tap **Allow**.
+6. When prompted on your phone screen with **"Allow USB Debugging?"**, tap **Allow**. Check **"Always allow from this computer"** only on a computer you trust: the phone then accepts ADB commands from any program on that computer without asking you again. Without the check mark the phone asks again after a restart: if you let the menu restart the phone after a change (Step 3), unlock the phone and tap **Allow** again, or the tool reports that the phone did not start in time.
 
 ---
 
@@ -59,7 +59,7 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 - **On macOS / Linux:**
   Open terminal and run `bash cli/bin/debloat.sh`
 
-*(The launcher auto-detects ADB on `PATH` or in `cli/tools/platform-tools`.)*
+*(The launcher looks for Python 3.11 or newer and asks before it installs it; where it cannot ask, it installs nothing. The engine finds ADB on `PATH`, in `cli/tools/platform-tools` or in the usual install folders. Started by the launcher, an engine that finds none downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into `cli/tools`; set `AI_PHONE_DEBLOATER_FETCH_ADB` to `0` to forbid that.)*
 
 ---
 
@@ -76,7 +76,7 @@ From the interactive menu:
 - Press **`p`** to **Pick Packages** (move with the arrow keys, tick apps with Space, press Enter, then disable or uninstall only those; the text under the list says what stops working without the highlighted app, when its rule says so, and then what the app is).
 - Press **`6`** to **Export for AI** (writes a Markdown device profile for Claude, ChatGPT, or Cursor, without the phone's serial number).
 - Press **`7`** to **List Backups** (shows all timestamped snapshot archives).
-- Press **`8`** to **Restore from Backup** (snapshot rollback; Enter restores every app in the snapshot, or untick the apps to leave as they are).
+- Press **`8`** to **Restore from Backup** (snapshot rollback; the list marks the snapshots of this phone, and the tool asks before it restores any other one; Enter restores every app in the snapshot, or untick the apps to leave as they are).
 - Press **`9`** to **Pick Packages to Restore** (lists the apps that are disabled or uninstalled; tick the ones to bring back, then confirm the list).
 - Press **`w`** to **Connect via Wireless ADB (Wi-Fi)** (debloat without USB cable).
 
@@ -98,7 +98,7 @@ bash cli/bin/debloat.sh --restore --package com.facebook.katana   # bring one ap
   1. Make sure phone and PC are connected to the same Wi-Fi.
   2. On phone: **Settings → Developer Options → Wireless Debugging** (turn ON).
   3. Tap **"Pair device with pairing code"** to view the IP:Port and 6-digit code.
-  4. Run launcher, press **`w`**, then select **`3`** to pair with the 6-digit code (or **`1`** to pair via QR code; **`4`** lists endpoints discovered via mDNS / LAN). After pairing, run:
+  4. Run launcher, press **`w`**, then select **`3`** to pair with the 6-digit code (or **`1`** to pair via QR code; **`4`** lists the endpoints that mDNS finds and, when it finds none, asks before it tries TCP port `5555` on the `254` addresses of the computer's network). After pairing, run:
      ```bash
      python cli/src/debloat_engine.py --wireless <ip>:<port>
      ```
@@ -107,6 +107,6 @@ bash cli/bin/debloat.sh --restore --package com.facebook.katana   # bring one ap
 
 ### 🛡️ How Your Data Is Protected:
 - We never touch the read-only `/system` partition (`dm-verity` protected).
-- All operations run on `user 0`, and an uninstall uses the preservation flag (`-k`), which keeps the app's data.
+- All operations run on `user 0`, or on the Android user you name with `--user N`, and an uninstall uses the preservation flag (`-k`), which keeps the app's data.
 - The tool runs no command that deletes files: your contacts, WhatsApp messages, photos, accounts, and saved logins are not deleted. Data that belongs to an app you turned off is available again once you restore that app.
 - A snapshot records package states, not your files, so back up important data first.

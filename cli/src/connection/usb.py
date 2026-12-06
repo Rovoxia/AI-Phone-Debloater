@@ -11,7 +11,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from .adb_client import AdbClient
+from .adb_client import AdbClient, no_permissions_hint
 from .device_identity import DeviceIdentityManager
 from .exceptions import (
     DeviceNotFoundError,
@@ -150,9 +150,11 @@ class UsbConnectionHandler:
             else:
                 # Multiple devices attached
                 serials = [f"{d['serial']} ({d.get('state', 'unknown')})" for d in usb_devices]
+                denied = next((d["serial"] for d in usb_devices if d.get("state") == "no_permissions"), None)
                 from .exceptions import DeviceAmbiguousError
                 raise DeviceAmbiguousError(
                     f"Multiple USB devices detected: {', '.join(serials)}. Please specify a serial."
+                    + (f" {no_permissions_hint(denied)}" if denied else "")
                 )
 
         target_serial = target["serial"]
@@ -166,6 +168,8 @@ class UsbConnectionHandler:
             raise DeviceOfflineError(
                 f"Device {target_serial} is offline. Try unplugging and re-plugging the USB cable."
             )
+        elif target_state == "no_permissions":
+            raise DeviceUnauthorizedError(no_permissions_hint(target_serial))
         elif target_state != "device":
             raise DeviceUnauthorizedError(
                 f"Device {target_serial} is in unsupported state '{target_state}'."

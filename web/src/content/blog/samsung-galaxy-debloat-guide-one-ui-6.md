@@ -8,7 +8,7 @@ answer: >-
   telemetry services, along with carrier and partner apps. The phone is not rooted, and a snapshot saved
   first lets you undo the changes.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-06
 category: Brand guides
 tags: [Samsung, Galaxy, One UI, Bixby]
 oemIds: [samsung]
@@ -80,7 +80,7 @@ Tier 4 (Critical) is a fixed list that the tool refuses to disable or uninstall,
 
 1. **Turn on USB debugging.** Open Settings > About phone and tap Build number seven times. If Build number is not on that screen, search Settings for it. Then open Developer options and turn on USB debugging. Nothing else in Developer options has to change, and the bootloader stays locked.
 2. **Connect the phone** to the computer with a USB data cable, unlock it and accept the "Allow USB debugging" prompt.
-3. **Start the tool.** The one-line installers download the command-line tool into `~/.ai-phone-debloater` and open a menu. The launcher looks for Python 3.11 or newer and for ADB, and tries to install them if they are missing.
+3. **Start the tool.** The one-line installers download the command-line tool into `~/.ai-phone-debloater` and open a menu. The launcher looks for Python 3.11 or newer and asks before it installs it. If ADB is missing, the tool that the launcher starts downloads Google's platform-tools (Windows, macOS, x86-64 Linux) into its own folder and says so.
 
    ```powershell
    irm https://debloater.rovoxia.com/run.ps1 | iex

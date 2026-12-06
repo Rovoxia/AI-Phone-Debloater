@@ -209,6 +209,32 @@ class TestRuleFolder(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("(com.example.bloat): 'description' must be printable text on one line", out)
 
+    def test_recommended_action_is_one_that_the_file_can_hold(self):
+        # A rule recommends a disable or an uninstall, a protected entry neither. The field is optional: RULE and PROTECTED have none.
+        for action in ("disable", "uninstall"):
+            code, out = self.validate(rule={**RULE, "recommended_action": action})
+            self.assertEqual(code, 0, out)
+        code, out = self.validate(protected={**PROTECTED, "recommended_action": "never"})
+        self.assertEqual(code, 0, out)
+        for action in ("delete", "Disable", "never", "", 1, None, ["disable"]):
+            code, out = self.validate(rule={**RULE, "recommended_action": action})
+            self.assertEqual(code, 1, action)
+            self.assertIn(f"(com.example.bloat): invalid recommended_action {action!r} (must be disable or uninstall)", out)
+        for action in ("disable", "uninstall", "delete", None):
+            code, out = self.validate(protected={**PROTECTED, "recommended_action": action})
+            self.assertEqual(code, 1, action)
+            self.assertIn(f"(com.example.core): invalid recommended_action {action!r} (must be never)", out)
+
+    def test_safe_to_remove_is_true_or_false(self):
+        # The web dataset reads any text as true: "no" and "false" too.
+        for value in (True, False):
+            for code, out in (self.validate(protected={**PROTECTED, "safe_to_remove": value}), self.validate(rule={**RULE, "safe_to_remove": value})):
+                self.assertEqual(code, 0, out)
+        for value in ("yes", "no", "false", "", 1, 0, None, [True]):
+            for code, out in (self.validate(protected={**PROTECTED, "safe_to_remove": value}), self.validate(rule={**RULE, "safe_to_remove": value})):
+                self.assertEqual(code, 1, value)
+                self.assertIn("'safe_to_remove' must be true or false", out)
+
 
 class TestDatasetGenerator(unittest.TestCase):
     def test_breaks_and_setup_reach_the_dataset(self):

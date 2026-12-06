@@ -1,16 +1,22 @@
 """
 What the engine and the bridge share, so both refuse the same things, read the result of a command the
-same way and end a batch for the same reasons.
+same way, end a batch for the same reasons and write the same snapshot file.
 
 No adb in here. The caller supplies the phone as functions: `shell` runs one command there and returns
 (exit code, stdout, stderr); it may raise RuntimeError (adb failure, timeout). Given arguments of the
-types named, nothing in here raises an error of its own: only what the caller's functions raise.
+types named, nothing in here raises an error of its own: only what the caller's functions raise, and
+write_snapshot the OSError of a file that cannot be written.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 NOT_SYSTEM_APP = "Not a system app: an uninstall could not be undone by restore. Disable (freeze) it, or uninstall it on the phone."
 NO_INSTALL_EXISTING = "This Android release cannot put an uninstalled app back (install-existing came with Android 8). Disable (freeze) it instead."
@@ -29,6 +35,7 @@ _IN_USE_QUERIES = (
 )
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+")
 _MARKER_RE = re.compile(r"@(\d+)")
+TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"  # the time in the name of a snapshot or an export file
 
 
 def in_use_packages(shell: Callable[[str], tuple[int, str, str]], user: int = 0) -> dict[str, str] | None:
@@ -121,6 +128,27 @@ def failure_text(rc: int, out: str, err: str) -> str:
     return "\n".join(part for part in (err.strip(), out.strip()) if part) or f"exit {rc}"
 
 
+def listed_packages(rc: int, out: str, err: str, valid: Callable[[str], bool], needed: bool = False) -> tuple[list[str], str | None]:
+    """What `pm list packages` answered: (the names, None), or ([], why the answer is no list).
+
+    A name is what follows "package:" on a line of stdout, when `valid`, the caller's rule for a package
+    name, accepts it. Every other line is dropped: what a phone prints must not reach a terminal, a page,
+    an export or a command line as a package name.
+
+    No list: the command failed; or it listed no package and printed a failure word, because pm prints
+    some errors with exit code 0; or, with `needed`, it listed no package at all. `needed` is for a list
+    that every phone has packages in: read as a list, an empty one says that nothing is a system app, or
+    that nothing is installed.
+    """
+    names = [name for line in map(str.strip, out.splitlines())
+             if line.startswith("package:") and valid(name := line.removeprefix("package:").strip())]
+    if rc != 0 or not (names or pm_succeeded(rc, out, err)):
+        return [], f"pm list packages failed: {err.strip() or out.strip() or f'exit {rc}'}"
+    if needed and not names:
+        return [], "pm list packages failed: the phone listed no package"
+    return names, None
+
+
 def stop_reason(message: str, reachable: Callable[[], tuple[bool, str]]) -> str | None:
     """Why the rest of a batch cannot succeed after a failure with this message, or None to go on.
 
@@ -162,3 +190,48 @@ def run_each(packages: Sequence[str], step: Callable[[str], tuple[bool, str, str
         if stopped:
             break
     return outcomes, list(packages[len(outcomes):]), stopped
+
+
+def safe_filename(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "unknown")
+
+
+def write_snapshot(folder: Path, device: dict[str, Any], action: str, names: Sequence[str], installed: Collection[str],
+                   enabled: Collection[str], rows: Mapping[str, Mapping[str, Any]] | None = None, user: int | None = None) -> Path:
+    """Save how the packages `names` are before `action` changes them, for `--restore`. Returns the new file.
+
+    `device` is what the caller knows of the phone; its "model" names the file. `installed` and `enabled`
+    are the phone's two lists for the user of the change, read now: the caller reads them and decides
+    whether they can be trusted. `rows` holds the rule data of a package ("tier", "reason", "source");
+    for a package without it they are 0 and "". `user` is that user. None leaves it out of the file, and
+    a restore takes such a file for one of user 0.
+
+    Raises OSError when the folder cannot be made or the file cannot be written.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime(TIMESTAMP_FORMAT)
+    stem = f"snapshot_{safe_filename(device['model'])}_{ts}"
+    path = folder / f"{stem}.json"
+    n = 1
+    while path.exists():  # two snapshots in the same second must not overwrite each other
+        path = folder / f"{stem}_{n}.json"
+        n += 1
+    entries = []
+    for name in names:
+        row = (rows or {}).get(name, {})
+        entries.append({"name": name, "enabled": name in enabled, "installed_user0": name in installed,
+                        "tier": row.get("tier", 0), "reason": row.get("reason", ""), "source": row.get("source", "")})
+    snapshot = {"created_at": datetime.now().isoformat(), "timestamp": ts, "device": device, **({} if user is None else {"user": user}),
+                "action": action, "package_count": len(entries), "packages": entries}
+    tmp = path.with_suffix(".json.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(snapshot, fh, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:  # what was begun is no snapshot; the caller gets the error of the write, also when the file cannot be removed
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path

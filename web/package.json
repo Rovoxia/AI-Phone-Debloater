@@ -1,13 +1,14 @@
 {
   "name": "debloater-rovoxia-com",
   "type": "module",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
+    "test": "node --test tests/guards.test.ts",
     "sync-version": "python ../cli/sync_version.py",
     "check-version": "python ../cli/sync_version.py --check"
   },

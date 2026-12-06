@@ -34,6 +34,7 @@ CLI_SRC = TEST_DIR.parent / "src"
 if str(CLI_SRC) not in sys.path:
     sys.path.insert(0, str(CLI_SRC))
 
+import adb_tools
 from connection.adb_client import AdbClient, _LoggerAdapter, _redact_command
 from connection.device_identity import DeviceIdentityManager
 from connection.device_registry import DeviceRegistry
@@ -278,11 +279,15 @@ class TestAdbClient(unittest.TestCase):
             os.remove(temp_adb)
 
     def test_discover_adb_on_path_returns_resolved_path(self):
-        resolved = str(Path(tempfile.gettempdir()) / "fake-platform-tools" / "adb")
-        env = {k: v for k, v in os.environ.items() if k != "AI_PHONE_DEBLOATER_ADB_PATH"}
-        with patch.dict(os.environ, env, clear=True),                 patch.object(AdbClient, "_is_valid_adb", staticmethod(lambda p: p == "adb")),                 patch("shutil.which", return_value=resolved):
-            client = AdbClient()
-        self.assertEqual(client.adb_path, resolved)
+        with tempfile.TemporaryDirectory() as folder:
+            resolved = Path(folder).resolve() / ("adb.exe" if os.name == "nt" else "adb")
+            resolved.write_text("", encoding="utf-8")
+            resolved.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k != "AI_PHONE_DEBLOATER_ADB_PATH"}
+            with patch.dict(os.environ, {**env, "PATH": str(resolved.parent)}, clear=True), \
+                    patch.object(adb_tools, "TOOLS_DIR", resolved.parent / "none"):
+                client = AdbClient()
+        self.assertEqual(client.adb_path, str(resolved))
 
     def _temp_client(self):
         with tempfile.NamedTemporaryFile(suffix=".exe" if os.name == "nt" else "", delete=False) as f:
@@ -318,6 +323,11 @@ class TestAdbClient(unittest.TestCase):
     def test_run_cmd_oserror_raises_server_error(self, _mock_run):
         with self.assertRaises(AdbServerError):
             self._temp_client().run_adb(["devices"])
+
+    def test_run_cmd_child_gets_the_environment_and_no_input(self):
+        code = "import os, sys; sys.stdout.write(os.environ['AIPD_TEST'] + repr(sys.stdin.read())); sys.stderr.write('warn'); sys.exit(3)"
+        with patch.dict(os.environ, {"AIPD_TEST": "seen"}):  # adb finds its keys and its server through the environment
+            self.assertEqual(self._temp_client().run_cmd([sys.executable, "-c", code]), (3, "seen''", "warn"))
 
     @patch("subprocess.run")
     def test_run_adb_shell_false(self, mock_run):
@@ -806,7 +816,9 @@ class TestConnectionDiagnostics(unittest.TestCase):
         mock_lan.get_local_ip.return_value = "192.168.1.10"
 
         diag = ConnectionDiagnostics(mock_client, mdns_discovery=mock_mdns, lan_discovery=mock_lan)
-        report = diag.run_all()
+        # The run asks the system resolver for the addresses of this computer's name: no test may wait for that.
+        with patch("socket.gethostbyname_ex", return_value=("this-computer", [], ["192.168.1.10"])):
+            report = diag.run_all()
 
         self.assertIsInstance(report, DiagnosticReport)
         self.assertGreaterEqual(report.summary.get("OK", 0), 4)
@@ -861,7 +873,7 @@ class TestConnectionManager(unittest.TestCase):
         self.assertEqual(reason, "")
 
     @patch("connection.manager.AdbClient")
-    def test_reconnect_picks_most_recent_device(self, mock_client_cls):
+    def test_reconnect_takes_the_phone_that_was_named_and_none_without_a_name(self, mock_client_cls):
         from connection.models import RememberedDevice
 
         mock_client_cls.return_value = MagicMock()
@@ -870,12 +882,13 @@ class TestConnectionManager(unittest.TestCase):
         new = RememberedDevice("NEW456", "New", "Google", "Pixel 9", "usb", "", "2026-01-01T00:00:00")
         registry.load_all.return_value = [old, new]
         mgr = ConnectionManager(adb_path="dummy_adb", registry=registry)
-        mgr.mdns = MagicMock()
-        mgr.mdns.get_connect_services.return_value = []
-        attached = DeviceInfo(serial="NEW456", state="device", physical_id="NEW456", model="Pixel 9")
-        with patch.object(mgr, "get_attached_devices", return_value=[attached]):
-            dev = mgr.reconnect_remembered(timeout=1.0)
-        self.assertIs(dev, attached)
+        attached = [DeviceInfo(serial=serial, state="device", physical_id=serial) for serial in ("NEW456", "OLD123")]
+        with patch.object(mgr, "get_attached_devices", return_value=attached):
+            with self.assertRaises(TypeError):  # without the id of a phone it took the one that was connected last
+                mgr.reconnect_remembered(timeout=1.0)
+            self.assertIsNone(mgr.active_device)
+            dev = mgr.reconnect_remembered(physical_id="OLD123", timeout=1.0)
+        self.assertIs(dev, attached[1])  # the phone that was named, not the one that was connected last
 
     @patch("connection.manager.AdbClient")
     def test_reconnect_identity_mismatch_does_not_touch_registry(self, mock_client_cls):
@@ -894,7 +907,7 @@ class TestConnectionManager(unittest.TestCase):
             serial="192.168.1.50:5555", state="device", physical_id="OTHER999"
         )
         with patch.object(mgr, "get_attached_devices", return_value=[]):
-            dev = mgr.reconnect_remembered(timeout=1.0)
+            dev = mgr.reconnect_remembered(physical_id="MINE123", timeout=1.0)
 
         self.assertIsNone(dev)
         self.assertIsNone(mgr.active_device)

@@ -12,7 +12,13 @@ OEM-specific bloat lists live in `cli/rules/`. Each file is a JSON rule set desc
 
 ### Steps
 
-1. **Fork the repo** and create a feature branch from `QA`: `git checkout -b add/oem-<vendor>-rules QA`.
+1. **Fork the repo**, clone your fork and create a feature branch from the project's `QA` branch. A fresh clone holds only the local branch `main`, and a fork can lack `QA`, so fetch `QA` from the project:
+   ```bash
+   git remote add upstream https://github.com/Rovoxia/AI-Phone-Debloater.git
+   git fetch upstream QA
+   git checkout -b add/oem-<vendor>-rules --no-track upstream/QA
+   ```
+   If `git remote -v` already lists the project's repository as `upstream`, leave the first command out.
 2. **Add or update a rule file** in `cli/rules/` named `<vendor>-<skin>.json` (lowercase, hyphenated), e.g. `cli/rules/motorola.json` or `cli/rules/sony-xperia.json`.
 3. **Follow the rule JSON schema** below. Every package entry must include `package`, `tier`, `category` and a descriptive `description`. A Tier 2 or Tier 3 entry must also say in `breaks` what the user loses.
 4. **Never include blacklisted/critical packages.** Cross-check against `cli/rules/critical-do-not-touch.json` and the Tier-4 table in [SAFETY_GUIDELINES.md](SAFETY_GUIDELINES.md). The CI validation test rejects any rule that references a critical package.
@@ -21,10 +27,25 @@ OEM-specific bloat lists live in `cli/rules/`. Each file is a JSON rule set desc
    adb shell pm list packages -s --user 0 > scan.txt
    ```
    Do not post the phone's serial number or the list of apps you installed: the project needs neither.
-6. **Run validation locally** (see section 3) before opening the PR.
+6. **Run validation locally** (see section 3) before opening the PR, and update what [a rule change also needs](#a-rule-change-also-needs).
 7. **Open a pull request** describing the OEM coverage, tiers assigned, and any packages you deliberately excluded.
 
 Not ready to open a pull request? Use an issue form instead: [request a rule](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_rule_request.yml), or report that [a package broke something](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_broke_something.yml) so its rule can be corrected. Both require the device details from step 5.
+
+### A rule change also needs
+
+- **The web dataset.** Run `python cli/generate_rules_dataset.py` and commit `web/src/data/rules-dataset.json` with your rules (check 2 of section 3). CI fails when that file does not match `cli/rules/`.
+- **The counts in the documents.** These places quote the number of rules:
+  - `README.md`: the "Curated Rules" badge (total), the Executive Summary (Tier 4), the 4-Tier Safety Model table (each tier), the OEM Coverage Matrix (each file) and the "Total" line under it (total, Tiers 1 to 3 together, Tier 4).
+  - `web/public/llms.txt` and `web/public/pricing.md`: the total and each tier.
+  - `web/public/llms-full.txt`: "Key facts" (total, each tier, Tiers 1 to 3 together), the tier table of section 2, and the table of section 5 (each file, with its split by tier).
+
+  After check 2, the unit tests name some stale numbers with file and line (`cli/tests/test_docs.py`). They check no number under `50`, so compare every place above.
+- **The protected list.** The list in section 4 of `web/public/llms-full.txt` must hold the same packages as `cli/rules/critical-do-not-touch.json`. After check 2, the unit tests fail when the two differ.
+- **A new rule file** also needs:
+  - An entry in `COPY` in `web/src/data/brands.ts`, under the file's `oemId` in the dataset, with the `manufacturers` words that load the file. The unit tests fail without it. A header `manufacturer` of more than one word first needs a one-word `oemId` in `OEM_MAP` in `cli/generate_rules_dataset.py`. Add the `oemId` to `ORDER` in `brands.ts` too, or the site lists the brand after the protected list.
+  - A row in the OEM Coverage Matrix of `README.md` and in the table of section 5 of `web/public/llms-full.txt`, and the number of rule files there (the README's "Total" line and the first sentence of section 5).
+  - A line in the "Rule files" list of `prompt/master-prompt.md`, and for a new brand its name in the lists of brands: the sentence that starts with "It covers" in `web/public/llms.txt`, "Key facts" in `web/public/llms-full.txt` and the answer about OEM rules in `web/src/data/faq.ts`. No test notices when this point or the one before it is left out.
 
 ---
 
@@ -78,7 +99,7 @@ Not ready to open a pull request? Use an issue form instead: [request a rule](ht
 | `description` | string | **Yes** | Clear explanation of what the app does and why it is classified at this tier. Printable text on one line. |
 | `breaks` | string | Tier 2 and Tier 3: **Yes**<br>Tier 1: Optional | One sentence about what the user loses while the package is off. The plan shows it under the package. The web app's confirmation dialog shows it too, for a Freeze or an Uninstall. Printable text of at most `140` characters that ends with a period, with no space at either end; a JSON `null` is rejected. |
 | `safe_to_remove` | boolean | Optional | `true` if safe to disable or uninstall for user 0. |
-| `recommended_action` | string | Optional | `disable` (preferred) or `uninstall`. |
+| `recommended_action` | string | Optional | `disable` (preferred) or `uninstall`. The CLI and the web app do not use it; the site's package lists show it as the "suggested action". |
 
 Two optional fields belong to the file header, beside `manufacturer`:
 
@@ -87,7 +108,7 @@ Two optional fields belong to the file header, beside `manufacturer`:
 | `applies_to` | list of strings | The brands whose phones load this file. Each entry is one lowercase word, listed once. The engine compares it with the first word of the phone's `ro.product.manufacturer`, after mapping `redmi` and `poco` to `xiaomi` and `iqoo` to `vivo`, so write `xiaomi` or `vivo`, not the three words it maps. Without the field, the file loads when that word appears in the file name or in the header's `manufacturer` or `name`. |
 | `setup` | list of strings | Steps a user must take on the phone before adb can change packages on this brand, one short sentence each. `cli/generate_rules_dataset.py` copies them to the web dataset, and the web app shows them under "How to turn on USB debugging" for that brand. |
 
-The validator (`python cli/tests/validate_rules.py`) fails on a Tier 2 or Tier 3 entry without `breaks`, on a `breaks` value that is not one printable sentence as described above, on an `applies_to` or `setup` that is not a non-empty list of non-empty strings without repeats, and on an `applies_to` entry that is not one lowercase word or is a word the engine maps to another brand. It also fails on a file whose header has neither `name` nor `description`, on an entry without `package` or `description`, on a `name` or `description` that is not printable text on one line, on a package id that is not a valid package name, on a `tier` other than `1`, `2` or `3`, on a `category` other than the six above, on a `tier` in the protected file, and on a package that another rule file or the protected list already holds.
+The validator (`python cli/tests/validate_rules.py`) fails on a Tier 2 or Tier 3 entry without `breaks`, on a `breaks` value that is not one printable sentence as described above, on an `applies_to` or `setup` that is not a non-empty list of non-empty strings without repeats, and on an `applies_to` entry that is not one lowercase word or is a word the engine maps to another brand. It also fails on a file whose header has neither `name` nor `description`, on an entry without `package` or `description`, on a `name` or `description` that is not printable text on one line, on a package id that is not a valid package name, on a `tier` other than `1`, `2` or `3`, on a `category` other than the six above, on a `recommended_action` other than `disable` or `uninstall` (`never` in the protected file), on a `safe_to_remove` that is not `true` or `false`, on a `tier` in the protected file, and on a package that another rule file or the protected list already holds.
 
 Entries in `critical-do-not-touch.json` carry no `tier` field and are treated as Tier 4. They use `"recommended_action": "never"` and carry an extra `severity` key (e.g. `"CRITICAL_BRICK_RISK"`).
 
@@ -101,49 +122,55 @@ Before submitting a pull request, run the automated test suite locally:
 # 1. Run Rule Validation Test (Checks JSON syntax, structure, and 0 collisions with Critical Blacklist)
 python cli/tests/validate_rules.py
 
-# 2. Run all unit tests (engine, connection, bridge server, version SSOT) and the version check
-python -m unittest discover -s cli/tests
-python cli/sync_version.py --check   # after changing VERSION, run: python cli/sync_version.py
+# 2. Write the web dataset again from cli/rules/*.json (after a change in cli/rules/*; the unit tests of check 3 read this file)
+python cli/generate_rules_dataset.py
+git diff --exit-code web/src/data/rules-dataset.json   # prints the change and exits with 1 until you commit the dataset with your rules
+
+# 3. Run all unit tests (engine, connection, bridge server, launchers, one-click shell scripts, version SSOT) and the version check
+python -m unittest discover -s cli/tests -b   # -b, as in CI: prints the output of failing tests only
+python cli/sync_version.py --check   # after changing VERSION, run: python cli/sync_version.py (the check also needs a section with an entry for the version in CHANGELOG.md, which is written by hand)
 # Single test:
 python -m unittest discover -s cli/tests -k test_package_validation
 
-# 3. Compile Python Sources (syntax check)
+# 4. Compile Python Sources (syntax check)
 python -m compileall -q cli
 
-# 4. Lint Python (ruff, same command as CI)
-pip install ruff==0.17.6 && ruff check cli
+# 5. Lint Python (ruff, the version that CI uses)
+python -m pip install ruff==0.17.6 && python -m ruff check cli
 
-# 5. Test CLI Engine Simulation
+# 6. Test CLI Engine Simulation
 python cli/src/debloat_engine.py --help
-python cli/src/debloat_engine.py --dry-run --tier 1
+python cli/src/debloat_engine.py --dry-run --tier 1   # needs a phone with USB debugging; without one it ends with an error
 
-# 6. Lint Shell Launchers (Linux/macOS)
+# 7. Lint the Shell Launcher and the one-click shell scripts (Linux/macOS)
 bash -n cli/bin/debloat.sh
-shellcheck cli/bin/debloat.sh
+shellcheck cli/bin/debloat.sh web/public/run.sh web/public/bridge.sh
 
-# 7. Build Web Dashboard (if web files modified)
-npm --prefix web ci   # once: installs the packages that the build needs
+# 8. Check, test and build the Web Dashboard (if web files modified)
+npm --prefix web ci   # once: installs the packages that the checks and the build need
+(cd web && npx astro sync && npx tsc --noEmit)   # type check
+npm --prefix web test   # the web app's copy of the safety rules, on the cases of cli/tests/safety_cases.json
 npm --prefix web run build
-
-# 8. Verify web dataset is in sync with cli/rules/*.json (run after changing cli/rules/*)
-python cli/generate_rules_dataset.py
-git diff --exit-code web/src/data/rules-dataset.json
 ```
 
-These checks run automatically in GitHub Actions CI on Ubuntu, Windows, and macOS (Python 3.11 + Node 22), across the `lint`, `validate`, `test`, `web-test`, and `security` jobs.
+These checks, except the `--dry-run` call of check 6 and the `bash -n` call of check 7, run automatically in GitHub Actions CI on Ubuntu, Windows, and macOS (Python 3.11 + Node 22), across the `lint`, `validate`, `test`, `web-test`, and `security` jobs. On its Windows leg, the `test` job also starts `debloat.bat` from a folder laid out as the one-click commands lay it out, runs `test_all.bat`, and parses `run.ps1` and `bridge.ps1` with Windows PowerShell 5.1.
 
-On Windows, start `test_all.bat` from the repository root to run most of these checks in one command: checks 1 to 3, check 4 with the `ruff` that is on the `PATH` (the script does not install version 0.17.6), the `--help` call of check 5, and the build of check 7 (not its `npm ci`). The script does not run the `--dry-run` call, check 6 or check 8: after a change in `cli/rules/`, run check 8 before the script, because the unit tests read the dataset. It skips check 4 when `ruff` is not on the `PATH` and check 7 when `npm` is not: it prints a `[WARN]` line and still reports `ALL CHECKS PASSED` when no other check fails. It also starts the launcher with `cli\bin\debloat.bat --version`, which downloads Android platform-tools into `cli\tools` when it finds no `adb`.
+In check 3, the unit tests of `cli/bin/debloat.sh`, `web/public/run.sh` and `web/public/bridge.sh` are skipped on Windows: they start the scripts under bash with stand-ins for Python, `sudo`, the package managers and the browser, and use no network. The tests of `run.sh` and `bridge.sh` need `curl` and `unzip`; a test is skipped when a tool it needs is not installed. `cli/tests/test_launcher_windows.py` runs on Windows only: it starts a copy of `cli\bin\debloat.bat` with cmd.exe, with and without a console.
+
+On Windows, start `test_all.bat` from the repository root to run most of these checks in one command: checks 1 to 4, check 5 with the `ruff` that is installed for the `python` on the `PATH` (`python -m ruff`; the script does not install version 0.17.6), the `--help` call of check 6, and the build of check 8 (not its `npm ci`, its type check or its tests). The script does not run the `--dry-run` call or check 7. It runs check 2 before the unit tests, which read the dataset: after a change in `cli/rules/` that changes the dataset, the script fails until the regenerated dataset is staged or committed. It skips check 5 when `ruff` is not installed for that Python, check 2 when `git` is not on the `PATH` or the folder is no git checkout, and the build when `npm` is not on the `PATH` or `web\node_modules` is missing. For each skip it prints a `[WARN]` line, and when no check fails it then reports `NOT ALL CHECKS RAN` in place of `ALL CHECKS PASSED`, with exit code `0`. It also starts the launcher with `cli\bin\debloat.bat --version` and shows its output: without Python 3.11 or newer the launcher asks before it installs one, and `--version` downloads no Android platform-tools.
 
 ### Changelog and releases
 
-The release workflow (`.github/workflows/release.yml`) creates a GitHub release `v<VERSION>` with generated notes when a push to `main` changes the root `VERSION` file, or on manual dispatch. It does not edit `CHANGELOG.md`: add your entry under `## [Unreleased]` in `CHANGELOG.md` by hand in the same pull request.
+The release workflow (`.github/workflows/release.yml`) creates a GitHub release `v<VERSION>` when a push to `main` changes the root `VERSION` file, or on manual dispatch. The notes of the release are the section of `CHANGELOG.md` for that version (`python cli/sync_version.py --release-notes` prints them). The workflow does not edit `CHANGELOG.md`: add your entry under `## [Unreleased]` in `CHANGELOG.md` by hand in the same pull request.
 
 To release:
 
 1. Edit `VERSION`.
-2. Run `python cli/sync_version.py`.
-3. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new heading for that version.
+2. Run `python cli/sync_version.py`. It writes the version into the files that repeat it, and the two rows of the Supported Versions table in `SECURITY.md`; `python cli/sync_version.py --check` fails when one of them does not match `VERSION`.
+3. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new heading `## [<VERSION>] - <date>`. Without an entry there, `python cli/sync_version.py --check` fails, and so does the release workflow.
 4. Merge to `main`.
+
+If a release run fails, repair the cause on `main`, then start the workflow by hand (manual dispatch): a push that leaves `VERSION` unchanged does not start it, and a re-run of the failed run uses the commit of that run, without the repair. On GitHub, choose Actions, "Release", "Run workflow" and the branch `main`, or run `gh workflow run release.yml --ref main`; a start from another branch creates no release.
 
 ---
 
@@ -158,7 +185,7 @@ To release:
 
 ### Data Preservation Invariants
 
-- All package modifications must use `pm disable-user --user 0` or `pm uninstall -k --user 0`.
+- All package modifications must use `pm disable-user --user N` or `pm uninstall -k --user N`, where `N` is `0` unless the user passes `--user N`.
 - Direct file deletion (`rm -rf`) and `pm uninstall` without `-k` are strictly prohibited.
 - Every action must be reversible via `pm enable`, `cmd package install-existing` or `python cli/src/debloat_engine.py --restore <SNAPSHOT>`. This is why the engine uninstalls only system apps.
 
@@ -166,7 +193,7 @@ To release:
 
 ## 5. Submitting a Pull Request
 
-1. Ensure your branch is up to date with `QA` and open the pull request against `QA` (QA is merged to `main`).
+1. Ensure your branch is up to date with the project's `QA` branch (`git fetch upstream QA`, then `git merge upstream/QA`; step 1 of section 1 adds the remote `upstream`) and open the pull request against `QA` (QA is merged to `main`).
 2. Run `python cli/tests/validate_rules.py` locally and verify output shows `Zero collisions`.
 3. Open a pull request with a descriptive title and summary of changes.
 4. A maintainer will review your rules for OEM accuracy, tier classification, and safety invariants.

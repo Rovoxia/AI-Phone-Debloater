@@ -1,13 +1,11 @@
-import type { APIRoute } from 'astro';
-
-export const prerender = true;
-
-const scriptContent = `
+# "irm ... | iex" runs this text in the user's own session, not as a script file. The block keeps
+# $ErrorActionPreference and every variable below out of that session.
+& {
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl   = "https://github.com/Rovoxia/AI-Phone-Debloater/archive/refs/heads/main.zip"
 $Subfolder = "cli"
-$InstallDir  = "$HOME\\.ai-phone-debloater"
+$InstallDir  = "$HOME\.ai-phone-debloater"
 
 Write-Host "========================================================" -ForegroundColor Cyan
 Write-Host "  AI-Phone-Debloater Zero-Git Runner (Windows)" -ForegroundColor Green
@@ -51,7 +49,7 @@ try {
 
     Write-Host "[INFO] Syncing CLI to $InstallDir (Version: $NewVersion)..." -ForegroundColor Yellow
 
-    # If version changed, purge old tools so fresh ADB binaries are downloaded
+    # If the version changed, remove the old tools folder. The engine downloads the platform-tools again when it needs adb and finds none.
     if ($VersionChanged) {
         if ($InstalledVersion -ne "") {
             Write-Host "[INFO] Version update detected ($InstalledVersion -> $NewVersion). Refreshing binaries and ADB tools..." -ForegroundColor Yellow
@@ -71,16 +69,19 @@ try {
     }
 
     # Copy updated CLI files
-    Copy-Item -Recurse -Force "$SourceSubfolder\\*" $InstallDir
+    Copy-Item -Recurse -Force "$SourceSubfolder\*" $InstallDir
 
     # Copy VERSION file
     if (Test-Path $NewVersionFile) {
         Copy-Item -Force $NewVersionFile $InstallDir
     }
 
+    # Not left to the finally block: it never runs when the window is closed while the tool is open.
+    Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
+
     Write-Host "[SUCCESS] Ready!" -ForegroundColor Green
 
-    $Launcher = Join-Path $InstallDir "bin\\debloat.bat"
+    $Launcher = Join-Path $InstallDir "bin\debloat.bat"
     if (-not (Test-Path $Launcher)) {
         $Launcher = Join-Path $InstallDir "debloat.bat"
     }
@@ -89,12 +90,13 @@ try {
         Write-Host "[INFO] Launching debloater interactive engine..." -ForegroundColor Green
         & $Launcher
     } else {
-        Write-Host "[ERROR] Launcher script not found at bin\\debloat.bat or root." -ForegroundColor Red
+        Write-Host "[ERROR] Launcher script not found at bin\debloat.bat or root." -ForegroundColor Red
     }
 }
 catch {
     Write-Host "[ERROR] $_" -ForegroundColor Red
-    exit 1
+    # Not "exit": run through iex it ends the user's session, and the window closes before the error is read.
+    throw
 }
 finally {
     if (Test-Path $TempDir) {
@@ -102,13 +104,4 @@ finally {
         Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
     }
 }
-`;
-
-export const GET: APIRoute = async () => {
-  return new Response(scriptContent.trim(), {
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-cache, no-store, must-revalidate'
-    }
-  });
-};
+}

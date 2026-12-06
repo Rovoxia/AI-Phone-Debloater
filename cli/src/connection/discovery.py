@@ -25,7 +25,7 @@ import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from .adb_client import _LoggerAdapter
+from .adb_client import _LoggerAdapter, mdns_daemon_runs
 from .exceptions import (
     ConnectionError,
     DiscoveryError,
@@ -176,16 +176,16 @@ class MdnsDiscovery:
         self._logger = _LoggerAdapter(raw)
 
     def check_mdns(self) -> bool:
-        """Return True when the device/host ADB supports mDNS.
+        """Return True when adb's mDNS discovery runs.
 
-        Runs ``adb mdns check`` and treats a zero exit code as supported.
+        Runs ``adb mdns check``. It exits 0 also when mDNS is switched off, so its text decides.
         """
         try:
             rc, stdout, stderr = self.adb_client.run_adb(["mdns", "check"], timeout=10.0)
         except ConnectionError as exc:
             self._logger.warning("mdns check failed: %s", exc)
             return False
-        supported = rc == 0
+        supported = mdns_daemon_runs(f"{stdout}\n{stderr}")
         self._logger.debug("mdns check rc=%s supported=%s out=%r err=%r", rc, supported, stdout[:200], stderr[:200])
         return supported
 
@@ -219,7 +219,9 @@ class MdnsDiscovery:
             )
 
         services: list[DiscoveredService] = []
-        for line in stdout.splitlines():
+        # Any device on the network can announce a name, and the name is printed. As in list_devices(), a character
+        # that is not printable becomes "?" before the lines are split. So a name with "?" can differ from the one adb knows.
+        for line in "".join(ch if ch.isprintable() or ch in "\t\r\n" else "?" for ch in stdout).splitlines():
             line = line.strip()
             if not line or line.startswith("List of"):
                 continue
@@ -297,8 +299,8 @@ class LanDiscovery:
         self._logger.debug("local LAN ip: %s", ip)
         return ip
 
-    def _local_subnet(self) -> str:
-        """Return the /24 prefix (first three octets) of the local IP."""
+    def local_subnet(self) -> str:
+        """Return the /24 prefix (first three octets, with the dot after them) of the local IP."""
         local_ip = self.get_local_ip()
         octets = local_ip.split(".")
         if len(octets) != 4:
@@ -322,6 +324,7 @@ class LanDiscovery:
         port: int = 5555,
         timeout: float = 0.2,
         max_workers: int = 64,
+        prefix: str | None = None,
     ) -> list[str]:
         """Multithreaded TCP probe of the local /24 subnet.
 
@@ -337,6 +340,9 @@ class LanDiscovery:
             Per-probe connect timeout in seconds.
         max_workers:
             Maximum number of concurrent probe threads.
+        prefix:
+            The /24 to probe, as :meth:`local_subnet` returns it. A caller that asked the
+            user about a network passes that one, so no other network is probed.
 
         Returns a list of ``ip:port`` strings for responsive hosts.
         """
@@ -345,7 +351,11 @@ class LanDiscovery:
         if timeout <= 0:
             raise SecurityValidationError("timeout must be positive")
 
-        prefix = self._local_subnet()
+        prefix = prefix or self.local_subnet()
+        try:
+            ipaddress.IPv4Network(f"{prefix}0/24")  # "1.2.3.": a longer or shorter prefix would lead to other targets
+        except ValueError:
+            raise SecurityValidationError(f"invalid network prefix: {prefix!r}") from None
         targets = [f"{prefix}{i}" for i in range(1, 255)]
 
         found: list[str] = []

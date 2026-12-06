@@ -23,6 +23,11 @@ from .models import DeviceInfo
 logger = logging.getLogger("rovoxia.connection.wireless")
 
 
+def _one_line(said: str) -> str:
+    """What adb said, as one line without control characters: adb passes on what a phone answers, and callers print it."""
+    return "".join(ch if ch.isprintable() else "?" for ch in " ".join(said.split()))
+
+
 class WirelessConnectionHandler:
     """Handles ADB TCP/IP connection, disconnection, and PIN pairing."""
 
@@ -51,7 +56,7 @@ class WirelessConnectionHandler:
             logger.info(f"Successfully connected to wireless ADB endpoint {endpoint}")
             return True, f"Connected to {endpoint}"
 
-        error_msg = out.strip() or err.strip() or f"Connection failed (exit code {rc})"
+        error_msg = _one_line(out.strip() or err.strip() or f"Connection failed (exit code {rc})")
         logger.info(f"Wireless connection to {endpoint} failed: {error_msg}")  # the caller reports it
         return False, error_msg
 
@@ -86,21 +91,23 @@ class WirelessConnectionHandler:
             logger.info(f"Successfully paired with {endpoint}")
             return True, f"Successfully paired with {endpoint}"
 
-        error_msg = out.strip() or err.strip() or f"Pairing failed (exit code {rc})"
+        error_msg = _one_line(out.strip() or err.strip() or f"Pairing failed (exit code {rc})")
         logger.info(f"Pairing with {endpoint} failed: {error_msg}")  # the caller reports it
         return False, error_msg
 
-    def enable_tcpip(self, port: int = 5555, serial: str | None = None) -> bool:
+    def enable_tcpip(self, port: int = 5555, serial: str | None = None) -> tuple[bool, str]:
         """
         Restart adbd on the target device listening on TCP/IP on the specified port.
         Used when transitioning from USB to Wi-Fi.
+        Returns (adb's exit code was 0, what adb said). The text is one line without control
+        characters: adb passes on what the phone answers.
         """
         if not (1 <= port <= 65535):
             raise SecurityValidationError(f"Invalid port: {port}")
 
         logger.info(f"Switching device {serial or 'default'} to TCP/IP port {port}...")
         rc, out, err = self.adb.run_adb(["tcpip", str(port)], serial=serial, timeout=15.0)
-        return rc == 0 and ("restarting in tcp mode" in (out + err).lower() or rc == 0)
+        return rc == 0, _one_line(err.strip() or out.strip() or f"exit code {rc}")
 
     def verify_and_get_info(self, endpoint: str) -> DeviceInfo:
         """

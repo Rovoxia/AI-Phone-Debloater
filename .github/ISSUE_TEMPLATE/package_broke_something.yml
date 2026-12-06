@@ -1,14 +1,14 @@
 name: A package broke something
 description: A feature stopped working after a package was disabled or uninstalled
 title: "[BROKE]: <package.name> (<brand and model>)"
-labels: ["bug", "rule-request"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
         Get the feature back first: `python cli/src/debloat_engine.py --restore` restores the newest snapshot of the connected phone, and the web app has **Restore**. For one package by hand: `adb shell pm enable --user 0 <package>` after a disable, `adb shell cmd package install-existing --user 0 <package>` after an uninstall.
 
-        Then report it here, so the rule for that package can be corrected. Leave out the phone's serial number.
+        Then report it here, so the rule for that package can be corrected. Leave out the phone's serial number. If you paste output of the tool, you can also cut your account name from the path in the line that starts with `Using adb:`.
   - type: input
     id: package
     attributes:
@@ -41,6 +41,14 @@ body:
         - Uninstalled with the CLI
         - Disabled (Freeze) with the web app
         - Uninstalled with the web app
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tool version (output of --version)
+      description: 'CLI: `python cli/src/debloat_engine.py --version`, or after the one-line installer `bash ~/.ai-phone-debloater/bin/debloat.sh --version` (Windows: `& "$HOME\.ai-phone-debloater\bin\debloat.bat" --version`). Web app: the version at the foot of the page.'
+      placeholder: debloat_engine.py 1.2.3
     validations:
       required: true
   - type: textarea
