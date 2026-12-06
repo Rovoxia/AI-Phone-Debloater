@@ -50,12 +50,21 @@ class AdbChoiceError(NoAdbError):
         self.path = path
 
 
-def _program(cand: str) -> str | None:
-    """`cand` as a file that can be started, or None."""
+def _program(cand: str, named: bool = False) -> str | None:
+    """`cand` as a file that can be started, or None. What comes back names the file with its folder.
+
+    A candidate of the search is that file or nothing. `named` is for a path that the user chose: when it is no
+    file, it is looked up as a shell does it (shutil.which), so that "adb" can mean the adb of the PATH.
+    """
     try:
-        resolved = cand if Path(cand).is_file() else shutil.which(cand)
+        # shutil.which() for no other path: on Windows it also tries the name with each extension of PATHEXT added (from
+        # Python 3.12 on for a full path too), so an adb.exe that is not there would come back as adb.exe.bat.
+        resolved = shutil.which(cand) if named and not Path(cand).is_file() else cand
         if resolved and Path(resolved).is_file() and (os.name == "nt" or os.access(resolved, os.X_OK)):
-            return str(resolved)
+            # Started by a name without a folder, another program of the PATH would run. The working directory goes in
+            # front and the rest stays as it is: os.path.abspath() folds "x/../adb", which names another file when x is a
+            # symbolic link.
+            return resolved if os.path.isabs(resolved) else os.path.join(os.getcwd(), resolved)
     except (OSError, ValueError):
         pass
     return None
@@ -95,11 +104,13 @@ def find_adb(explicit: str | None = None) -> str | None:
     In this order: `explicit` (the path the caller was given, --adb-path); AI_PHONE_DEBLOATER_ADB_PATH; the
     platform-tools beside src/, when the adb there starts; the folders of the PATH; the usual install folders.
     A path that the user chose is used or AdbChoiceError is raised: the search does not go on to another adb.
+    It comes back with its folder, the working directory in front of a relative one: started by a bare name,
+    the system would look the program up itself and could run another file than the one that was checked.
     """
     # Only a path the user chose may be relative to the working directory.
     for source, chosen in (("--adb-path", explicit), (PATH_ENV, os.environ.get(PATH_ENV, "").strip())):
         if chosen:
-            found = _program(chosen)
+            found = _program(chosen, named=True)
             if not found:
                 problem = "is not executable" if os.path.isfile(chosen) else "is not a file"
                 raise AdbChoiceError(f"{source} {problem}: {chosen}", chosen)
@@ -108,8 +119,8 @@ def find_adb(explicit: str | None = None) -> str | None:
     candidates = [str(bundled / "adb.exe"), str(bundled / "adb")]
     # PATH, one directory at a time. A bare "adb" is never used: on Windows both shutil.which and
     # CreateProcess look in the current working directory first, so a planted adb.exe there would win.
-    # On Windows only adb.exe: from Python 3.12 on, shutil.which() resolves a name without an extension also to
-    # adb.bat or adb.cmd, which Windows runs through cmd.exe, and the bridge passes values of a request to adb.
+    # On Windows only adb.exe, and _program() takes it as that file or not at all: an adb.bat or adb.cmd runs through
+    # cmd.exe, and the bridge passes values of a request to adb.
     name = "adb.exe" if os.name == "nt" else "adb"
     candidates += [os.path.join(d, name) for d in os.get_exec_path()]
     candidates += STANDARD_CANDIDATES
@@ -169,9 +180,21 @@ def get_adb(explicit: str | None, say: Callable[[str], object]) -> str:
         if not adb_starts(str(adb)):
             raise OSError("it holds no adb that starts on this computer")
         # The swap comes last: a download that fails leaves the platform-tools that were there as they were.
-        if os.path.lexists(target):
-            _move(target, unpacked / "replaced")
-        _move(adb.parent, target)
+        was_there = os.path.lexists(target)
+        try:
+            if was_there:
+                _move(target, unpacked / "replaced")
+            _move(adb.parent, target)
+        except BaseException:
+            # Also Ctrl+C while _move() waits. The folder that was there lies in the folder of the download by now, which
+            # is removed below: it goes back first. When that fails as well, nothing more can be done, and the error of
+            # the swap is the one that the caller gets.
+            if was_there and not os.path.lexists(target):
+                try:
+                    _move(unpacked / "replaced", target)
+                except OSError:
+                    pass
+            raise
     except Exception as exc:
         # Whatever the network or a damaged file makes urllib, zipfile or zlib raise ends as this one line. A server
         # or the file wrote part of the text: printable characters only, on one line, and not a long one.

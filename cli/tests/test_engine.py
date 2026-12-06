@@ -25,7 +25,7 @@ if str(CLI_SRC) not in sys.path:
 import adb_tools
 import debloat_engine as eng
 import safety
-from connection import AdbClient, ConnectionManager
+from connection import AdbClient, ConnectionManager, DiscoveredService
 
 BLOAT = "com.example.bloat"        # tier 1 rule, app name "Example Bloat"
 NORULE = "com.example.norule"      # installed, no rule
@@ -704,8 +704,8 @@ class TestBridgeFlag(unittest.TestCase):
 
 
 class TestFlagsThatRunAlone(EngineTestCase):
-    """--bridge, --diagnostics and --list-snapshots end the run themselves. Another action on the same command line would never
-    start, and the run would still end with exit code 0: a script would take that action for done."""
+    """--bridge, --diagnostics, --list-snapshots, --qr-pair and --switch-transport end the run themselves. Another action on the
+    same command line would never start, and the run would still end with exit code 0: a script would take that action for done."""
 
     def setUp(self):
         super().setUp()
@@ -731,6 +731,25 @@ class TestFlagsThatRunAlone(EngineTestCase):
                            (("--diagnostics", "--list-snapshots"), "--list-snapshots cannot be combined with --diagnostics")):
             self.assertIn(f"error: {said}\n", self.usage_error(*argv))
         self.bridge.start_bridge.assert_not_called()
+
+    def test_pairing_and_the_switch_of_the_connection_end_the_run_themselves_too(self):
+        # "--qr-pair --scan" paired and listed nothing, "--switch-transport wireless --tier 1" switched and changed nothing:
+        # both ended with exit code 0.
+        actions = {"--scan": (), "--tier": ("1",), "--package": (BLOAT,), "--pick": (), "--restore": (), "--export-json": (),
+                   "--export-csv": (), "--export-ai": ()}
+        for alone in (("--qr-pair",), ("--switch-transport", "wireless")):
+            for flag, value in actions.items():
+                for argv in ((*alone, flag, *value), (flag, *value, *alone)):  # in either order
+                    self.assertIn(f"error: {alone[0]} cannot be combined with {flag}\n", self.usage_error(*argv))
+        # The two of them: pairing is the one that would have run.
+        self.assertIn("error: --qr-pair cannot be combined with --switch-transport\n", self.usage_error("--switch-transport", "usb", "--qr-pair"))
+
+    def test_address_beside_the_switch_is_no_other_action(self):
+        # --wireless names the phone that the switch connects to.
+        engine = self.make_engine()
+        engine.switch_transport = MagicMock()
+        self.assertEqual(self.main("--switch-transport", "wireless", "--wireless", "192.168.1.5:5555", engine=engine), 0)
+        engine.switch_transport.assert_called_once_with("wireless", "192.168.1.5:5555")
 
     def test_flags_that_work_next_to_them_are_not_refused(self):
         # Those that change what a run prints or where its report goes, and the two that are the bridge's own.
@@ -2113,6 +2132,46 @@ class TestScanOutput(EngineTestCase):
             self.assertEqual(warned.getvalue(), ("" if quiet else "progress\n") + "  [WARN] less than asked\n")
             self.assertEqual(other.getvalue(), "")
 
+    def test_warning_is_written_at_once_also_when_stdout_is_no_terminal(self):
+        # Python keeps what goes to a pipe or a file until its buffer is full. The line that announces the download of the
+        # platform-tools reached a script or an AI client only when the download was over.
+        raw = io.BytesIO()
+        with patch("sys.stdout", io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8", newline="\n")):
+            eng.Logger().warning("adb not found. Downloading")
+            self.assertEqual(raw.getvalue(), b"  [WARN] adb not found. Downloading\n")
+
+    SAID = "\x1b]0;title\x07\x1b[2Jerror: closed\rdone\nsecond line"  # what a phone can answer: it sets the title and clears the screen
+    SHOWN = "?]0;title??[2Jerror: closed?done\nsecond line"
+
+    def test_warning_error_and_debug_line_print_no_character_that_drives_the_terminal(self):
+        # Many of these lines hold what a phone, adb or a file said. The line break stays: the text of a failed command has
+        # one line for each of its two streams.
+        with patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
+            logger = eng.Logger(verbose=True)
+            logger.warning(self.SAID)
+            logger.verbose_log(self.SAID)
+            logger.error(self.SAID)
+        self.assertEqual((out.getvalue(), err.getvalue()), (f"  [WARN] {self.SHOWN}\n  [DBG] {self.SHOWN}\n", f"  [ERR] {self.SHOWN}\n"))
+
+    def test_colour_of_the_tool_itself_still_arrives(self):
+        with patch.object(eng, "USE_COLOR", True), patch("sys.stderr", io.StringIO()) as err:
+            eng.Logger().error(self.SAID)
+        self.assertEqual(err.getvalue(), f"  \x1b[31m[ERR]\x1b[0m {self.SHOWN}\n")
+
+    def test_what_the_phone_says_when_a_command_fails_cannot_drive_the_terminal(self):
+        # The reason of a package list that could not be read ends the run: main() prints it. Colours are off in these tests
+        # (setUp), so the line holds no escape character of the tool itself.
+        answer = eng.run_cmd  # the phone of these tests
+
+        def run_cmd(cmd, **kwargs):
+            if "pm list packages" in " ".join(cmd): return 1, "", self.SAID
+            return answer(cmd, **kwargs)
+        with patch.object(eng, "run_cmd", run_cmd), patch.object(eng, "DebloatEngine", return_value=self.make_engine()), \
+                patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(eng.main(["--adb-path", str(self.adb_file), "--scan"]), 1)
+        self.assertIn(f"  [ERR] pm list packages failed: {self.SHOWN}\n", err.getvalue())
+        self.assertNotIn("\x1b", out.getvalue() + err.getvalue())
+
     def scan(self, **kwargs):
         engine = self.make_engine(quiet=False, **{k: v for k, v in kwargs.items() if k == "verbose"})
         with patch("sys.stdout", io.StringIO()) as out:
@@ -2349,6 +2408,14 @@ class TestMenu(EngineTestCase):
         self.assertEqual(err, "  [ERR] Invalid wireless address: 'no address!' (expected IP:Port)\n  [ERR] Wireless connection failed: no route\n")
         engine.connection_mgr.connect_wifi.assert_called_once_with("10.0.0.9:5555", timeout=engine.timeout)
         self.assertEqual(out.count("0  Exit"), 3)
+
+    def test_phones_found_on_the_network_are_listed_without_characters_that_drive_the_terminal(self):
+        # The name is what a device on the network says of itself.
+        engine = self.make_engine(quiet=False)
+        engine.connection_mgr.discover_wireless_devices.return_value = [DiscoveredService("Pixel\x1b[2J 7", "_adb-tls-connect._tcp", "192.168.1.5", 37215)]
+        with patch.object(eng.DebloatEngine, "_tty", return_value=True):
+            out, _err = self.interact(engine, "w", "4", "", "0")
+        self.assertIn("  [1] Pixel?[2J 7 @ 192.168.1.5:37215\n", out)
 
     def test_dry_run_option_restores_the_engine_setting(self):
         engine = self.make_engine(quiet=False)

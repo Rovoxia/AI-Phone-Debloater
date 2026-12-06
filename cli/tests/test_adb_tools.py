@@ -176,6 +176,15 @@ class TestSearchOrder(SearchCase):
         self.path(self.tmp / "one")
         self.assertEqual(self.engine(), NOT_FOUND)
 
+    def test_search_takes_each_of_its_candidates_as_that_file_or_not_at_all(self):
+        # shutil.which() is not asked for them. On Windows it also tries a path with each extension of PATHEXT added (Python
+        # 3.12 and later): for an adb.exe that is not there it would answer with adb.exe.bat, which cmd.exe runs.
+        with patch("shutil.which", side_effect=AssertionError("the search asked shutil.which()")):
+            self.assertEqual((self.engine(), self.bridge(), self.client()), (NOT_FOUND, str(self.tools / "platform-tools" / "adb"), "not found"))
+            on_path = stand_in(self.tmp / "one" / ADB)
+            self.path(self.tmp / "none", self.tmp / "one")
+            self.assertEqual((self.engine(), self.bridge(), self.client()), (on_path, on_path, on_path))
+
     def test_usual_install_folder_is_the_last_place(self):
         usual = stand_in(self.tmp / "usual" / ADB)
         with patch.object(adb_tools, "STANDARD_CANDIDATES", (usual,)):
@@ -273,6 +282,48 @@ class TestChosenPath(SearchCase):
     def test_folder_is_not_a_file(self):
         folder = str(self.tmp / "one")
         self.assertEqual(self.engine("--adb-path", folder), f"[ERR] --adb-path is not a file: {folder}")
+
+    def used(self, chosen):
+        """The adb that the engine, the connection layer and the bridge run for a chosen path. The bridge gets it by the variable."""
+        os.environ[PATH_ENV] = chosen
+        return self.engine("--adb-path", chosen), self.client(chosen), self.bridge()
+
+    def work_in(self, folder):
+        folder.mkdir(exist_ok=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+
+    def test_name_of_a_file_in_the_working_directory_comes_back_with_its_folder(self):
+        # It came back as it was typed. Linux and macOS look a program without a folder up in the PATH, so the adb of the
+        # PATH was started in the place of the file that was checked, or none.
+        here = stand_in(self.tmp / "cwd" / ADB)
+        self.work_in(self.tmp / "cwd")
+        for found in self.used(ADB):
+            self.assertTrue(os.path.isabs(found), found)  # a later change of the working directory does not change the file
+            self.assertTrue(os.path.samefile(found, here), found)
+
+    def test_name_that_is_no_file_there_is_the_adb_of_the_path_and_comes_back_with_its_folder(self):
+        self.work_in(self.tmp)
+        for folder in (self.tmp / "one", "one"):  # a folder of the PATH can be relative to the working directory as well
+            self.path(folder)
+            for found in self.used(ADB):
+                self.assertTrue(os.path.isabs(found), (folder, found))
+                self.assertTrue(os.path.samefile(found, self.on_path), (folder, found))
+
+    @unittest.skipIf(os.name == "nt", "a test may not make a symbolic link on every Windows")
+    def test_relative_path_through_a_symbolic_link_still_names_the_file_that_the_system_finds(self):
+        # "link/../adb" is the adb beside the folder that the link points to. Folded as text it is "adb" in the working
+        # directory: another file.
+        real = stand_in(self.tmp / "real" / ADB)
+        (self.tmp / "real" / "deep").mkdir()
+        stand_in(self.tmp / "cwd" / ADB)
+        self.work_in(self.tmp / "cwd")
+        os.symlink(self.tmp / "real" / "deep", "link")
+        chosen = os.path.join("link", os.pardir, ADB)
+        for found in self.used(chosen):
+            self.assertTrue(os.path.samefile(found, real), found)
+            # Only the working directory is added. A link in the path is not replaced by its target: the path stays the one the user knows.
+            self.assertEqual(found, os.path.join(os.getcwd(), chosen))
 
     @unittest.skipIf(os.name == "nt", "Windows has no execute bit")
     def test_file_that_cannot_be_run(self):
@@ -531,6 +582,47 @@ class TestDownload(SearchCase):
         with patch("os.replace", side_effect=PermissionError(13, "Access is denied")), patch.object(adb_tools, "time"):
             self.assertRegex(self.engine(), r"\A\[ERR\] " + self.FAILED + r"\Z")  # it does not wait for ever
         self.assertEqual(os.listdir(self.tools), [])
+
+    def swap(self, error, back=None):
+        """The line that a run ends with when the folder of the download cannot be moved into place: every try of that
+        move raises `error`. `back` is what the move raises that puts the folder back which was there; that folder holds
+        a file of its own beside its adb."""
+        stand_in(self.bundled, NO_PROGRAM)  # an adb that does not start, or nothing would be downloaded
+        (self.bundled.parent / "kept").write_bytes(b"")
+        real = os.replace
+
+        def replace(source, target):
+            if Path(target) == self.bundled.parent:  # a folder goes into place: the new one, or the one that was there
+                if works_by_content(os.path.join(source, ADB)):
+                    raise error
+                if back:
+                    raise back
+            real(source, target)
+
+        with patch("os.replace", replace), patch.object(adb_tools, "time"):
+            return self.engine()
+
+    def test_swap_that_fails_puts_back_the_platform_tools_that_were_there(self):
+        # By then they lay in the folder that the download was unpacked into, and they were removed with it.
+        line = self.swap(PermissionError(13, "Access is denied"))
+        self.assertRegex(line, r"\A\[ERR\] " + self.FAILED + r"\Z")
+        self.assertIn("Access is denied", line)
+        self.assertEqual(os.listdir(self.tools), ["platform-tools"])
+        self.assertEqual(sorted(os.listdir(self.bundled.parent)), sorted([ADB, "kept"]))
+        self.assertEqual(self.bundled.read_bytes(), NO_PROGRAM)
+
+    def test_ctrl_c_during_the_swap_puts_them_back_as_well(self):
+        # _move() waits between its tries, and Ctrl+C can come while it does. It ends the run: it is no failed download.
+        self.assertEqual((self.swap(KeyboardInterrupt()), self.code), ("", 130))
+        self.assertEqual(os.listdir(self.tools), ["platform-tools"])
+        self.assertEqual(sorted(os.listdir(self.bundled.parent)), sorted([ADB, "kept"]))
+
+    def test_swap_that_cannot_be_undone_ends_with_the_error_of_the_swap(self):
+        line = self.swap(PermissionError(13, "Access is denied"), back=OSError(5, "Input/output error"))
+        self.assertRegex(line, r"\A\[ERR\] " + self.FAILED + r"\Z")
+        self.assertIn("Access is denied", line)
+        self.assertNotIn("Input/output error", line)
+        self.assertEqual(os.listdir(self.tools), [])  # nothing more can be done: the folder of the download is still removed
 
     def test_wrong_chosen_path_downloads_nothing(self):
         wrong = str(self.tmp / "wrong" / "adb")

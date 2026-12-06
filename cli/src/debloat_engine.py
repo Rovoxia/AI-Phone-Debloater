@@ -211,13 +211,21 @@ class Logger:
         if not self.quiet: print(msg)
     def ok(self, msg):
         if not self.quiet: print(f"  {green('[OK]')} {msg}")
+    @staticmethod
+    def _plain(msg):
+        # A warning, an error and a debug line often hold what a phone, adb or a file said. A character that is not printable
+        # becomes "?", so that such text cannot drive the terminal. The line break stays: what a failed command said can have
+        # two lines. No caller puts a colour into one of these messages; the tag in front gets its colour after this.
+        return "\n".join(map(_safe, str(msg).split("\n")))
     def warning(self, msg):
         # Under --quiet it goes to stderr, like an error: a warning says that the run does less than was asked, or something else.
-        print(f"  {yellow('[WARN]')} {msg}", file=sys.stderr if self.quiet else sys.stdout)
+        # Written at once: Python keeps the lines for a stdout that is no terminal, and the warning that announces the download
+        # of the platform-tools came when the download was over.
+        print(f"  {yellow('[WARN]')} {self._plain(msg)}", file=sys.stderr if self.quiet else sys.stdout, flush=True)
     def error(self, msg):
-        print(f"  {red('[ERR]')} {msg}", file=sys.stderr)
+        print(f"  {red('[ERR]')} {self._plain(msg)}", file=sys.stderr)
     def verbose_log(self, msg):
-        if self.verbose and not self.quiet: print(f"  {dim('[DBG]')} {msg}")
+        if self.verbose and not self.quiet: print(f"  {dim('[DBG]')} {self._plain(msg)}")
     def header(self, msg):
         if not self.quiet: print(f"\n{blue(bold(msg))}\n  " + "-" * (len(msg) + 2))
     def section(self, msg):
@@ -771,7 +779,7 @@ class DebloatEngine:
             self.logger.info("No wireless ADB devices found.")
             return None
         self.logger.info(f"Found {len(services)} wireless device(s):")
-        for i, s in enumerate(services, 1): print(f"  [{i}] {s.name} @ {s.endpoint}")
+        for i, s in enumerate(services, 1): print(_safe(f"  [{i}] {s.name} @ {s.endpoint}"))  # a device on the network chose its name
         choice = ask(f"Select wireless device number (1-{len(services)}, Enter to cancel): ").strip()
         if choice.isdigit() and 1 <= int(choice) <= len(services):
             return services[int(choice) - 1].endpoint
@@ -1823,7 +1831,9 @@ def main(argv=None):
                "--qr-pair": args.qr_pair, "--switch-transport": args.switch_transport, "--bridge": args.bridge, "--list-snapshots": args.list_snapshots,
                "--diagnostics": args.diagnostics}
     given = [flag for flag, value in actions.items() if value]
-    for alone in ("--bridge", "--list-snapshots", "--diagnostics"):  # each ends the run itself: another action would never start
+    # Each of these ends the run itself: another action would never start. In the order in which a run looks at them.
+    # --wireless is no action: beside --switch-transport it names the phone to switch to.
+    for alone in ("--bridge", "--list-snapshots", "--diagnostics", "--qr-pair", "--switch-transport"):
         if alone in given and len(given) > 1:
             parser.error(f"{alone} cannot be combined with {next(flag for flag in given if flag != alone)}")
     if args.restore is not None and (args.tier or args.scan or exports or args.export_ai or args.action or args.category
