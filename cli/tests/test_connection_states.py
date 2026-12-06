@@ -791,6 +791,32 @@ class QrCase(ConnectionCase):
         return [c for c in self.commands if c.startswith(("mdns", "pair", "connect"))]
 
 
+class TestQrPairingWithoutConnectPort(QrCase):
+    """The phone was paired, but the network does not announce its connect port. At a terminal the CLI asks for the port."""
+
+    def phone(self, serial, bare):
+        shown = re.findall(r"Session ID: (\w+)", sys.stdout.getvalue()) if bare == "mdns services" else []
+        if shown:  # the phone has scanned the code; only its pairing service gets through
+            return 0, f"List of discovered mdns services\nAI_Phone_Debloater_Rovoxia_{shown[-1]}\t_adb-tls-pairing._tcp\t192.168.1.30:37001\n", ""
+        if bare.startswith("pair 192.168.1.30:37001 "):
+            return 0, "Successfully paired to 192.168.1.30:37001 [guid=adb-ZY22ABCDEF-a1b2c3]\n", ""
+        return ConnectionCase.phone(self, serial, bare)
+
+    def test_without_a_terminal_the_port_is_not_asked_for_and_the_error_names_the_way_on(self):
+        # An agent runs --qr-pair and the user scans the code. A question there gets no answer: at the end of the input it
+        # ended the run as "User cancelled input.", and at a pipe that stays open it waited without end.
+        clock = MagicMock()  # the 30 seconds in which the flow looks for the connect port take no real time
+        clock.now = 0.0
+        clock.time.side_effect = lambda: clock.now
+        clock.sleep.side_effect = lambda seconds: setattr(clock, "now", clock.now + seconds)
+        with patch("connection.qr_pairing.time", clock):
+            code, _out, err = self.run_main("--qr-pair", tty=False)
+        self.assertEqual((code, self.asked), (1, []))
+        self.assertEqual(err, "  [ERR] Pairing succeeded with 192.168.1.30, but the phone's connect port was not announced on this network. "
+                              "Turn Wireless debugging off and on again on the phone and try again, or use the IP address and port shown "
+                              "on the phone's Wireless debugging screen (in the CLI: --wireless IP:PORT).\n")
+
+
 class TestQrPairingNeedsMdns(QrCase):
     """D3: the phone that scans the QR code announces itself over adb's mDNS discovery. When that is off, the flow stops before it starts."""
 

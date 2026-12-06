@@ -271,6 +271,10 @@ class ConnectionUI:
             sys.stdout.flush()
 
         def on_port_prompt(phone_ip: str) -> int | None:
+            if not (sys.stdin and sys.stdin.isatty()):
+                # Nobody can answer: the question would end the run as "cancelled", or wait without end at an open pipe.
+                # Without a port the pairing ends with the error that names the phone's address and --wireless IP:PORT.
+                return None
             print()
             print(f"\n  {green(bold('[+] Encrypted pairing confirmed with phone!'))}")
             print(f"  {yellow('Notice: Wi-Fi network did not forward mDNS connection port.')}")
