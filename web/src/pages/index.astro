@@ -788,7 +788,8 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
           <h3 class="h4">Restore in the web app</h3>
           <p class="mt-2 max-w-measure text-sm text-muted">
             The web app keeps its snapshots in the browser you used. Open Snapshots and choose Restore, or use Restore on
-            a single package's row. Restore in the Snapshots dialog starts at once, without a confirmation dialog.
+            a single package's row. Restore in the Snapshots dialog starts at once, without a confirmation dialog; the page asks first only when the
+            snapshot is from another phone.
             Clearing that browser's site data removes its snapshots; the ADB commands above still work without them. A
             snapshot saved from there with Download JSON can also be restored by the CLI: pass the file to
             <code class="code">--restore</code>. Import JSON in that dialog reads a snapshot file of the web app, the
