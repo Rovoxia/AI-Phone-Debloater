@@ -85,6 +85,8 @@ Unlike legacy debloating scripts that execute unvetted package removal commands 
 - [❓ Frequently Asked Questions](#frequently-asked-questions)
 - [🤝 Contributing & Community](#contributing-community)
 
+More documents: [QUICKSTART.md](QUICKSTART.md) (the short way to a first run), [SAFETY_GUIDELINES.md](SAFETY_GUIDELINES.md), [SECURITY.md](SECURITY.md) (how to report a vulnerability), [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 <a id="quickstart"></a>

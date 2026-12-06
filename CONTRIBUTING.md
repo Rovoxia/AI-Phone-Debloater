@@ -101,38 +101,38 @@ Before submitting a pull request, run the automated test suite locally:
 # 1. Run Rule Validation Test (Checks JSON syntax, structure, and 0 collisions with Critical Blacklist)
 python cli/tests/validate_rules.py
 
-# 2. Run all unit tests (engine, connection, bridge server, version SSOT) and the version check
+# 2. Write the web dataset again from cli/rules/*.json (after a change in cli/rules/*; the unit tests of check 3 read this file)
+python cli/generate_rules_dataset.py
+git diff --exit-code web/src/data/rules-dataset.json   # prints the change and exits with 1 until you commit the dataset with your rules
+
+# 3. Run all unit tests (engine, connection, bridge server, version SSOT) and the version check
 python -m unittest discover -s cli/tests
 python cli/sync_version.py --check   # after changing VERSION, run: python cli/sync_version.py
 # Single test:
 python -m unittest discover -s cli/tests -k test_package_validation
 
-# 3. Compile Python Sources (syntax check)
+# 4. Compile Python Sources (syntax check)
 python -m compileall -q cli
 
-# 4. Lint Python (ruff, same command as CI)
-pip install ruff==0.17.6 && ruff check cli
+# 5. Lint Python (ruff, the version that CI uses)
+python -m pip install ruff==0.17.6 && python -m ruff check cli
 
-# 5. Test CLI Engine Simulation
+# 6. Test CLI Engine Simulation
 python cli/src/debloat_engine.py --help
-python cli/src/debloat_engine.py --dry-run --tier 1
+python cli/src/debloat_engine.py --dry-run --tier 1   # needs a phone with USB debugging; without one it ends with an error
 
-# 6. Lint Shell Launchers (Linux/macOS)
+# 7. Lint Shell Launchers (Linux/macOS)
 bash -n cli/bin/debloat.sh
 shellcheck cli/bin/debloat.sh
 
-# 7. Build Web Dashboard (if web files modified)
+# 8. Build Web Dashboard (if web files modified)
 npm --prefix web ci   # once: installs the packages that the build needs
 npm --prefix web run build
-
-# 8. Verify web dataset is in sync with cli/rules/*.json (run after changing cli/rules/*)
-python cli/generate_rules_dataset.py
-git diff --exit-code web/src/data/rules-dataset.json
 ```
 
 These checks run automatically in GitHub Actions CI on Ubuntu, Windows, and macOS (Python 3.11 + Node 22), across the `lint`, `validate`, `test`, `web-test`, and `security` jobs.
 
-On Windows, start `test_all.bat` from the repository root to run most of these checks in one command: checks 1 to 3, check 4 with the `ruff` that is on the `PATH` (the script does not install version 0.17.6), the `--help` call of check 5, and the build of check 7 (not its `npm ci`). The script does not run the `--dry-run` call, check 6 or check 8: after a change in `cli/rules/`, run check 8 before the script, because the unit tests read the dataset. It skips check 4 when `ruff` is not on the `PATH` and check 7 when `npm` is not: it prints a `[WARN]` line and still reports `ALL CHECKS PASSED` when no other check fails. It also starts the launcher with `cli\bin\debloat.bat --version`, which downloads Android platform-tools into `cli\tools` when it finds no `adb`.
+On Windows, start `test_all.bat` from the repository root to run most of these checks in one command: checks 1, 3 and 4, check 5 with the `ruff` that is on the `PATH` (the script does not install version 0.17.6), the `--help` call of check 6, and the build of check 8 (not its `npm ci`). The script does not run check 2, the `--dry-run` call or check 7: after a change in `cli/rules/`, run check 2 before the script, because the unit tests read the dataset. It skips check 5 when `ruff` is not on the `PATH` and check 8 when `npm` is not: it prints a `[WARN]` line and still reports `ALL CHECKS PASSED` when no other check fails. It also starts the launcher with `cli\bin\debloat.bat --version`, which downloads Android platform-tools into `cli\tools` when it finds no `adb`.
 
 ### Changelog and releases
 
