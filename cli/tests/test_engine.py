@@ -22,6 +22,7 @@ CLI_SRC = TEST_DIR.parent / "src"
 if str(CLI_SRC) not in sys.path:
     sys.path.insert(0, str(CLI_SRC))
 
+import adb_tools
 import debloat_engine as eng
 import safety
 from connection import ConnectionManager
@@ -398,17 +399,17 @@ class TestAdbDiscovery(EngineTestCase):
         os.chdir(planted)
         self.addCleanup(os.chdir, old_cwd)
         # No bundled adb and no standard install locations: only PATH and the working directory are left.
-        with patch.dict(os.environ, {"PATH": "."}), patch.object(eng, "SCRIPT_DIR", self.tmp / "nowhere" / "src"), \
-                patch.object(eng.AdbClient, "STANDARD_CANDIDATES", ()):
+        with patch.dict(os.environ, {"PATH": "."}), patch.object(adb_tools, "TOOLS_DIR", self.tmp / "nowhere" / "tools"), \
+                patch.object(adb_tools, "STANDARD_CANDIDATES", ()):
             os.environ.pop("AI_PHONE_DEBLOATER_ADB_PATH", None)
             os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)  # some shells set it, which hides the problem
             if os.name == "nt":
                 self.assertIsNotNone(shutil.which("adb"), "precondition: a bare lookup finds the planted adb.exe")
-            self.assertIsNone(eng.discover_adb())
+            self.assertIsNone(adb_tools.find_adb())
             # A path the user chose still works, and so does a real directory on PATH.
-            self.assertEqual(Path(eng.discover_adb(str(planted / "adb"))).resolve(), planted / "adb")
+            self.assertEqual(Path(adb_tools.find_adb(str(planted / "adb"))).resolve(), planted / "adb")
             with patch.dict(os.environ, {"PATH": str(self.adb_file.parent)}):
-                self.assertEqual(Path(eng.discover_adb()).resolve(), self.adb_file)
+                self.assertEqual(Path(adb_tools.find_adb()).resolve(), self.adb_file)
 
     def test_adb_rejects_a_bare_name(self):
         with self.assertRaises(eng.AdbError):
@@ -439,7 +440,7 @@ class TestBridgeFlag(unittest.TestCase):
         with patch.dict(sys.modules, {"bridge_server": fake}):
             rc = eng.main(["--bridge", "--port", "5", "--allow-origin", "http://localhost:4321", "--allow-origin", "https://x.example"])
         self.assertEqual(rc, 0)
-        fake.start_bridge.assert_called_once_with(port=5, allow_origins=["http://localhost:4321", "https://x.example"])
+        fake.start_bridge.assert_called_once_with(port=5, allow_origins=["http://localhost:4321", "https://x.example"], adb_path=None)
 
     def test_allow_origin_requires_bridge(self):
         with self.assertRaises(SystemExit), patch("sys.stderr"):

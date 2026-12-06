@@ -1,0 +1,184 @@
+"""
+Where adb is, and the download of Google's platform-tools for a computer that has none. The engine, the
+bridge and the connection layer all ask here, so that the three run the same program.
+
+Standard library only, and nothing else of the tool is imported: the connection layer asks here too, and
+it lies below the engine and the bridge.
+"""
+
+from __future__ import annotations
+
+import functools
+import io
+import os
+import platform
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.request
+import zipfile
+from collections.abc import Callable
+from pathlib import Path
+
+PATH_ENV = "AI_PHONE_DEBLOATER_ADB_PATH"
+# "1" lets get_adb() download the platform-tools. The launchers set it; the scripts started without them download nothing.
+FETCH_ENV = "AI_PHONE_DEBLOATER_FETCH_ADB"
+# tools/ beside src/: cli/tools in the repo, <install dir>/tools in the installed flat layout.
+TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
+PLATFORM_TOOLS_URL = "https://dl.google.com/android/repository/platform-tools-latest-{}.zip"  # linux, darwin or windows
+WAYS_OUT = "Install Android platform-tools, put adb on PATH, set AI_PHONE_DEBLOATER_ADB_PATH or pass --adb-path."
+# The usual install folders, tried last. A short list: the search does not scan the disk.
+STANDARD_CANDIDATES: tuple[str, ...] = (
+    r"C:\platform-tools\adb.exe",
+    r"C:\Android\platform-tools\adb.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"),
+    os.path.expandvars(r"%LOCALAPPDATA%\Android\sdk\platform-tools\adb.exe"),
+    os.path.expandvars(r"%PROGRAMFILES%\Android\platform-tools\adb.exe"),
+    "/usr/local/bin/adb",
+    "/usr/bin/adb",
+    "/opt/homebrew/bin/adb",
+    "/opt/android-sdk/platform-tools/adb",
+)
+
+
+class NoAdbError(RuntimeError):
+    """There is no adb to run. The text is one line for the user."""
+
+
+class AdbChoiceError(NoAdbError):
+    """The path that the user chose is not an adb that can be started. `path` is that path: nothing else
+    may run in its place."""
+
+    def __init__(self, text: str, path: str):
+        super().__init__(text)
+        self.path = path
+
+
+def _program(cand: str) -> str | None:
+    """`cand` as a file that can be started, or None."""
+    try:
+        resolved = cand if Path(cand).is_file() else shutil.which(cand)
+        if resolved and Path(resolved).is_file() and (os.name == "nt" or os.access(resolved, os.X_OK)):
+            return str(resolved)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+@functools.lru_cache(maxsize=8)
+def _starts(path: str, *_state: int) -> bool:
+    """adb_starts() for a file in one state. The state is only part of the key under which the answer is kept."""
+    try:
+        return subprocess.run([path, "version"], check=False, timeout=10, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def adb_starts(path: str) -> bool:
+    """True when "adb version" runs from `path` and exits with 0. It starts no adb server."""
+    try:
+        state = os.stat(path)
+    except (OSError, ValueError):
+        return False
+    # Asked once for a file as it is now: the bridge searches for every request, and none may wait for a program run.
+    return _starts(path, state.st_ino, state.st_size, state.st_mtime_ns)
+
+
+def _beside_src(path: str) -> bool:
+    """True when `path` lies in the platform-tools folder beside src/, however the folder is spelled."""
+    try:
+        return os.path.samefile(os.path.dirname(path), TOOLS_DIR / "platform-tools")
+    except OSError:  # no platform-tools beside src/
+        return False
+
+
+def find_adb(explicit: str | None = None) -> str | None:
+    """The adb to run, or None when there is none. Never one that the working directory alone names.
+
+    In this order: `explicit` (the path the caller was given, --adb-path); AI_PHONE_DEBLOATER_ADB_PATH; the
+    platform-tools beside src/, when the adb there starts; the folders of the PATH; the usual install folders.
+    A path that the user chose is used or AdbChoiceError is raised: the search does not go on to another adb.
+    """
+    # Only a path the user chose may be relative to the working directory.
+    for source, chosen in (("--adb-path", explicit), (PATH_ENV, os.environ.get(PATH_ENV, "").strip())):
+        if chosen:
+            found = _program(chosen)
+            if not found:
+                problem = "is not executable" if os.path.isfile(chosen) else "is not a file"
+                raise AdbChoiceError(f"{source} {problem}: {chosen}", chosen)
+            return found
+    bundled = TOOLS_DIR / "platform-tools"
+    candidates = [str(bundled / "adb.exe"), str(bundled / "adb")]
+    # PATH, one directory at a time. A bare "adb" is never used: on Windows both shutil.which and
+    # CreateProcess look in the current working directory first, so a planted adb.exe there would win.
+    # On Windows only adb.exe: from Python 3.12 on, shutil.which() resolves a name without an extension also to
+    # adb.bat or adb.cmd, which Windows runs through cmd.exe, and the bridge passes values of a request to adb.
+    name = "adb.exe" if os.name == "nt" else "adb"
+    candidates += [os.path.join(d, name) for d in os.get_exec_path()]
+    candidates += STANDARD_CANDIDATES
+    for cand in candidates:
+        found = _program(cand) if os.path.isabs(cand) else None
+        # The adb beside src/ was unpacked there, not installed: one for another CPU or a damaged one must not
+        # win over an adb that works. The same folder may be on the PATH as well.
+        if found and (not _beside_src(found) or adb_starts(found)): return found
+    return None
+
+
+def _move(source: Path, target: Path) -> None:
+    """os.replace(), tried again for a few seconds: Windows renames no folder while a virus scanner still reads
+    a file that was just written into it."""
+    for pause in (0.25, 0.5, 1, 2, None):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if pause is None:
+                raise
+            time.sleep(pause)
+
+
+def get_adb(explicit: str | None, say: Callable[[str], object]) -> str:
+    """The adb for a command that needs one: find_adb(), and when that finds none and AI_PHONE_DEBLOATER_FETCH_ADB
+    is 1, Google's platform-tools, downloaded into tools/ beside src/. `say` gets the line that announces the
+    download. Raises NoAdbError.
+    """
+    found = find_adb(explicit)
+    if found:
+        return found
+    system = platform.system().lower()
+    if os.environ.get(FETCH_ENV, "").strip() != "1" or system not in ("linux", "darwin", "windows"):
+        raise NoAdbError(f"adb not found. {WAYS_OUT}")
+    if system == "linux" and platform.machine().lower() not in ("x86_64", "amd64"):
+        raise NoAdbError("adb not found. Google ships adb for x86-64 Linux only: install adb with the package manager of your "
+                         "distribution (the package is named adb or android-tools), or name one with --adb-path.")
+    url = PLATFORM_TOOLS_URL.format(system)
+    target = TOOLS_DIR / "platform-tools"
+    say(f"adb not found. Downloading Android platform-tools from {url} into {TOOLS_DIR}")
+    unpacked = None
+    try:
+        TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+        unpacked = Path(tempfile.mkdtemp(prefix="platform-tools-", dir=TOOLS_DIR))
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            archive.extractall(unpacked)
+        adb = unpacked / "platform-tools" / ("adb.exe" if system == "windows" else "adb")
+        if adb.is_file():
+            adb.chmod(0o755)  # zipfile does not restore the execute bit
+        if not adb_starts(str(adb)):
+            raise OSError("it holds no adb that starts on this computer")
+        # The swap comes last: a download that fails leaves the platform-tools that were there as they were.
+        if os.path.lexists(target):
+            _move(target, unpacked / "replaced")
+        _move(adb.parent, target)
+    except Exception as exc:
+        # Whatever the network or a damaged file makes urllib, zipfile or zlib raise ends as this one line. A server
+        # or the file wrote part of the text: printable characters only, on one line, and not a long one.
+        reason = "".join(ch if ch.isprintable() else "?" for ch in " ".join(str(exc).split()))[:200] or type(exc).__name__
+        raise NoAdbError(f"adb not found, and the download of Android platform-tools failed: {reason}. {WAYS_OUT}") from exc
+    finally:
+        if unpacked:
+            shutil.rmtree(unpacked, ignore_errors=True)
+    return str(target / adb.name)

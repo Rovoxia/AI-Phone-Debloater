@@ -23,6 +23,7 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / "cli" / "src"))
 
+import adb_tools
 import bridge_server
 import safety
 from connection.adb_client import AdbClient
@@ -470,6 +471,7 @@ class TestStartBridge(unittest.TestCase):
         self.addCleanup(bridge_server._ADB_READY.set)
         with mock.patch.object(bridge_server, "ReusableThreadingHTTPServer", FakeServer), \
                 mock.patch.object(bridge_server, "warm_adb_server", warm), \
+                mock.patch.object(bridge_server, "get_adb"), \
                 mock.patch.object(bridge_server.signal, "signal"), \
                 mock.patch.object(bridge_server, "_log"), \
                 mock.patch.dict(os.environ, {bridge_server.TOKEN_ENV: "t" * 16}):
@@ -509,6 +511,7 @@ class TestStartBridge(unittest.TestCase):
         self.addCleanup(bridge_server._ADB_READY.set)
         with mock.patch.object(bridge_server, "ReusableThreadingHTTPServer", FakeServer), \
                 mock.patch.object(bridge_server, "warm_adb_server", bridge_server._ADB_READY.set), \
+                mock.patch.object(bridge_server, "get_adb"), \
                 mock.patch.object(bridge_server.signal, "signal") as register, \
                 mock.patch.object(bridge_server, "_log"), \
                 mock.patch.dict(os.environ, {bridge_server.TOKEN_ENV: "t" * 16}):
@@ -742,6 +745,8 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         # unless the test patches run_adb itself. The device list starts fresh each time.
         self.adb = FakeAdb()
         for patcher in (mock.patch.object(bridge_server, "run_adb", self.adb),
+                        # The search starts an adb that lies beside src/ (cli/tools/platform-tools): here none lies there.
+                        mock.patch.object(adb_tools, "TOOLS_DIR", Path(__file__) / "tools"),
                         mock.patch.object(bridge_server, "_MONITOR", bridge_server.DeviceMonitor()),
                         mock.patch.multiple(bridge_server, **FAST)):
             patcher.start()
@@ -1478,7 +1483,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
     def test_pair_uses_only_the_bridge_adb(self):
         """The pairing code never falls back to an adb other than the one the bridge resolved."""
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch("connection.adb_client.shutil.which", return_value=sys.executable), \
+                mock.patch("shutil.which", return_value=sys.executable), \
                 self.assertRaises(RuntimeError):
             bridge_server.new_pairing_manager(str(Path(tmp) / "adb"))
 

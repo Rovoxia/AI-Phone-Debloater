@@ -77,7 +77,6 @@ import os
 import re
 import secrets
 import select
-import shutil
 import signal
 import socket
 import subprocess
@@ -91,6 +90,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 try:
+    from adb_tools import TOOLS_DIR, AdbChoiceError, NoAdbError, find_adb, get_adb
     from safety import (
         UNINSTALL_REFUSED,
         failure_text,
@@ -102,6 +102,7 @@ try:
         write_snapshot,
     )
 except ImportError:
+    from .adb_tools import TOOLS_DIR, AdbChoiceError, NoAdbError, find_adb, get_adb
     from .safety import (
         UNINSTALL_REFUSED,
         failure_text,
@@ -132,7 +133,8 @@ CRITICAL_FILE = RULES_DIR / "critical-do-not-touch.json"
 DEFAULT_PORT = 53123
 
 def load_version() -> str:
-    for cand in (PROJECT_ROOT / "VERSION", SCRIPT_DIR.parent / "VERSION", Path.cwd() / "VERSION"):
+    # Installed flat layout (VERSION beside src/) first, then the repo root.
+    for cand in (SCRIPT_DIR.parent / "VERSION", PROJECT_ROOT / "VERSION"):
         if cand.is_file():
             try:
                 val = cand.read_text(encoding="utf-8").strip()
@@ -262,57 +264,23 @@ def session_token() -> str:
 
 
 # ---------------------------------------------------------------------------
-# ADB resolution & execution (stdlib-only, mirrors the engine's discovery)
+# ADB resolution & execution
 # ---------------------------------------------------------------------------
 
-def discover_adb(explicit: str | None = None) -> str:
-    """Resolve the adb executable path through an ordered candidate chain."""
-    candidates: list[str] = []
+ADB_PATH: str | None = None  # --adb-path of this bridge; start_bridge() sets it
 
-    if explicit:
-        candidates.append(explicit)
 
-    env_path = os.environ.get("AI_PHONE_DEBLOATER_ADB_PATH", "").strip()
-    if env_path:
-        candidates.append(env_path)
+def discover_adb() -> str:
+    """The adb that a request runs: the search that the engine uses (adb_tools.find_adb).
 
-    bundled = SCRIPT_DIR.parent / "tools" / "platform-tools"
-    candidates.extend([str(bundled / "adb.exe"), str(bundled / "adb")])
-    # PATH, one directory at a time. A bare "adb" is never used: on Windows both
-    # shutil.which and CreateProcess look in the current working directory
-    # first, so a planted adb.exe there would win.
-    # Windows names adb.exe outright: before Python 3.12, shutil.which skips PATHEXT for a path with a directory.
-    adb_name = "adb.exe" if os.name == "nt" else "adb"
-    candidates.extend(os.path.join(d, adb_name) for d in os.get_exec_path())
-    candidates.extend(
-        [
-            r"C:\platform-tools\adb.exe",
-            r"C:\Android\platform-tools\adb.exe",
-            os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"),
-            os.path.expandvars(r"%LOCALAPPDATA%\Android\sdk\platform-tools\adb.exe"),
-            os.path.expandvars(r"%PROGRAMFILES%\Android\platform-tools\adb.exe"),
-            "/usr/local/bin/adb",
-            "/usr/bin/adb",
-            "/opt/homebrew/bin/adb",
-            "/opt/android-sdk/platform-tools/adb",
-        ]
-    )
-
-    for cand in candidates:
-        # Only a path the user chose may be relative to the working directory.
-        if not cand or (not os.path.isabs(cand) and cand not in (explicit, env_path)):
-            continue
-        p = Path(cand)
-        try:
-            if p.is_file() and (os.name == "nt" or os.access(str(p), os.X_OK)):
-                return str(p)
-            resolved = shutil.which(cand)
-            if resolved and Path(resolved).is_file() and (os.name == "nt" or os.access(resolved, os.X_OK)):
-                return resolved
-        except (OSError, ValueError):
-            continue
-
-    return str(bundled / "adb")  # not found; run_adb reports this path in a clear error
+    Never None: without an adb the bridge still runs, and this names a path that does not start, which
+    run_adb reports in a clear error. A path that the user chose is that path also when it has stopped
+    being a file: no other adb runs in its place.
+    """
+    try:
+        return find_adb(ADB_PATH) or str(TOOLS_DIR / "platform-tools" / "adb")
+    except AdbChoiceError as exc:
+        return exc.path
 
 
 class AdbError(RuntimeError):
@@ -988,8 +956,8 @@ def new_pairing_manager(adb_path: str) -> Any:
         client = AdbClient(adb_path=adb_path)
     except ClientNotFoundError:
         client = None
-    # AdbClient searches on its own when the path is unusable, and that search
-    # tries a bare "adb" (the current directory, on Windows). Never run that one.
+    # AdbClient resolves the path once more, and a name without a folder or without its Windows
+    # extension resolves to another file. Never run that one.
     if client is None or client.adb_path != adb_path:
         raise AdbNotFoundError(f"adb executable not found: {adb_path}")
     return QrPairingManager(client)
@@ -1557,13 +1525,22 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list[str] = ()) -> None:
+def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list[str] = (), adb_path: str | None = None) -> None:
     """Start the bridge on 127.0.0.1:``port``; exits non-zero if it cannot start safely."""
     if not CRITICAL_PACKAGES:
         sys.exit(f"[bridge] refusing to start: no critical packages loaded from {CRITICAL_FILE}")
     ALLOWED_ORIGINS.update(o.rstrip("/") for o in allow_origins)
-    global BRIDGE_TOKEN
+    global ADB_PATH, BRIDGE_TOKEN
     BRIDGE_TOKEN = session_token()
+    ADB_PATH = adb_path
+    try:
+        get_adb(adb_path, _log)  # here, not for a request: a download takes longer than the web app waits for an answer
+    except AdbChoiceError as exc:
+        sys.exit(f"[bridge] refusing to start: {exc}")
+    except NoAdbError as exc:  # the bridge runs without adb, and /health reports adb_available false
+        _log(str(exc))
+    except KeyboardInterrupt:  # Ctrl+C while the download runs: the handler below is not registered yet
+        sys.exit(130)
     try:
         httpd = ReusableThreadingHTTPServer(("127.0.0.1", port), BridgeHandler)
     except (OSError, OverflowError) as err:
@@ -1618,12 +1595,16 @@ def main() -> int:
     parser.add_argument("--port", "-p", type=int, default=DEFAULT_PORT, help=f"HTTP server port (default: {DEFAULT_PORT})")
     parser.add_argument("--allow-origin", action="append", default=[], metavar="URL",
                         help="Extra web origin allowed to call the bridge, e.g. https://my-fork.example (repeatable)")
+    parser.add_argument("--adb-path",
+                        help="Path to the adb executable (default: $AI_PHONE_DEBLOATER_ADB_PATH, then the platform-tools beside the tool, the PATH and the usual install folders)")
     parser.add_argument("--strict-port", action="store_true", help=argparse.SUPPRESS)  # no-op, kept for old launch scripts
     parser.add_argument("--version", "-v", action="version", version=f"AI-Phone-Debloater Bridge Server v{VERSION}")
     args = parser.parse_args()
+    if args.adb_path == "":  # an unset shell variable: read as "flag not given", another adb would run
+        parser.error("--adb-path needs a value")
 
     try:
-        start_bridge(port=args.port, allow_origins=args.allow_origin)
+        start_bridge(port=args.port, allow_origins=args.allow_origin, adb_path=args.adb_path)
         return 0
     except (OSError, RuntimeError) as exc:
         _log(f"Server error: {exc}")

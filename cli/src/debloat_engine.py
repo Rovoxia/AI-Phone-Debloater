@@ -46,7 +46,6 @@ if sys.version_info < (3, 11):  # noqa: UP036 - runtime guard for users on older
 try:
     # This ConnectionError is the connection layer's base exception; it shadows the builtin in this module.
     from connection import (
-        AdbClient,
         ConnectionError,
         ConnectionManager,
         ConnectionUI,
@@ -54,7 +53,6 @@ try:
     )
 except ImportError:
     from .connection import (
-        AdbClient,
         ConnectionError,
         ConnectionManager,
         ConnectionUI,
@@ -62,6 +60,7 @@ except ImportError:
     )
 
 try:
+    from adb_tools import NoAdbError, get_adb
     from picker import Group, Picker, Row, _safe
     from safety import (
         TIMESTAMP_FORMAT,
@@ -76,6 +75,7 @@ try:
         write_snapshot,
     )
 except ImportError:
+    from .adb_tools import NoAdbError, get_adb
     from .picker import Group, Picker, Row, _safe
     from .safety import (
         TIMESTAMP_FORMAT,
@@ -351,29 +351,6 @@ def user_id(value) -> int:
     if n < 0: raise ValueError(f"negative user id: {value!r}")
     return n
 
-def discover_adb(explicit=None):
-    """Resolve adb without trusting the working directory (same rule as bridge_server.discover_adb)."""
-    env_path = os.environ.get("AI_PHONE_DEBLOATER_ADB_PATH", "").strip()
-    bundled = SCRIPT_DIR.parent / "tools" / "platform-tools"
-    candidates = [explicit, env_path, str(bundled / "adb.exe"), str(bundled / "adb")]
-    # PATH, one directory at a time. A bare "adb" is never used: on Windows both shutil.which and
-    # CreateProcess look in the current working directory first, so a planted adb.exe there would win.
-    # adb.exe is named outright because Python 3.11's shutil.which() skips PATHEXT for a path with a directory.
-    names = ("adb.exe", "adb") if os.name == "nt" else ("adb",)
-    for d in os.get_exec_path():
-        candidates += [os.path.join(d, name) for name in names]
-    candidates += AdbClient.STANDARD_CANDIDATES
-    for cand in candidates:
-        # Only a path the user chose may be relative to the working directory.
-        if not cand or (not os.path.isabs(cand) and cand not in (explicit, env_path)): continue
-        try:
-            resolved = cand if Path(cand).is_file() else shutil.which(cand)
-            if resolved and Path(resolved).is_file() and (os.name == "nt" or os.access(resolved, os.X_OK)):
-                return str(resolved)
-        except (OSError, ValueError):
-            continue
-    return None
-
 class Adb:
     def __init__(self, adb_path=None, serial=None, timeout=30.0, logger=None, connection_mgr=None, user=0):
         self.logger = logger or Logger()
@@ -383,7 +360,7 @@ class Adb:
         if adb_path:
             # No shutil.which() here: a bare name would be looked up in the working directory on Windows.
             if not Path(adb_path).is_file():
-                raise AdbError(f"adb not found at --adb-path {adb_path}")
+                raise AdbError(f"adb not found at {adb_path}")
             self.adb_path = str(adb_path)
         else:
             # Delegate to ConnectionManager's AdbClient for discovery
@@ -711,10 +688,11 @@ class DebloatEngine:
         self.timeout = timeout
         self.rules_dir = rules_dir
         self.manufacturer_override = manufacturer
-        # Resolve adb here and hand the connection layer a real file, so its bare "adb" lookup never runs.
-        adb_path = discover_adb(adb_path)
-        if not adb_path:
-            raise AdbError("adb not found. Install Android platform-tools, put adb on PATH, set AI_PHONE_DEBLOATER_ADB_PATH or pass --adb-path.")
+        try:
+            # A warning, so that --quiet keeps the line: what is downloaded here is run afterwards.
+            adb_path = get_adb(adb_path, self.logger.warning)
+        except NoAdbError as exc:
+            raise AdbError(str(exc)) from None  # main() ends the run with the line of a DebloatError
         self.connection_mgr = ConnectionManager(adb_path=adb_path, timeout=timeout, logger_obj=self.logger)
         self.connection_ui = ConnectionUI(self.connection_mgr)
         self.adb = Adb(adb_path, serial or os.environ.get("ANDROID_SERIAL"), timeout, self.logger, user=user)
@@ -1651,7 +1629,7 @@ def build_parser():
     p.add_argument("--export-csv", nargs="?", const=True, metavar="PATH",
                    help="Export scan results as CSV, one row per package (optionally to PATH)")
     p.add_argument("--serial", help="ADB serial of the device to use when several are attached (default: $ANDROID_SERIAL)")
-    p.add_argument("--adb-path", help="Path to the adb executable (default: PATH, bundled platform-tools, $AI_PHONE_DEBLOATER_ADB_PATH)")
+    p.add_argument("--adb-path", help="Path to the adb executable (default: $AI_PHONE_DEBLOATER_ADB_PATH, then the platform-tools beside the tool, the PATH and the usual install folders)")
     p.add_argument("--yes", "-y", action="store_true", help="Do not ask for confirmation (required for --tier/--package without a terminal)")
     p.add_argument("--restore", nargs="?", const=True, metavar="SNAPSHOT",
                    help="Restore packages from a backup snapshot (file name, path or unique part of the name; the newest snapshot if omitted). "
@@ -1764,7 +1742,7 @@ def main(argv=None):
             from .bridge_server import start_bridge
         except ImportError:
             from bridge_server import start_bridge
-        start_bridge(port=args.port, allow_origins=args.allow_origin)
+        start_bridge(port=args.port, allow_origins=args.allow_origin, adb_path=args.adb_path)
         return 0
 
     logger = Logger(args.quiet, args.verbose)

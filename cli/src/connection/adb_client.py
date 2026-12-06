@@ -21,9 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
 import subprocess
-from pathlib import Path
 
 from .exceptions import (
     AdbNotFoundError,
@@ -32,6 +30,11 @@ from .exceptions import (
     ConnectionError,
     DeviceNotFoundError,
 )
+
+try:
+    from adb_tools import AdbChoiceError, find_adb
+except ImportError:
+    from ..adb_tools import AdbChoiceError, find_adb
 
 logger = logging.getLogger("ai_phone_debloater.connection.adb_client")
 
@@ -129,22 +132,6 @@ class AdbClient:
     ADB_SERVER_HOST: str = "127.0.0.1"
     ADB_SERVER_PORT: int = 5037
 
-    # Standard candidate locations for the adb binary, used when nothing
-    # else resolves. Kept intentionally short — stdlib-only discovery does
-    # not scan the whole filesystem. Stored as an immutable tuple to avoid
-    # mutable-default-class-attribute foot-guns.
-    STANDARD_CANDIDATES: tuple[str, ...] = (
-        r"C:\platform-tools\adb.exe",
-        r"C:\Android\platform-tools\adb.exe",
-        os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"),
-        os.path.expandvars(r"%LOCALAPPDATA%\Android\sdk\platform-tools\adb.exe"),
-        os.path.expandvars(r"%PROGRAMFILES%\Android\platform-tools\adb.exe"),
-        "/usr/local/bin/adb",
-        "/usr/bin/adb",
-        "/opt/homebrew/bin/adb",
-        "/opt/android-sdk/platform-tools/adb",
-    )
-
     def __init__(
         self,
         adb_path: str | None = None,
@@ -162,70 +149,18 @@ class AdbClient:
     # ------------------------------------------------------------------
 
     def _discover_adb(self, adb_path: str | None) -> str:
-        """Resolve the adb executable path through an ordered candidate chain.
-
-        Order:
-
-        1. Explicit ``adb_path`` argument (must exist on disk or in PATH).
-        2. ``AI_PHONE_DEBLOATER_ADB_PATH`` environment variable.
-        3. Bundled ``cli/tools/platform-tools/adb(.exe)`` relative to the
-           project root or current working directory.
-        4. System ``PATH`` via :func:`shutil.which`.
-        5. Standard candidate locations (common SDK install dirs).
-        """
-        candidates: list[str] = []
-
-        # 1. Explicit argument.
-        if adb_path:
-            candidates.append(adb_path)
-
-        # 2. Environment variable.
-        env_path = os.environ.get("AI_PHONE_DEBLOATER_ADB_PATH", "").strip()
-        if env_path:
-            candidates.append(env_path)
-
-        # 3. Bundled platform-tools beside src/ (repo cli/ or installed flat layout).
-        project_root = Path(__file__).resolve().parent.parent.parent
-        bundled = [
-            str(project_root / "tools" / "platform-tools" / "adb.exe"),
-            str(project_root / "tools" / "platform-tools" / "adb"),
-        ]
-        candidates.extend(bundled)
-
-        # 4. System PATH.
-        candidates.append("adb")
-
-        # 5. Standard candidate locations.
-        candidates.extend(self.STANDARD_CANDIDATES)
-
-        for cand in candidates:
-            if not cand:
-                continue
-            if self._is_valid_adb(cand):
-                resolved = cand if Path(cand).is_file() else (shutil.which(cand) or cand)
-                self._logger.info("Using adb: %s", resolved)
-                return resolved
-
-        raise AdbNotFoundError(
-            "adb executable not found. Set AI_PHONE_DEBLOATER_ADB_PATH or "
-            "install Android platform-tools and add adb to your PATH."
-        )
-
-    @staticmethod
-    def _is_valid_adb(path: str) -> bool:
-        """True when ``path`` resolves to an existing, executable adb binary."""
+        """Resolve the adb executable with the search that the engine and the bridge use (adb_tools.find_adb)."""
         try:
-            if not path:
-                return False
-            p = Path(path)
-            if p.is_file():
-                return os.name == "nt" or os.access(str(p), os.X_OK)
-            resolved = shutil.which(path)
-            if resolved and Path(resolved).is_file():
-                return os.name == "nt" or os.access(resolved, os.X_OK)
-            return False
-        except (OSError, ValueError):
-            return False
+            resolved = find_adb(adb_path)
+        except AdbChoiceError as exc:
+            raise AdbNotFoundError(str(exc)) from None
+        if not resolved:
+            raise AdbNotFoundError(
+                "adb executable not found. Set AI_PHONE_DEBLOATER_ADB_PATH or "
+                "install Android platform-tools and add adb to your PATH."
+            )
+        self._logger.info("Using adb: %s", resolved)
+        return resolved
 
     # ------------------------------------------------------------------
     # Safe subprocess execution

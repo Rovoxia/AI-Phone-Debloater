@@ -34,6 +34,7 @@ CLI_SRC = TEST_DIR.parent / "src"
 if str(CLI_SRC) not in sys.path:
     sys.path.insert(0, str(CLI_SRC))
 
+import adb_tools
 from connection.adb_client import AdbClient, _LoggerAdapter, _redact_command
 from connection.device_identity import DeviceIdentityManager
 from connection.device_registry import DeviceRegistry
@@ -278,11 +279,15 @@ class TestAdbClient(unittest.TestCase):
             os.remove(temp_adb)
 
     def test_discover_adb_on_path_returns_resolved_path(self):
-        resolved = str(Path(tempfile.gettempdir()) / "fake-platform-tools" / "adb")
-        env = {k: v for k, v in os.environ.items() if k != "AI_PHONE_DEBLOATER_ADB_PATH"}
-        with patch.dict(os.environ, env, clear=True),                 patch.object(AdbClient, "_is_valid_adb", staticmethod(lambda p: p == "adb")),                 patch("shutil.which", return_value=resolved):
-            client = AdbClient()
-        self.assertEqual(client.adb_path, resolved)
+        with tempfile.TemporaryDirectory() as folder:
+            resolved = Path(folder).resolve() / ("adb.exe" if os.name == "nt" else "adb")
+            resolved.write_text("", encoding="utf-8")
+            resolved.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k != "AI_PHONE_DEBLOATER_ADB_PATH"}
+            with patch.dict(os.environ, {**env, "PATH": str(resolved.parent)}, clear=True), \
+                    patch.object(adb_tools, "TOOLS_DIR", resolved.parent / "none"):
+                client = AdbClient()
+        self.assertEqual(client.adb_path, str(resolved))
 
     def _temp_client(self):
         with tempfile.NamedTemporaryFile(suffix=".exe" if os.name == "nt" else "", delete=False) as f:
