@@ -917,7 +917,8 @@ class TestRuleFiles(EngineTestCase):
         typed = re.findall(r"\n  (\w+): \{\n.*?manufacturers: \[([^\]]*)\]", (data / "brands.ts").read_text(encoding="utf-8"), re.DOTALL)
         words = [(files[brand], word) for brand, listed in typed for word in re.findall(r"'([^']+)'", listed)]
         self.rules_dir = CLI_SRC.parent / "rules"
-        self.assertEqual({file for file, _word in words}, set(self.loaded(None)))  # the lists were found, and no brand file is without words
+        self.assertEqual({file for file, _word in words}, set(self.loaded(None)),  # the lists were found, and no brand file is without words
+                         "Every brand file in cli/rules needs an entry with `manufacturers` words in COPY of web/src/data/brands.ts.")
         for file, word in words:
             self.assertIn(file, self.loaded(word), word)
 

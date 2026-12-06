@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A rule says what a preinstalled package is and how safe it is to turn off. Search the [package list](https://debloater.rovoxia.com/oems) first: the package may already have a rule. Leave out the phone's serial number.
+        A rule says what a preinstalled package is and how safe it is to turn off. Search the [package list](https://debloater.rovoxia.com/oems) first: the package may already have a rule. Leave out the phone's serial number. If you paste output of the tool, you can also cut your account name from the path in the line that starts with `Using adb:`.
   - type: input
     id: manufacturer
     attributes:
@@ -36,6 +36,14 @@ body:
       placeholder: com.example.bloat
     validations:
       required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tool version (output of --version)
+      description: 'Leave it empty if you did not run the tool. CLI: `python cli/src/debloat_engine.py --version`, or after the one-line installer `bash ~/.ai-phone-debloater/bin/debloat.sh --version` (Windows: `& "$HOME\.ai-phone-debloater\bin\debloat.bat" --version`). Web app: the version at the foot of the page.'
+      placeholder: debloat_engine.py 1.2.3
+    validations:
+      required: false
   - type: dropdown
     id: tier
     attributes:

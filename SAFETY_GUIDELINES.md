@@ -17,13 +17,13 @@ Android installs applications as **packages** identified by a reverse-domain nam
 | User apps (per-UID) | `/data/app/<package>` | Installed APKs per user | Yes | Indirectly (registration only) |
 | User private data | `/data/user/0/<package>` | User 0's app data, databases, preferences | Yes | **Preserved** (`-k`) |
 | Shared media | `/data/media` | Pictures, videos, downloads | Yes | **Never** |
-| Shared misc | `/data/misc` | SharedPreferences, dumpsys state | Partial | **Never** |
+| Shared misc | `/data/misc` | System services' data: saved Wi-Fi networks, Bluetooth pairings, keystore | Partial | **Never** |
 
 ### The two boundaries this tool respects
 
 1. **Never touch `/system` or `/vendor`.** On modern Android these are mounted read-only and protected by **dm-verity**. Modifying them requires an unlocked bootloader, root, and a custom recovery (TWRP). Attempting it can trigger a boot loop or permanent brick. AI-Phone-Debloater does none of this.
 
-2. **Only touch the `user 0` profile.** All commands run as `pm <action> --user 0`, which affects only the primary user's registration of a package, not the underlying system image.
+2. **Only touch one user profile: `user 0` unless you pass `--user N`.** All commands run as `pm <action> --user 0`, or for the Android user you name with the engine's `--user N` flag. They affect only that user's registration of a package, not the underlying system image.
 
 ---
 
@@ -93,7 +93,7 @@ AI-Phone-Debloater **never** runs:
 - `pm uninstall --user 0 --force <package>` — wipes data, no fallback.
 - `rm -rf /data/...` or any direct filesystem deletion.
 
-The tool only changes **package registration state** for `user 0` and runs no command that deletes files under `/data`, so your photos, contacts, WhatsApp data, and logins are not deleted.
+The tool only changes **package registration state** for one Android user (`user 0` unless you pass `--user N`) and runs no command that deletes files under `/data`, so your photos, contacts, WhatsApp data, and logins are not deleted.
 
 ### What `-k` actually preserves
 
@@ -193,5 +193,5 @@ If a package broke something, restore it first. Then report it with the form [A 
 1. **Personal files protected.** Never delete, modify, or move SMS, contacts, photos, app data, call logs, or personal files. Commands target packages and system state only.
 2. **Dry-run first.** Every debloat command is verified with `--dry-run` before executing. If anything looks risky, ask for confirmation instead of proceeding.
 3. **Every change has a way back.** The engine writes a snapshot before each disable or uninstall (unless `--no-backup` is passed), `--restore` puts those packages back, and an uninstall is limited to system apps, which restore can bring back.
-4. **User data is sacred.** Data lives under `/data/user/0`; system state lives under `/system`, `/vendor`. You only touch the user partition where specified (`--user 0`).
+4. **User data is sacred.** Data lives under `/data/user/0`; system state lives under `/system`, `/vendor`. You only touch the user partition where specified (`--user 0`, or the user passed with `--user N`).
 5. **Blacklist is absolute.** Critical packages are protected by code-level checks and are never removed, disabled, or modified; the engine has no override.

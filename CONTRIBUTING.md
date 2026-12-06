@@ -12,7 +12,13 @@ OEM-specific bloat lists live in `cli/rules/`. Each file is a JSON rule set desc
 
 ### Steps
 
-1. **Fork the repo** and create a feature branch from `QA`: `git checkout -b add/oem-<vendor>-rules QA`.
+1. **Fork the repo**, clone your fork and create a feature branch from the project's `QA` branch. A fresh clone holds only the local branch `main`, and a fork can lack `QA`, so fetch `QA` from the project:
+   ```bash
+   git remote add upstream https://github.com/Rovoxia/AI-Phone-Debloater.git
+   git fetch upstream QA
+   git checkout -b add/oem-<vendor>-rules --no-track upstream/QA
+   ```
+   If `git remote -v` already lists the project's repository as `upstream`, leave the first command out.
 2. **Add or update a rule file** in `cli/rules/` named `<vendor>-<skin>.json` (lowercase, hyphenated), e.g. `cli/rules/motorola.json` or `cli/rules/sony-xperia.json`.
 3. **Follow the rule JSON schema** below. Every package entry must include `package`, `tier`, `category` and a descriptive `description`. A Tier 2 or Tier 3 entry must also say in `breaks` what the user loses.
 4. **Never include blacklisted/critical packages.** Cross-check against `cli/rules/critical-do-not-touch.json` and the Tier-4 table in [SAFETY_GUIDELINES.md](SAFETY_GUIDELINES.md). The CI validation test rejects any rule that references a critical package.
@@ -21,10 +27,25 @@ OEM-specific bloat lists live in `cli/rules/`. Each file is a JSON rule set desc
    adb shell pm list packages -s --user 0 > scan.txt
    ```
    Do not post the phone's serial number or the list of apps you installed: the project needs neither.
-6. **Run validation locally** (see section 3) before opening the PR.
+6. **Run validation locally** (see section 3) before opening the PR, and update what [a rule change also needs](#a-rule-change-also-needs).
 7. **Open a pull request** describing the OEM coverage, tiers assigned, and any packages you deliberately excluded.
 
 Not ready to open a pull request? Use an issue form instead: [request a rule](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_rule_request.yml), or report that [a package broke something](https://github.com/Rovoxia/AI-Phone-Debloater/issues/new?template=package_broke_something.yml) so its rule can be corrected. Both require the device details from step 5.
+
+### A rule change also needs
+
+- **The web dataset.** Run `python cli/generate_rules_dataset.py` and commit `web/src/data/rules-dataset.json` with your rules (check 2 of section 3). CI fails when that file does not match `cli/rules/`.
+- **The counts in the documents.** These places quote the number of rules:
+  - `README.md`: the "Curated Rules" badge (total), the Executive Summary (Tier 4), the 4-Tier Safety Model table (each tier), the OEM Coverage Matrix (each file) and the "Total" line under it (total, Tiers 1 to 3 together, Tier 4).
+  - `web/public/llms.txt` and `web/public/pricing.md`: the total and each tier.
+  - `web/public/llms-full.txt`: "Key facts" (total, each tier, Tiers 1 to 3 together), the tier table of section 2, and the table of section 5 (each file, with its split by tier).
+
+  After check 2, the unit tests name some stale numbers with file and line (`cli/tests/test_docs.py`). They check no number under `50`, so compare every place above.
+- **The protected list.** The list in section 4 of `web/public/llms-full.txt` must hold the same packages as `cli/rules/critical-do-not-touch.json`. After check 2, the unit tests fail when the two differ.
+- **A new rule file** also needs:
+  - An entry in `COPY` in `web/src/data/brands.ts`, under the file's `oemId` in the dataset, with the `manufacturers` words that load the file. The unit tests fail without it. A header `manufacturer` of more than one word first needs a one-word `oemId` in `OEM_MAP` in `cli/generate_rules_dataset.py`. Add the `oemId` to `ORDER` in `brands.ts` too, or the site lists the brand after the protected list.
+  - A row in the OEM Coverage Matrix of `README.md` and in the table of section 5 of `web/public/llms-full.txt`, and the number of rule files there (the README's "Total" line and the first sentence of section 5).
+  - A line in the "Rule files" list of `prompt/master-prompt.md`, and for a new brand its name in the lists of brands: the sentence that starts with "It covers" in `web/public/llms.txt`, "Key facts" in `web/public/llms-full.txt` and the answer about OEM rules in `web/src/data/faq.ts`. No test notices when this point or the one before it is left out.
 
 ---
 
@@ -145,6 +166,8 @@ To release:
 3. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new heading `## [<VERSION>] - <date>`. Without an entry there, `python cli/sync_version.py --check` fails, and so does the release workflow.
 4. Merge to `main`.
 
+If a release run fails, repair the cause on `main`, then start the workflow by hand (manual dispatch): a push that leaves `VERSION` unchanged does not start it, and a re-run of the failed run uses the commit of that run, without the repair. On GitHub, choose Actions, "Release", "Run workflow" and the branch `main`, or run `gh workflow run release.yml --ref main`; a start from another branch creates no release.
+
 ---
 
 ## 4. Safety Guidelines for Proposing Package Rules
@@ -158,7 +181,7 @@ To release:
 
 ### Data Preservation Invariants
 
-- All package modifications must use `pm disable-user --user 0` or `pm uninstall -k --user 0`.
+- All package modifications must use `pm disable-user --user N` or `pm uninstall -k --user N`, where `N` is `0` unless the user passes `--user N`.
 - Direct file deletion (`rm -rf`) and `pm uninstall` without `-k` are strictly prohibited.
 - Every action must be reversible via `pm enable`, `cmd package install-existing` or `python cli/src/debloat_engine.py --restore <SNAPSHOT>`. This is why the engine uninstalls only system apps.
 
@@ -166,7 +189,7 @@ To release:
 
 ## 5. Submitting a Pull Request
 
-1. Ensure your branch is up to date with `QA` and open the pull request against `QA` (QA is merged to `main`).
+1. Ensure your branch is up to date with the project's `QA` branch (`git fetch upstream QA`, then `git merge upstream/QA`; step 1 of section 1 adds the remote `upstream`) and open the pull request against `QA` (QA is merged to `main`).
 2. Run `python cli/tests/validate_rules.py` locally and verify output shows `Zero collisions`.
 3. Open a pull request with a descriptive title and summary of changes.
 4. A maintainer will review your rules for OEM accuracy, tier classification, and safety invariants.

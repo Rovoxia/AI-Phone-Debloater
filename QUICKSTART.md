@@ -47,7 +47,7 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 3. Go back to **Settings** > **System** (or **Developer Options**).
 4. Turn **ON** **USB Debugging**.
 5. Connect your phone to your PC via USB cable.
-6. When prompted on your phone screen with **"Allow USB Debugging?"**, check **"Always allow from this computer"** and tap **Allow**.
+6. When prompted on your phone screen with **"Allow USB Debugging?"**, tap **Allow**. Check **"Always allow from this computer"** only on a computer you trust: the phone then accepts ADB commands from any program on that computer without asking you again. Without the check mark the phone asks again after a restart: if you let the menu restart the phone after a change (Step 3), unlock the phone and tap **Allow** again, or the tool reports that the phone did not start in time.
 
 ---
 
@@ -107,6 +107,6 @@ bash cli/bin/debloat.sh --restore --package com.facebook.katana   # bring one ap
 
 ### 🛡️ How Your Data Is Protected:
 - We never touch the read-only `/system` partition (`dm-verity` protected).
-- All operations run on `user 0`, and an uninstall uses the preservation flag (`-k`), which keeps the app's data.
+- All operations run on `user 0`, or on the Android user you name with `--user N`, and an uninstall uses the preservation flag (`-k`), which keeps the app's data.
 - The tool runs no command that deletes files: your contacts, WhatsApp messages, photos, accounts, and saved logins are not deleted. Data that belongs to an app you turned off is available again once you restore that app.
 - A snapshot records package states, not your files, so back up important data first.
