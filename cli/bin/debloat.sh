@@ -27,8 +27,9 @@ find_python() {
     PY=""
     OLD_PYTHON=""
     FOUND="No Python was found."
-    # python3 and python first: a user whose own Python is new enough keeps that interpreter.
-    for cmd in python3 python python3.14 python3.13 python3.12 python3.11; do
+    # python3 and python first: a user whose own Python is new enough keeps that interpreter. Then the versioned
+    # names, newest first: python3.20 down to python3.11, so that a new Python needs no edit here each year.
+    for cmd in python3 python python3.{20..11}; do
         command -v "$cmd" >/dev/null 2>&1 || continue
         if version="$("$cmd" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); sys.exit(sys.version_info < (3, 11))' 2>/dev/null)"; then
             PY="$cmd"
@@ -78,14 +79,33 @@ if ! find_python; then
     # Nothing is installed without a yes. The terminal is asked, not stdin: with "curl ... | bash" stdin is the script.
     if [ -n "$INSTALL" ] && [ -z "$AS_ROOT" ] && have_terminal; then
         {
-            echo "[INFO] Python 3.11 or newer is required. $FOUND This command installs Python:"
-            echo "    $INSTALL"
-            printf '%s' "Run it now? No answer within 60 seconds means no. [Y/n] "
-            # The limit: a start that nobody watches must not wait forever. No line means no: the time is over, or the input
-            # ended (Ctrl+D). The cursor then still stands behind the question, so that line is ended first. "|| true": the
-            # terminal may be gone by then, and the error below must still be printed.
-            if ! IFS= read -r -t 60 ANSWER; then
-                echo || true
+            # A line typed before the question shows is no answer to it: a second Enter after the pasted command would be
+            # a yes that nobody gave. Such lines are read and dropped, until a read has waited one second for nothing.
+            # In a subshell: when that second ends while a line comes in, bash keeps the rest of the line for its next
+            # read. After "n" and Enter that rest is an empty line, a yes. What the subshell keeps ends with it.
+            # "read -t 0" after a time-out reads nothing and says whether a line waits. One does when it came in while
+            # the second ended: then the second was not a quiet one, and the loop goes on. Only bash 4 and newer ask.
+            # LINE is a line break before each read: no line holds one, so that value says that the read set nothing.
+            # Did the last read wait its second? bash 4 and newer give a time-out an exit code above 128. bash 3.2 gives
+            # it the code 1, as for the end of the input, but sets the variable only at the end of the input. The read
+            # is asked, not the clock: a Ctrl+D may come at any moment of the wait.
+            if (
+                while LINE=$'\n'; IFS= read -r -t 1 LINE; CODE=$?; [ "$CODE" -eq 0 ] || { [ "$CODE" -gt 128 ] && read -t 0; }; do :; done
+                [ "$CODE" -gt 128 ] || [ "$LINE" = $'\n' ]
+            ); then
+                echo "[INFO] Python 3.11 or newer is required. $FOUND This command installs Python:"
+                echo "    $INSTALL"
+                printf '%s' "Run it now? No answer within 60 seconds means no. [Y/n] "
+                # The limit: a start that nobody watches must not wait forever. No line means no: the time is over, or the
+                # input ended (Ctrl+D). The cursor then still stands behind the question, so that line is ended first.
+                # "|| true": the terminal may be gone by then, and the error below must still be printed.
+                if ! IFS= read -r -t 60 ANSWER; then
+                    echo || true
+                    ANSWER="n"
+                fi
+            else
+                # The input ended before the second was over: Ctrl+D typed ahead, or the terminal is gone. Nothing is
+                # asked, because a line may wait behind the Ctrl+D. The answer is no, as for Ctrl+D at the question.
                 ANSWER="n"
             fi
         } </dev/tty >/dev/tty
@@ -94,8 +114,6 @@ if ! find_python; then
                 # eval: the text that was shown is the text that runs. It may ask too, so its stdin is the terminal as well.
                 eval "$INSTALL" </dev/tty || echo "[WARNING] The install command failed." >&2
                 INSTALL=""
-                # From scratch: a command path that bash remembers must not lead back to the Python from before the install.
-                hash -r
                 find_python || true
                 ;;
         esac

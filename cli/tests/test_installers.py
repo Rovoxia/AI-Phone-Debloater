@@ -3,11 +3,13 @@ AI-Phone-Debloater — The one-line installers web/public/run.sh and bridge.sh, 
 """
 
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,25 +59,43 @@ class TestInstallers(StubBin, unittest.TestCase):
     def setUp(self):
         self.make_bin()
         self.installed = self.home / ".ai-phone-debloater"
-        self.cwd, self.scratch = self.tmp / "cwd", self.tmp / "user's tmp"  # a name that must not end up inside code
+        # A name that must not end up inside code: a script that pastes it into shell code calls the recorder "ran-as-code".
+        self.cwd, self.scratch = self.tmp / "cwd", self.tmp / "user's \"tmp\" $(ran-as-code 1) `ran-as-code 2`"
         self.cwd.mkdir()
         self.scratch.mkdir()
-        self.link("curl", "unzip", "find", "head", "tr", "mkdir", "cp", "rm", "mktemp", "od", "dirname")
+        self.recorder("ran-as-code")
+        self.link("curl", "unzip", "find", "head", "tr", "mkdir", "cp", "rm", "od", "dirname")
+        self.link("grep", "sleep")  # for the stubs that wait, not for the scripts
+        # Called without a template, the mktemp of macOS asks the system for the folder, not TMPDIR. This one refuses any
+        # call but one with a full template inside TMPDIR: a script whose temporary files would land elsewhere on macOS,
+        # where no check here sees them, fails on every system.
+        real_mktemp = shutil.which("mktemp") or self.skipTest("mktemp is not installed")
+        self.stub("mktemp", f'case "$2" in "$TMPDIR"/*) exec {shlex.quote(real_mktemp)} "$@" ;; esac\n'
+                            'echo "mktemp: called without a full template inside TMPDIR" >&2\nexit 1\n')
         (self.bin / "bash").symlink_to(BASH)
         self.recorder("xdg-open")
         self.recorder("open")
         real = shlex.quote(sys.executable)
         # The real interpreter answers the version check of the launcher and unpacks for the installers. It runs
-        # the engine too, except as the bridge, which would bind port 53123, and as the menu, which would wait
-        # for keys. Any other call is recorded, not run.
+        # the engine too, except as the menu, which would wait for keys, and as the bridge, which would bind port
+        # 53123. Any other call is recorded, not run. The stand-in for the bridge stays, as the real one does, until
+        # the page with its token was opened: bridge.sh does not wait for the opener, and in the terminal of a test
+        # the end of the script is a hang-up for an opener that has not written its line yet.
         self.stub("python3", 'case "$1" in\n'
                              f'    -c|-I) exec {real} "$@" ;;\n'
                              '    */debloat_engine.py)\n'
                              '        [ -t 0 ] && stdin=terminal || stdin=other\n'
                              '        ' + self.record("engine", '"${AIPD_BRIDGE_TOKEN-}"', '"$stdin"')
-                             + '        case "${2-}" in --bridge|--interactive) exit 0 ;; esac\n'
+                             + '        case "${2-}" in\n'
+                             '            --interactive) exit 0 ;;\n'
+                             '            --bridge) ' + self.until_logged('"#token=$AIPD_BRIDGE_TOKEN"') + '                exit 0 ;;\n'
+                             '        esac\n'
                              f'        exec {real} "$@" ;;\n'
                              'esac\n' + self.record("python3"))
+
+    def until_logged(self, text):
+        """Shell code for a stub: waits until the call log holds this text, at most 10 seconds."""
+        return f"n=0; until grep -q -- {text} {shlex.quote(str(self.log))} || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done\n"
 
     def env(self, **extra):
         """Temporary files of a script stay inside the folder of the test, and the engine may not download adb."""
@@ -101,6 +121,7 @@ class TestInstallers(StubBin, unittest.TestCase):
         self.assertTrue((self.installed / "rules" / "critical-do-not-touch.json").is_file())
         self.assertEqual((self.installed / "VERSION").read_text(encoding="utf-8").strip(), VERSION)
         self.assertEqual(list(self.scratch.iterdir()), [], "the script left temporary files behind")
+        self.assertNotIn("ran-as-code", [call[0] for call in self.calls()], "the script ran the name of the temporary folder as code")
 
     def serve(self, handler):
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -172,13 +193,15 @@ class TestInstallers(StubBin, unittest.TestCase):
 
     def assert_bridge_started(self, result):
         """The launcher was run once for its version, without the token. Only then the app was opened, once, and the
-        bridge was started on the one port the web app reaches, with the token of that page."""
+        bridge was started on the one port the web app reaches, with the token of that page. bridge.sh does not
+        wait for the opener: the line of the opener may come before or after the line of the bridge."""
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_installed()
         engine = str(self.installed / "src" / "debloat_engine.py")
         calls = self.calls()
-        self.assertEqual([call[0] for call in calls], ["engine", "xdg-open", "engine"], calls)
-        (_, no_token, _, *version), (_, url), (_, token, _, *bridge) = calls
+        names = [call[0] for call in calls]
+        self.assertEqual((names[:1], sorted(names[1:])), (["engine"], ["engine", "xdg-open"]), calls)
+        (_, no_token, _, *version), (_, token, _, *bridge), (_, url) = calls[0], *sorted(calls[1:])
         self.assertEqual((no_token, version), ("", [engine, "--version"]))
         self.assertRegex(token, r"\A[0-9a-f]{32}\Z")
         self.assertEqual(url, f"https://debloater.rovoxia.com/app?bridge=1#token={token}")
@@ -189,6 +212,23 @@ class TestInstallers(StubBin, unittest.TestCase):
 
     def test_bridge_sh_goes_on_when_another_program_answers_on_the_port(self):
         self.assert_bridge_started(self.pipe_to_bash(self.bridge_sh(self.serve(OtherProgram))))
+
+    def test_bridge_sh_starts_the_bridge_while_the_opener_still_runs_and_gives_the_opener_no_input(self):
+        # An opener may return only when the browser closes: xdg-open does on a desktop that it does not know. And
+        # under "curl ... | bash" the stdin of the script is the rest of the script: an opener that reads it takes it.
+        taken = self.tmp / "input of the opener"
+        self.link("cat")
+        # This opener reads its input to the end. It returns when the bridge has started, or after 10 seconds.
+        self.recorder("xdg-open", f"cat > {shlex.quote(str(taken))}\n" + self.until_logged("--bridge") + self.record("opener-returns"))
+        result = self.pipe_to_bash(self.bridge_sh(self.closed_port()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        end = time.monotonic() + 10  # the opener may write its last line after the script has ended
+        while len(self.calls()) < 4 and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(taken.read_bytes(), b"", "the opener got the rest of the script as its input")
+        names = [call[0] for call in self.calls()]
+        self.assertEqual((names[:1], sorted(names[1:3]), names[3:]), (["engine"], ["engine", "xdg-open"], ["opener-returns"]),
+                         "the bridge was not started while the opener was still running")
 
     def without_python(self):
         """A Linux where the user is not root and has sudo and apt-get, but no Python. Returns the command that the launcher offers."""
@@ -227,7 +267,9 @@ class TestInstallers(StubBin, unittest.TestCase):
         code, shown = self.on_terminal([BASH], script=self.bridge_sh(self.closed_port()))
         self.assertEqual(code, 0, shown)
         self.assertIn("Setting up python3\n", shown)
-        self.assertEqual([call[0] for call in self.calls()], ["sudo", "apt-get", "sudo", "apt-get", "engine", "xdg-open", "engine"])
+        names = [call[0] for call in self.calls()]
+        # The page and the bridge come last, in either order: bridge.sh does not wait for the opener.
+        self.assertEqual((names[:5], sorted(names[5:])), (["sudo", "apt-get", "sudo", "apt-get", "engine"], ["engine", "xdg-open"]), names)
 
     def test_bridge_sh_stops_when_a_bridge_is_already_running(self):
         # The real handler answers /health; adb is not started for it. A proxy in the environment must not get the question.

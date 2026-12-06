@@ -16,7 +16,8 @@ if ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
-TEMP_DIR="$(mktemp -d)"
+# A full template: without one, the mktemp of macOS asks the system for the folder and uses TMPDIR only when the system names none.
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aipd.XXXXXXXX")"
 ZIP_FILE="${TEMP_DIR}/repo.zip"
 
 cleanup() {

@@ -17,29 +17,30 @@ echo "========================================================"
 
 # --- Helper: sync repo zip ---
 sync_repo() {
-    local tmpdir zipfile extracted_root source_subfolder new_versionfile installed_version
+    local zipfile extracted_root source_subfolder new_versionfile installed_version
 
-    tmpdir="$(mktemp -d)"
-    zipfile="${tmpdir}/repo.zip"
-    # tmpdir is local to this function, so it is expanded now, not when the trap runs.
-    # shellcheck disable=SC2064
-    trap "rm -rf \"${tmpdir}\"" EXIT
+    # Not local: the trap runs when the script ends, after this function has returned. The trap is in single quotes:
+    # the name is expanded only when it runs, as data. Pasted into the trap text, a name with a quote or "$(" would be code.
+    # A full template: without one, the mktemp of macOS asks the system for the folder and uses TMPDIR only when the system names none.
+    TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aipd.XXXXXXXX")"
+    zipfile="${TEMP_DIR}/repo.zip"
+    trap 'rm -rf "${TEMP_DIR}"' EXIT
 
     echo "[INFO] Fetching latest repository files..."
     curl -fsSL "${ARCHIVE_URL}" -o "${zipfile}"
 
     echo "[INFO] Extracting archive..."
     if command -v unzip &>/dev/null; then
-        unzip -q "${zipfile}" -d "${tmpdir}"
+        unzip -q "${zipfile}" -d "${TEMP_DIR}"
     elif command -v python3 &>/dev/null; then
         # -I: "python3 -c" would otherwise look for zipfile.py in the user's current folder first.
-        python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "${zipfile}" "${tmpdir}"
+        python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "${zipfile}" "${TEMP_DIR}"
     else
         echo "[ERROR] Cannot extract the download: neither 'unzip' nor 'python3' is installed. Install unzip and run this command again." >&2
         exit 1
     fi
 
-    extracted_root="$(find "${tmpdir}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+    extracted_root="$(find "${TEMP_DIR}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
     source_subfolder="${extracted_root}/${SUBFOLDER}"
 
     if [ ! -d "${source_subfolder}" ]; then
@@ -120,13 +121,18 @@ fi
 APP_URL="${APP_URL}#token=${TOKEN}"
 
 # Open default browser to the app with bridge=1 query param
+# In the background: an opener may return only when the browser closes, and the page needs the bridge that starts below.
+# No input: with "curl ... | bash" stdin is the rest of this script, and an opener that reads it would take it.
+# No output: an opener that keeps the output of this script open would hold a reader of it ("| tee") after the script ends.
+# A failure of the opener does not end this script: the exit code of a background command is not looked at.
+# bash starts a background command of a script with Ctrl+C ignored: Ctrl+C stops the bridge, not the opener.
 open_browser() {
     if command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "${APP_URL}" >/dev/null 2>&1 || true
+        xdg-open "${APP_URL}" </dev/null >/dev/null 2>&1 &
     elif command -v open >/dev/null 2>&1; then
-        open "${APP_URL}" >/dev/null 2>&1 || true
+        open "${APP_URL}" </dev/null >/dev/null 2>&1 &
     elif command -v start >/dev/null 2>&1; then
-        start "" "${APP_URL}" >/dev/null 2>&1 || true
+        start "" "${APP_URL}" </dev/null >/dev/null 2>&1 &
     else
         echo "[WARN] No browser opener found. Open this URL yourself: ${APP_URL}" >&2
     fi

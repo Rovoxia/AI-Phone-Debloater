@@ -6,10 +6,13 @@ import os
 import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,14 +63,19 @@ class StubBin:
 
     def stub(self, name, body, folder=None):
         path = (folder or self.bin) / name
+        path.unlink(missing_ok=True)  # not written through a link that link() made: that would overwrite the real tool
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(0o755)
         return path
 
     def record(self, *fields):
-        """Shell code that appends the fields, then the stub's own arguments, to the call log."""
+        """Shell code that appends the fields, then the stub's own arguments, to the call log.
+
+        The line is built first and appended with one write: two stubs that write at the same moment, as a
+        browser opener in the background and the bridge do, cannot mix their lines.
+        """
         log = shlex.quote(str(self.log))
-        return f"printf '%s\\t' {' '.join(fields)} \"$@\" >> {log}; echo >> {log}\n"
+        return f"printf '%s\\n' \"$(printf '%s\\t' {' '.join(fields)} \"$@\")\" >> {log}\n"
 
     def recorder(self, name, then=""):
         return self.stub(name, self.record(name) + then)
@@ -87,14 +95,20 @@ class StubBin:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
         return env
 
-    def on_terminal(self, command, answer=b"\n", script=None):
+    def on_terminal(self, command, answer=b"\n", script=None, ahead=b"", later=()):
         """Runs the command in a terminal window of its own: /dev/tty is that terminal, stdin is not.
 
         stdin is a pipe that holds `script`, as with "curl ... | bash", or else /dev/null. Types `answer`
-        when a [Y/n] question shows. Returns the exit code and what the terminal showed.
+        when a [Y/n] question shows. `ahead` is typed before that: it waits in the terminal when the command
+        starts. `later` holds pairs (seconds, what), in the order of their times. That long after the start,
+        whatever shows, `what` is typed if it is keys, and sent to the command and its children if it is a signal.
+        Returns the exit code and what the terminal showed.
         """
         import pty  # not at the top: Windows, where these tests are skipped, has no such module
         master, slave = pty.openpty()
+        if ahead:
+            os.write(master, ahead)
+        start, later = time.monotonic(), list(later)
         proc = subprocess.Popen([sys.executable, "-c", TAKE_TERMINAL, *command], env=self.env(), cwd=self.tmp,
                                 stdin=subprocess.DEVNULL if script is None else subprocess.PIPE, stdout=slave, stderr=slave, start_new_session=True)
         os.close(slave)
@@ -103,17 +117,27 @@ class StubBin:
             if script is not None:
                 with proc.stdin:
                     proc.stdin.write(script.encode("utf-8"))
-            while select.select([master], [], [], 30)[0]:
-                try:
-                    chunk = os.read(master, 4096)
-                except OSError:  # Linux reports a terminal that the last process has left as an error, macOS as the end
+            while True:
+                wait = later[0][0] - (time.monotonic() - start) if later else 30
+                if wait <= 0:
+                    what = later.pop(0)[1]
+                    if isinstance(what, bytes):
+                        os.write(master, what)
+                    elif proc.poll() is None:  # only while the command runs: after that, its number may name another process
+                        os.killpg(proc.pid, what)
+                elif select.select([master], [], [], wait)[0]:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:  # Linux reports a terminal that the last process has left as an error, macOS as the end
+                        break
+                    if not chunk:
+                        break
+                    shown += chunk
+                    if answer and not answered and b"[Y/n]" in shown:
+                        os.write(master, answer)
+                        answered = True
+                elif not later:  # nothing has shown for 30 seconds
                     break
-                if not chunk:
-                    break
-                shown += chunk
-                if not answered and b"[Y/n]" in shown:
-                    os.write(master, answer)
-                    answered = True
             code = proc.wait(timeout=30)
         finally:
             if proc.poll() is None:
@@ -162,9 +186,9 @@ class LauncherCase(StubBin, unittest.TestCase):
         return subprocess.run([BASH, str(self.launcher), *args], env=self.env(**env), cwd=self.tmp,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True, timeout=60, check=False)
 
-    def run_on_terminal(self, *args, answer=b"\n"):
+    def run_on_terminal(self, *args, answer=b"\n", ahead=b"", later=()):
         """In a terminal window, but stdin is not the terminal: so bridge.sh starts the launcher under "curl ... | bash"."""
-        return self.on_terminal([BASH, str(self.launcher), *args], answer)
+        return self.on_terminal([BASH, str(self.launcher), *args], answer, ahead=ahead, later=later)
 
 
 class TestLauncherStart(LauncherCase):
@@ -207,7 +231,7 @@ class TestLauncherPython(LauncherCase):
 
     def test_versioned_names_are_tried_newest_first_when_python3_is_too_old(self):
         self.python("python3", "3.8.10")
-        newest_first = (14, 13, 12, 11)
+        newest_first = range(20, 10, -1)  # python3.20 down to python3.11
         for minor in newest_first:
             self.python(f"python3.{minor}", f"3.{minor}.4")
         for minor in newest_first:
@@ -216,6 +240,15 @@ class TestLauncherPython(LauncherCase):
             self.assertIn(f"Using Python: python3.{minor}\n", result.stdout)
             (self.bin / f"python3.{minor}").unlink()
         self.assertEqual(self.calls(), [self.engine_call(f"3.{minor}.4", "--version") for minor in newest_first])
+
+    def test_python_3_15_beside_a_python3_that_is_too_old_is_used(self):
+        # A newer Python that was installed beside the python3 of the system is there only under its versioned name.
+        self.python("python3", "3.10.12")
+        self.python("python3.15", "3.15.1")
+        result = self.run_launcher("--version")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Using Python: python3.15\n", result.stdout)
+        self.assertEqual(self.calls(), [self.engine_call("3.15.1", "--version")])
 
     def test_python3_and_python_come_before_the_versioned_names(self):
         self.python("python3.14", "3.14.0")
@@ -307,18 +340,23 @@ class TestLauncherPython(LauncherCase):
 
     def test_any_answer_but_yes_installs_nothing(self):
         self.homebrew_that_installs_a_new_python3()
-        for answer in (b"n\n", b"maybe\n", b"\x04"):  # the last is Ctrl+D: the input ends without an answer
+        answers = (b"n\n", b"maybe\n", b"\x04")  # the last is Ctrl+D: the input ends without an answer
+        with ThreadPoolExecutor() as pool:  # the three runs at once, each in a terminal of its own: each waits a second before it asks
+            runs = list(pool.map(lambda answer: self.run_on_terminal("--version", answer=answer), answers))
+        for answer, (code, shown) in zip(answers, runs):
             with self.subTest(answer=answer):
-                code, shown = self.run_on_terminal("--version", answer=answer)
                 self.assertEqual(code, 1, shown)
                 self.assertIn("[Y/n]", shown)
-                self.assertEqual(self.calls(), [])
+        self.assertEqual(self.calls(), [])
 
-    def test_question_that_nobody_answers_ends_after_its_time_limit_and_installs_nothing(self):
-        # The copy under test waits 1 second, not 60. The limit must be there exactly once: an unpatched copy would wait the full time.
+    def one_second_to_answer(self):
+        """The copy under test waits 1 second for the answer, not 60. The limit must be there exactly once: an unpatched copy would wait the full time."""
         text = self.launcher.read_text(encoding="utf-8")
         self.assertEqual(text.count("read -r -t 60 "), 1, "the launcher does not read the answer with a time limit of 60 seconds")
         self.launcher.write_text(text.replace("read -r -t 60 ", "read -r -t 1 "), encoding="utf-8")
+
+    def test_question_that_nobody_answers_ends_after_its_time_limit_and_installs_nothing(self):
+        self.one_second_to_answer()
         code, shown = self.run_on_terminal("--version", answer=b"")
         # The question names its limit, and its line is ended before the error.
         self.assertIn("Run it now? No answer within 60 seconds means no. [Y/n] \n"
@@ -326,6 +364,66 @@ class TestLauncherPython(LauncherCase):
                       "then start again: sudo apt-get update -qq && sudo apt-get install -y -qq python3\n", shown)
         self.assertEqual(code, 1, shown)
         self.assertEqual(self.calls(), [])
+
+    def test_enter_typed_before_the_question_shows_is_not_its_answer(self):
+        # A second Enter after the pasted "curl ... | bash" command waits in the terminal when the question shows.
+        code, shown = self.run_on_terminal("--version", ahead=b"\n", answer=b"n\n")
+        self.assertEqual(code, 1, shown)
+        self.assertIn("[Y/n]", shown)
+        self.assertEqual(self.calls(), [])
+
+    def test_ctrl_d_typed_before_the_question_shows_means_no_and_the_enter_behind_it_is_no_answer(self):
+        # Ctrl+D ends a read at once, so the Enter behind it is still in the terminal. Nothing is asked: that Enter would answer.
+        code, shown = self.run_on_terminal("--version", ahead=b"\x04\n", answer=b"n\n")
+        self.assertEqual(self.calls(), [], shown)
+        self.assertEqual(code, 1, shown)
+        self.assertNotIn("[Y/n]", shown)
+        self.assertIn("Run this command to install Python, then start again: sudo apt-get update -qq && sudo apt-get install -y -qq python3\n", shown)
+
+    def test_ctrl_d_typed_while_the_launcher_still_waits_means_no_whatever_the_clock_says(self):
+        # The read itself must tell the launcher that the input ended, not the clock: a Ctrl+D may come at any moment of
+        # the wait. Here the wait begins in one second of the clock and the Ctrl+D comes in the next one. The Enter that
+        # is typed with it is no answer: the question had not shown yet.
+        time.sleep((1.7 - time.time() % 1) % 1)  # the start: 0.3 seconds before the second changes; the keys: 0.2 seconds after it
+        code, shown = self.run_on_terminal("--version", later=[(0.5, b"\x04\n")], answer=b"")
+        self.assertEqual(self.calls(), [], shown)
+        self.assertEqual(code, 1, shown)
+
+    def test_line_typed_while_the_launcher_is_held_past_the_end_of_its_wait_is_no_answer(self):
+        # The launcher does not run while its second of waiting ends: a machine that stalls. "n" and Enter are typed
+        # in that time, before the question shows. bash 5 then ends that read after the "n" and keeps the Enter for
+        # its next read: at the question that would be an empty line, a yes. Nothing is typed after the question.
+        self.one_second_to_answer()
+        code, shown = self.run_on_terminal("--version", later=[(0.5, signal.SIGSTOP), (0.6, b"n\n"), (1.7, signal.SIGCONT)], answer=b"")
+        self.assertEqual(self.calls(), [], shown)
+        self.assertEqual(code, 1, shown)
+        self.assertIn("[Y/n]", shown)
+
+    def test_second_line_typed_while_the_launcher_is_held_past_the_end_of_its_wait_is_no_answer(self):
+        # As above, with one more Enter behind the "n" and Enter. The subshell drops only the line that was cut. The
+        # second line still waits in the terminal, and at the question it would be an empty line, a yes. The launcher
+        # sees it after the time-out and goes on dropping. bash 3.2 gives a time-out no code of its own, so the
+        # launcher cannot ask there.
+        if int(subprocess.run([BASH, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True, check=True).stdout) < 4:
+            self.skipTest("bash older than 4 does not tell the launcher that a read timed out")
+        self.one_second_to_answer()
+        code, shown = self.run_on_terminal("--version", later=[(0.5, signal.SIGSTOP), (0.6, b"n\n\n"), (1.7, signal.SIGCONT)], answer=b"")
+        self.assertEqual(self.calls(), [], shown)
+        self.assertEqual(code, 1, shown)
+        self.assertIn("[Y/n]", shown)
+
+    def test_enter_typed_before_the_question_shows_does_not_stand_in_for_an_answer_that_never_comes(self):
+        self.one_second_to_answer()
+        code, shown = self.run_on_terminal("--version", ahead=b"\n", answer=b"")
+        self.assertEqual(code, 1, shown)
+        self.assertIn("[Y/n]", shown)
+        self.assertEqual(self.calls(), [])
+
+    def test_answer_after_the_question_counts_when_a_no_was_typed_before_it(self):
+        self.homebrew_that_installs_a_new_python3()
+        code, shown = self.run_on_terminal("--version", ahead=b"n\n")
+        self.assertEqual(self.calls(), [["brew", "install", "python"], self.engine_call("3.13.1", "--version")])
+        self.assertEqual(code, 0, shown)
 
     def test_answer_y_on_linux_runs_the_command_that_was_shown(self):
         stock = self.tmp / "stock"
