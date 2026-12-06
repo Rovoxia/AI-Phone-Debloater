@@ -134,6 +134,11 @@ open_browser() {
 
 # --- Main ---
 sync_repo
+# Python first: without one the launcher asks on the terminal before it installs it, or ends with an error that names
+# the command. No page is open by then: its window would cover the question, and its token would be for a bridge that
+# never starts. With "set -e" a failure of the launcher ends this script here. The output is not hidden: after a yes
+# it is the output of the package manager, which may ask too.
+bash "${INSTALL_DIR}/bin/debloat.sh" --version
 open_browser
 
 echo "[INFO] Starting bridge server on http://127.0.0.1:${PORT}"

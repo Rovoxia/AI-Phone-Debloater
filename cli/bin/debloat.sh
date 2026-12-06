@@ -45,10 +45,14 @@ find_python() {
 if ! find_python; then
     OS="$(uname -s)"
     INSTALL=""
+    AS_ROOT=""
     case "$OS" in
         Linux)
             SUDO=""
-            [ "$(id -u 2>/dev/null)" = "0" ] || SUDO="sudo "
+            if [ "$(id -u 2>/dev/null)" != "0" ]; then
+                # Without sudo this user cannot run the command: it is not offered, and the error says to run it as root.
+                if command -v sudo >/dev/null 2>&1; then SUDO="sudo "; else AS_ROOT=" as root"; fi
+            fi
             # No offer when the Python that is there is too old: as a rule it is the distribution's python3 package, so the command would change nothing.
             if [ -n "$OLD_PYTHON" ]; then
                 :
@@ -72,13 +76,19 @@ if ! find_python; then
             ;;
     esac
     # Nothing is installed without a yes. The terminal is asked, not stdin: with "curl ... | bash" stdin is the script.
-    if [ -n "$INSTALL" ] && have_terminal; then
+    if [ -n "$INSTALL" ] && [ -z "$AS_ROOT" ] && have_terminal; then
         {
             echo "[INFO] Python 3.11 or newer is required. $FOUND This command installs Python:"
             echo "    $INSTALL"
-            printf '%s' "Run it now? [Y/n] "
-        } >/dev/tty
-        IFS= read -r ANSWER </dev/tty || ANSWER="n"
+            printf '%s' "Run it now? No answer within 60 seconds means no. [Y/n] "
+            # The limit: a start that nobody watches must not wait forever. No line means no: the time is over, or the input
+            # ended (Ctrl+D). The cursor then still stands behind the question, so that line is ended first. "|| true": the
+            # terminal may be gone by then, and the error below must still be printed.
+            if ! IFS= read -r -t 60 ANSWER; then
+                echo || true
+                ANSWER="n"
+            fi
+        } </dev/tty >/dev/tty
         case "$ANSWER" in
             ""|[Yy]|[Yy][Ee][Ss])
                 # eval: the text that was shown is the text that runs. It may ask too, so its stdin is the terminal as well.
@@ -93,9 +103,9 @@ if ! find_python; then
 fi
 
 if [ -z "$PY" ]; then
-    # INSTALL is still set when its command was not run: no terminal to ask on, or the answer was no.
+    # INSTALL is still set when its command was not run: no terminal to ask on, the answer was no, or the user has no sudo.
     if [ -n "$INSTALL" ]; then
-        HOW="Run this command to install Python, then start again: $INSTALL"
+        HOW="Run this command$AS_ROOT to install Python, then start again: $INSTALL"
     elif [ "$OS" != "Linux" ]; then
         HOW="Install Python from https://www.python.org/downloads/ and start again."
     elif [ -n "$OLD_PYTHON" ]; then

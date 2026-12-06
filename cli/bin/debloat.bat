@@ -42,7 +42,7 @@ if not defined PY (
 if not defined PY (
     echo [INFO] Python 3.11 or newer was not found.
     echo [INFO] This launcher can download the Python 3.12.7 installer from python.org and run it.
-    echo [INFO] It installs Python for your user account only and adds it to your PATH.
+    echo [INFO] The installer puts Python into your user profile and adds it to your PATH. Windows may ask for permission.
     set "INSTALL_PY=Y"
     set /p "INSTALL_PY=Install Python 3.12.7 now? [Y/n] "
     echo.

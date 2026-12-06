@@ -95,6 +95,17 @@ try {
 
     Write-Host "[SUCCESS] Ready!" -ForegroundColor Green
 
+    # Python first: when it is missing, the launcher asks in this window before it installs one. No page is open
+    # by then: its window would cover the question, and its token would be for a bridge that never starts.
+    # The output is not captured or redirected: the question is part of it.
+    # "cmd.exe /c call", with the path in quotes of its own: for a batch file that is started directly, cmd.exe
+    # does not always report the exit code that the file set with "exit /b".
+    $Launcher = Join-Path $InstallDir "bin\debloat.bat"
+    & cmd.exe /c call "`"$Launcher`"" --version
+    if ($LASTEXITCODE -ne 0) {
+        throw "The launcher ended with exit code $LASTEXITCODE. Its messages above say why. The bridge was not started."
+    }
+
     # Per-session token: the bridge refuses device calls without it. It reaches the web app
     # in the URL fragment, which a browser never sends to any server.
     $TokenBytes = New-Object byte[] 16

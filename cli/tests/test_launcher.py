@@ -72,6 +72,10 @@ class StubBin:
     def recorder(self, name, then=""):
         return self.stub(name, self.record(name) + then)
 
+    def system(self, name, uid):
+        self.stub("uname", f"echo {name}\n")
+        self.stub("id", f"echo {uid}\n")
+
     def calls(self):
         if not self.log.exists():
             return []
@@ -133,10 +137,6 @@ class LauncherCase(StubBin, unittest.TestCase):
         self.link("dirname", "tr")
         self.system("Linux", uid=1000)
         self.recorder("sudo", 'exec "$@"\n')
-
-    def system(self, name, uid):
-        self.stub("uname", f"echo {name}\n")
-        self.stub("id", f"echo {uid}\n")
 
     def python(self, name, version, folder=None, runs_engine=False):
         """A stub Python of this version.
@@ -239,6 +239,22 @@ class TestLauncherPython(LauncherCase):
                 self.assertNotIn("python.org", result.stderr)
                 self.assertEqual(self.calls(), [])
 
+    def test_user_without_sudo_is_not_asked_and_gets_the_command_to_run_as_root(self):
+        self.unlink("sudo")  # a container, a minimal Debian
+        code, shown = self.run_on_terminal("--version")
+        self.assertEqual(shown, "[ERROR] Python 3.11 or newer is required. No Python was found. Run this command as root "
+                                "to install Python, then start again: apt-get update -qq && apt-get install -y -qq python3\n")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.calls(), [])
+
+    def test_root_is_asked_also_where_no_sudo_is_installed(self):
+        self.unlink("sudo")
+        self.system("Linux", uid=0)
+        code, shown = self.run_on_terminal("--version")
+        self.assertIn("    apt-get update -qq && apt-get install -y -qq python3\nRun it now?", shown)
+        self.assertEqual(self.calls(), [["apt-get", "update", "-qq"], ["apt-get", "install", "-y", "-qq", "python3"]])
+        self.assertEqual(code, 1, shown)  # the stub installs nothing
+
     def test_old_python3_on_linux_gets_no_package_manager_offer(self):
         old = self.python("python3", "3.8.10")
         result = self.run_launcher("--version")
@@ -297,6 +313,19 @@ class TestLauncherPython(LauncherCase):
                 self.assertEqual(code, 1, shown)
                 self.assertIn("[Y/n]", shown)
                 self.assertEqual(self.calls(), [])
+
+    def test_question_that_nobody_answers_ends_after_its_time_limit_and_installs_nothing(self):
+        # The copy under test waits 1 second, not 60. The limit must be there exactly once: an unpatched copy would wait the full time.
+        text = self.launcher.read_text(encoding="utf-8")
+        self.assertEqual(text.count("read -r -t 60 "), 1, "the launcher does not read the answer with a time limit of 60 seconds")
+        self.launcher.write_text(text.replace("read -r -t 60 ", "read -r -t 1 "), encoding="utf-8")
+        code, shown = self.run_on_terminal("--version", answer=b"")
+        # The question names its limit, and its line is ended before the error.
+        self.assertIn("Run it now? No answer within 60 seconds means no. [Y/n] \n"
+                      "[ERROR] Python 3.11 or newer is required. No Python was found. Run this command to install Python, "
+                      "then start again: sudo apt-get update -qq && sudo apt-get install -y -qq python3\n", shown)
+        self.assertEqual(code, 1, shown)
+        self.assertEqual(self.calls(), [])
 
     def test_answer_y_on_linux_runs_the_command_that_was_shown(self):
         stock = self.tmp / "stock"

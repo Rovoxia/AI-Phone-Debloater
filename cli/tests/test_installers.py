@@ -171,20 +171,63 @@ class TestInstallers(StubBin, unittest.TestCase):
         self.assertFalse(self.installed.exists())
 
     def assert_bridge_started(self, result):
-        """The app was opened once, and the bridge was started on the one port the web app reaches, with the token of that page."""
+        """The launcher was run once for its version, without the token. Only then the app was opened, once, and the
+        bridge was started on the one port the web app reaches, with the token of that page."""
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_installed()
-        (opener, url), (engine, token, _, *arguments) = self.calls()
-        self.assertEqual((opener, engine), ("xdg-open", "engine"))
+        engine = str(self.installed / "src" / "debloat_engine.py")
+        calls = self.calls()
+        self.assertEqual([call[0] for call in calls], ["engine", "xdg-open", "engine"], calls)
+        (_, no_token, _, *version), (_, url), (_, token, _, *bridge) = calls
+        self.assertEqual((no_token, version), ("", [engine, "--version"]))
         self.assertRegex(token, r"\A[0-9a-f]{32}\Z")
         self.assertEqual(url, f"https://debloater.rovoxia.com/app?bridge=1#token={token}")
-        self.assertEqual(arguments, [str(self.installed / "src" / "debloat_engine.py"), "--bridge", "--port", "53123"])
+        self.assertEqual(bridge, [engine, "--bridge", "--port", "53123"])
 
     def test_bridge_sh_installs_opens_the_app_and_starts_the_bridge_on_port_53123(self):
         self.assert_bridge_started(self.pipe_to_bash(self.bridge_sh(self.closed_port()), BRIDGE_PORT="40123"))
 
     def test_bridge_sh_goes_on_when_another_program_answers_on_the_port(self):
         self.assert_bridge_started(self.pipe_to_bash(self.bridge_sh(self.serve(OtherProgram))))
+
+    def without_python(self):
+        """A Linux where the user is not root and has sudo and apt-get, but no Python. Returns the command that the launcher offers."""
+        self.unlink("python3")
+        self.system("Linux", uid=1000)
+        self.recorder("sudo", 'exec "$@"\n')
+        self.recorder("apt-get")
+        return "sudo apt-get update -qq && sudo apt-get install -y -qq python3"
+
+    def test_bridge_sh_without_python_and_without_terminal_opens_no_page_and_names_the_install_command(self):
+        command = self.without_python()
+        result = self.pipe_to_bash(self.bridge_sh(self.closed_port()))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("[ERROR] Python 3.11 or newer is required. No Python was found. "
+                      f"Run this command to install Python, then start again: {command}\n", result.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertNotIn("Starting bridge server", result.stdout)
+        self.assert_installed()  # the CLI is in place for the next start, and no temporary file stays behind on this path either
+
+    def test_bridge_sh_opens_no_page_when_the_answer_to_the_python_question_is_no(self):
+        command = self.without_python()
+        code, shown = self.on_terminal([BASH], answer=b"n\n", script=self.bridge_sh(self.closed_port()))
+        self.assertEqual(code, 1, shown)
+        self.assertIn("[Y/n]", shown)
+        self.assertIn(f"Run this command to install Python, then start again: {command}\n", shown)
+        self.assertEqual(self.calls(), [])
+
+    def test_bridge_sh_after_a_yes_shows_the_output_of_the_install_and_then_opens_the_page(self):
+        stock = self.tmp / "stock"
+        stock.mkdir()
+        (self.bin / "python3").rename(stock / "python3")
+        self.without_python()
+        # A package manager writes its progress to stdout, and its own questions too. "cp" is one of the linked tools.
+        self.recorder("apt-get", 'if [ "$1" = "install" ]; then echo "Setting up python3"; '
+                                 f'cp {shlex.quote(str(stock / "python3"))} {shlex.quote(str(self.bin))}; fi\n')
+        code, shown = self.on_terminal([BASH], script=self.bridge_sh(self.closed_port()))
+        self.assertEqual(code, 0, shown)
+        self.assertIn("Setting up python3\n", shown)
+        self.assertEqual([call[0] for call in self.calls()], ["sudo", "apt-get", "sudo", "apt-get", "engine", "xdg-open", "engine"])
 
     def test_bridge_sh_stops_when_a_bridge_is_already_running(self):
         # The real handler answers /health; adb is not started for it. A proxy in the environment must not get the question.
