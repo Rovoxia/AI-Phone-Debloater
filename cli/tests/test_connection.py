@@ -816,7 +816,9 @@ class TestConnectionDiagnostics(unittest.TestCase):
         mock_lan.get_local_ip.return_value = "192.168.1.10"
 
         diag = ConnectionDiagnostics(mock_client, mdns_discovery=mock_mdns, lan_discovery=mock_lan)
-        report = diag.run_all()
+        # The run asks the system resolver for the addresses of this computer's name: no test may wait for that.
+        with patch("socket.gethostbyname_ex", return_value=("this-computer", [], ["192.168.1.10"])):
+            report = diag.run_all()
 
         self.assertIsInstance(report, DiagnosticReport)
         self.assertGreaterEqual(report.summary.get("OK", 0), 4)

@@ -28,6 +28,8 @@ Endpoints (API level 2; every route also answers under /api/...):
 Every request must be addressed to 127.0.0.1/localhost (Host header) and, when
 it carries an Origin, come from an allowed web origin (see ALLOWED_ORIGINS).
 Every route except /health also needs the per-session token in X-Bridge-Token.
+A request with another method than GET, POST or OPTIONS passes the same three checks
+and is then answered 501 not_implemented; the answer to a HEAD request has no body.
 
 Changing packages. /execute takes mode "dry-run" or "apply" and action "disable", "uninstall" or
 "enable"; /restore installs packages again for user 0 (`cmd package install-existing`, which Android
@@ -63,11 +65,17 @@ phone refused at its first package is removed again.
 Every error answer is {"success": false, "error": <text>, "code": <code>} with one of:
     forbidden_host 403, origin_not_allowed 403, unsupported_media_type 415, token_required 401,
     bad_request 400, not_found 404, busy 409, adb_not_found 502, adb_timeout 504, adb_failed 502,
-    pair_failed 502, connect_failed 502.
+    pair_failed 502, connect_failed 502, not_implemented 501.
 "mdns_unavailable" is not an error: GET /mdns answers 200 with it when adb's mDNS is off.
 """
 
 from __future__ import annotations
+
+import sys
+
+# Before every other import, as in debloat_engine.py. An older Python would start the bridge and fail inside a request.
+if sys.version_info < (3, 11):  # noqa: UP036 - runtime guard for users on older Python, not dead code
+    sys.exit(f"[bridge] AI-Phone-Debloater needs Python 3.11 or newer (found {sys.version.split()[0]}).")
 
 import hmac
 import ipaddress
@@ -79,8 +87,8 @@ import secrets
 import select
 import signal
 import socket
+import socketserver
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -635,8 +643,14 @@ def take_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[st
             continue
         if name in pm_list(adb_path, serial, *(("-e",) if name in user0_set else ()), name=name):
             raise AdbError(f"pm list packages failed: the phone's list came back without {name}")
+    device = {"serial": serial, "model": model}
+    # The phone's own serial number, when it names one: by it the CLI's --restore knows the phone on a cable and over
+    # Wi-Fi alike, where `serial` is an address.
+    hardware = getprop(adb_path, serial, "ro.serialno")
+    if hardware and hardware.lower() != "unknown":
+        device["hardware_serial"] = hardware
     # Without rule data and without a user: the bridge has no rules, and it changes user 0 only.
-    return write_snapshot(BACKUPS_DIR, {"serial": serial, "model": model}, action, targeted_pkgs, user0_set, enabled_set)
+    return write_snapshot(BACKUPS_DIR, device, action, targeted_pkgs, user0_set, enabled_set)
 
 
 # ---------------------------------------------------------------------------
@@ -1011,7 +1025,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self._send_cors()
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":  # the answer to a HEAD request ends with its headers
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             # The client left (closed tab, aborted fetch, often during a held /devices
             # request). There is nobody to answer, and it is not worth a traceback.
@@ -1056,6 +1071,18 @@ class BridgeHandler(BaseHTTPRequestHandler):
         return body if isinstance(body, dict) else None
 
     # -- routing -----------------------------------------------------------
+
+    def __getattr__(self, name: str) -> Any:
+        # http.server looks for do_<METHOD> and, when there is none, answers with a page of its own before any check
+        # has run. Every method that has no do_ below (HEAD, PUT, a word that is no method) gets this one.
+        if name.startswith("do_"):
+            return self._refuse_method
+        raise AttributeError(name)
+
+    def _refuse_method(self) -> None:
+        self._read_body()  # before the answer, as in do_POST
+        if self._gate() and self._token_ok():
+            self._send_error(501, "not_implemented", "method not supported: the bridge serves GET, POST and OPTIONS")
 
     def do_OPTIONS(self) -> None:
         if not self._gate():
@@ -1460,11 +1487,19 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     daemon_threads = True
 
+    def server_bind(self) -> None:
+        # Not HTTPServer.server_bind: it asks the system resolver for the name of the address (socket.getfqdn) to fill
+        # server_name, which nothing reads. A slow resolver would hold up every start of the bridge.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
 
 def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list[str] = (), adb_path: str | None = None) -> None:
     """Start the bridge on 127.0.0.1:``port``; exits non-zero if it cannot start safely."""
     if not CRITICAL_PACKAGES:
         sys.exit(f"[bridge] refusing to start: no critical packages loaded from {CRITICAL_FILE}")
+    if valid_port(port) is None:  # port 0 too: the system would choose a port that no line of the bridge names
+        sys.exit(f"[bridge] refusing to start: port {port} is outside 1 to 65535")
     ALLOWED_ORIGINS.update(o.rstrip("/") for o in allow_origins)
     global ADB_PATH, BRIDGE_TOKEN
     BRIDGE_TOKEN = session_token()
@@ -1479,7 +1514,7 @@ def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list
         sys.exit(130)
     try:
         httpd = ReusableThreadingHTTPServer(("127.0.0.1", port), BridgeHandler)
-    except (OSError, OverflowError) as err:
+    except OSError as err:
         sys.exit(f"[bridge] port {port} in use — is the bridge already running? ({err})")
 
     _log(f"AI-Phone-Debloater Local ADB Bridge running at http://127.0.0.1:{port} (v{VERSION})")
@@ -1487,6 +1522,9 @@ def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list
     _log("Open this URL to connect (it carries this session's token, so do not share it):")
     for origin in sorted(ALLOWED_ORIGINS):
         _log(f"  {origin}/app?bridge=1#token={BRIDGE_TOKEN}")
+    if port != DEFAULT_PORT:  # the lines above stay: nothing else shows the token, which a direct caller needs
+        _log(f"The web app at debloater.rovoxia.com connects only to port {DEFAULT_PORT}, so a page opened from its address "
+             "cannot reach this bridge.")
 
     # The port is bound and announced; now start the adb server without making anyone wait
     # for it. Requests that need adb queue behind this (_ADB_READY), /health does not.

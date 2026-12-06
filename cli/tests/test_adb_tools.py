@@ -139,7 +139,7 @@ class SearchCase(unittest.TestCase):
                 patch.object(bridge_server, "warm_adb_server", bridge_server._ADB_READY.set), \
                 patch.object(bridge_server.signal, "signal"), patch.object(bridge_server, "_log", events.append), \
                 patch.dict(os.environ, {bridge_server.TOKEN_ENV: "t" * 16}):
-            bridge_server.start_bridge(port=0, **kwargs)
+            bridge_server.start_bridge(port=5, **kwargs)
         return events
 
     def serve(self, files=None):

@@ -25,6 +25,7 @@ sys.path.insert(0, str(REPO_ROOT / "cli" / "src"))
 
 import adb_tools
 import bridge_server
+import debloat_engine
 import safety
 from connection.adb_client import AdbClient
 from connection.exceptions import (
@@ -475,7 +476,7 @@ class TestStartBridge(unittest.TestCase):
                 mock.patch.object(bridge_server.signal, "signal"), \
                 mock.patch.object(bridge_server, "_log"), \
                 mock.patch.dict(os.environ, {bridge_server.TOKEN_ENV: "t" * 16}):
-            bridge_server.start_bridge(port=0)
+            bridge_server.start_bridge(port=5)
         # Requests that need adb wait while the flag is clear; /health does not.
         self.assertEqual(events, ["bind 127.0.0.1", "warm, adb ready: False", "serve", "close"])
         self.assertTrue(bridge_server._STOP.is_set())  # held requests are told to end
@@ -515,10 +516,66 @@ class TestStartBridge(unittest.TestCase):
                 mock.patch.object(bridge_server.signal, "signal") as register, \
                 mock.patch.object(bridge_server, "_log"), \
                 mock.patch.dict(os.environ, {bridge_server.TOKEN_ENV: "t" * 16}):
-            bridge_server.start_bridge(port=0)
+            bridge_server.start_bridge(port=5)
         self.assertEqual(seen, {"before": False, "after": True, "shut down": True, "shutdown calls": 1,
                                 "closed": True})
         self.assertGreaterEqual(register.call_count, 1)
+
+    def command_line(self, engine, *argv):
+        """Start the bridge from its own command line, or from the engine's --bridge, with a server that binds nothing and
+        ends at once. Returns (the exit code, or the text it exited with; the ports a server was made for; its lines)."""
+        ports, lines = [], []
+
+        class FakeServer:
+            def __init__(self, address, handler):
+                ports.append(address[1])
+
+            def serve_forever(self):
+                pass
+
+            def server_close(self):
+                pass
+
+        token = bridge_server.BRIDGE_TOKEN
+        self.addCleanup(setattr, bridge_server, "BRIDGE_TOKEN", token)
+        self.addCleanup(bridge_server._STOP.clear)
+        self.addCleanup(bridge_server._ADB_READY.set)
+        with mock.patch.object(bridge_server, "ReusableThreadingHTTPServer", FakeServer), \
+                mock.patch.object(bridge_server, "warm_adb_server", bridge_server._ADB_READY.set), \
+                mock.patch.object(bridge_server, "get_adb"), \
+                mock.patch.object(bridge_server.signal, "signal"), \
+                mock.patch.object(bridge_server, "_log", lines.append), \
+                mock.patch.object(sys, "argv", ["bridge_server.py", *argv]), \
+                mock.patch.dict(os.environ, {bridge_server.TOKEN_ENV: "t" * 16}):
+            try:
+                code = debloat_engine.main(["--bridge", *argv]) if engine else bridge_server.main()
+            except SystemExit as stop:
+                code = stop.code
+        return code, ports, lines
+
+    def test_port_outside_1_to_65535_is_refused_with_a_message_that_says_so(self):
+        for engine in (False, True):
+            for port in ("70000", "65536", "0", "-5"):
+                self.assertEqual(self.command_line(engine, "--port", port),
+                                 (f"[bridge] refusing to start: port {port} is outside 1 to 65535", [], []), (engine, port))
+            for port in (1, 65535):
+                code, ports, _lines = self.command_line(engine, "--port", str(port))
+                self.assertEqual((code, ports), (0, [port]), engine)
+
+    def test_bridge_on_another_port_says_that_the_web_app_cannot_reach_it(self):
+        # The lines above the note stay: no other place shows a token that the bridge made, and a direct caller needs it.
+        open_this = ["Open this URL to connect (it carries this session's token, so do not share it):",
+                     f"  https://debloater.rovoxia.com/app?bridge=1#token={'t' * 16}"]
+        note = ("The web app at debloater.rovoxia.com connects only to port 53123, so a page opened from its address "
+                "cannot reach this bridge.")
+        for engine in (False, True):
+            code, ports, lines = self.command_line(engine, "--port", "6000")
+            self.assertEqual((code, ports), (0, [6000]), engine)
+            self.assertIn("http://127.0.0.1:6000", lines[0])
+            self.assertEqual(lines[1:-1], [*open_this, note], engine)
+            code, ports, lines = self.command_line(engine)  # the port that the web app knows
+            self.assertEqual((code, ports), (0, [bridge_server.DEFAULT_PORT]), engine)
+            self.assertEqual(lines[1:-1], open_this, engine)
 
 
 class TestMdnsParsing(unittest.TestCase):
@@ -751,7 +808,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                         mock.patch.multiple(bridge_server, **FAST)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.server = bridge_server.ThreadingHTTPServer(("127.0.0.1", 0), bridge_server.BridgeHandler)
+        self.server = bridge_server.ReusableThreadingHTTPServer(("127.0.0.1", 0), bridge_server.BridgeHandler)
         self.port = self.server.server_address[1]
         # A short poll interval: shutdown() in tearDown returns within one interval.
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01},
@@ -887,6 +944,50 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 400)
             self.assertEqual(ctx.exception.headers.get("Access-Control-Allow-Origin"), origin)
             self.assertEqual(ctx.exception.headers.get("Vary"), "Origin")
+
+    def _raw(self, method, headers, body=""):
+        """A request sent as text, and its whole answer: for a method, a Host or the bytes after the headers of a HEAD
+        answer, which urllib does not send or does not show. Returns (status, {header: value}, body)."""
+        lines = [f"{method} /devices HTTP/1.1", *headers, f"Content-Length: {len(body)}"]
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(("\r\n".join(lines) + "\r\n\r\n" + body).encode("ascii"))
+            answer = b""
+            while chunk := sock.recv(65536):
+                answer += chunk
+        head, _, rest = answer.decode("utf-8").partition("\r\n\r\n")
+        status_line, *fields = head.split("\r\n")
+        return int(status_line.split()[1]), dict(field.split(": ", 1) for field in fields), rest
+
+    def test_method_that_the_bridge_does_not_serve_passes_the_gate_and_gets_the_bridges_own_error(self):
+        """HEAD, PUT and every other method: Host, Origin and token are checked as for GET, and then the bridge says no itself."""
+        here = f"Host: 127.0.0.1:{self.port}"
+        token = f"{bridge_server.TOKEN_HEADER}: {bridge_server.BRIDGE_TOKEN}"
+        cases = ((["Host: evil.example", token], 403, "forbidden_host"),
+                 ([here, "Origin: https://evil.example", token], 403, "origin_not_allowed"),
+                 ([here], 401, "token_required"),
+                 ([here, token], 501, "not_implemented"))
+        for method in ("HEAD", "PUT", "DELETE", "PATCH", "TRACE", "BREW", "get"):
+            for headers, status, code in cases:
+                got, fields, body = self._raw(method, headers, body="" if method == "HEAD" else "{}")
+                self.assertEqual((got, fields["Content-Type"]), (status, "application/json"), (method, code))
+                self.assertNotIn("Access-Control-Allow-Origin", fields)
+                if method == "HEAD":  # its answer has headers only
+                    self.assertEqual(body, "", code)
+                else:
+                    data = json.loads(body)
+                    self.assertEqual((data["success"], data["code"]), (False, code), method)
+        self.assertEqual(self.adb.calls, [])
+
+    def test_body_of_a_method_that_the_bridge_does_not_serve_is_read_before_the_answer(self):
+        """Left unread, the body is still in the socket when the bridge closes it, and the client can get a reset in place of the answer."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(f"PUT /devices HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nContent-Length: 2\r\n\r\n".encode("ascii"))
+            sock.settimeout(0.2)
+            with self.assertRaises(TimeoutError):  # no answer while the body is on its way
+                sock.recv(1)
+            sock.settimeout(10)
+            sock.sendall(b"{}")
+            self.assertIn(b" 401 ", sock.recv(65536))  # no token: the checks come after the body
 
     def test_url_encoded_serial_decoded(self):
         """A Wi-Fi serial sent as ip%3Aport reaches adb as ip:port, and each field holds the phone's answer for its own property."""
@@ -1342,7 +1443,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
 
         def pm(args):
             if args[1] == "getprop":
-                return 0, "Pixel 8\n", ""
+                return 0, {"ro.product.model": "Pixel 8", "ro.serialno": "HW1"}.get(args[2], "") + "\n", ""
             rc, out, err = phone(args)
             # com.sys.two is disabled already: it is in no list of the enabled packages. Asked for by name, as each of the
             # two packages that a list lacks is, the phone then lists nothing, and that is an answer.
@@ -1357,16 +1458,19 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
         self.assertRegex(stamps["timestamp"], r"^\d{8}_\d{6}$")
         self.assertEqual(path.name, f"snapshot_Pixel_8_{stamps['timestamp']}.json")
         # Byte for byte: the CLI's --restore and every release before this one read the file. It names no user: the bridge acts on user 0.
-        self.assertEqual(text, json.dumps({**stamps, "device": {"serial": "S1", "model": "Pixel 8"}, "action": "disable", "package_count": 3, "packages": [
+        # The hardware serial tells the CLI's --restore that the snapshot is this phone's, also when adb calls the phone by another name then.
+        device = {"serial": "S1", "model": "Pixel 8", "hardware_serial": "HW1"}
+        self.assertEqual(text, json.dumps({**stamps, "device": device, "action": "disable", "package_count": 3, "packages": [
             {"name": "com.sys.one", "enabled": True, "installed_user0": True, "tier": 0, "reason": "", "source": ""},
             {"name": "com.sys.two", "enabled": False, "installed_user0": True, "tier": 0, "reason": "", "source": ""},
             {"name": "com.gone.app", "enabled": False, "installed_user0": False, "tier": 0, "reason": "", "source": ""},
         ]}, indent=2))
-        self.adb.answers["shell"] = lambda args: (0, "\n", "") if args[1] == "getprop" else phone(args)  # a phone that names no model
-        with tempfile.TemporaryDirectory() as tmp:
-            self._apply("disable", ["com.sys.one"], tmp)
-            # The model that the CLI gives such a phone: its bare --restore finds the snapshot by it.
-            self.assertEqual(json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"]["model"], "unknown")
+        for nothing in ("", "unknown"):  # a phone that names no model and no serial number
+            self.adb.answers["shell"] = lambda args, nothing=nothing: (0, f"{nothing}\n", "") if args[1] == "getprop" else phone(args)
+            with tempfile.TemporaryDirectory() as tmp:
+                self._apply("disable", ["com.sys.one"], tmp)
+                # The model that the CLI gives such a phone, and no hardware serial: adb's serial then says whose snapshot it is.
+                self.assertEqual(json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"], {"serial": "S1", "model": "unknown"})
 
     def test_package_list_without_a_package_is_a_failed_snapshot(self):
         """Read as "nothing is installed" or "nothing is enabled", such an answer would record every package as absent or disabled."""
@@ -2376,6 +2480,14 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             self.assertTrue(server.daemon_threads)
         finally:
             server.server_close()
+
+    def test_server_is_made_without_a_question_to_the_resolver(self):
+        """http.server asks the system resolver for the name of its address at every bind, and the bridge reads no such name."""
+        with mock.patch.object(socket, "getfqdn") as getfqdn:
+            server = bridge_server.ReusableThreadingHTTPServer(("127.0.0.1", 0), bridge_server.BridgeHandler)
+            server.server_close()
+        getfqdn.assert_not_called()
+        self.assertEqual((server.server_name, server.server_port), server.server_address)
 
 
 if __name__ == "__main__":

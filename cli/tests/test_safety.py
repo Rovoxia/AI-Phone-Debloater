@@ -360,6 +360,23 @@ class TestWriteSnapshot(unittest.TestCase):
         with self.assertRaises(OSError):
             safety.write_snapshot(self.folder, {"model": "P"}, "disable", ["com.a"], ["com.a"], ["com.a"])
 
+    def test_write_that_fails_leaves_no_file_and_its_own_error_is_the_one_raised(self):
+        # Left where it is, the temporary file of every failed write would stay in the folder, empty or cut short.
+        full = OSError(28, "No space left on device")
+        for failing in (patch.object(safety.json, "dump", side_effect=full), patch.object(safety.os, "replace", side_effect=full)):
+            with failing, self.assertRaises(OSError) as ctx:
+                safety.write_snapshot(self.folder, {"model": "P"}, "disable", ["com.a"], ["com.a"], ["com.a"])
+            self.assertIs(ctx.exception, full)
+            self.assertEqual(list(self.folder.iterdir()), [])
+        with self.assertRaises(TypeError):  # a value that JSON cannot hold: the file is cut short where it stands
+            safety.write_snapshot(self.folder, {"model": "P", "serial": {"a set"}}, "disable", ["com.a"], ["com.a"], ["com.a"])
+        self.assertEqual(list(self.folder.iterdir()), [])
+        # The file that could not be removed either does not hide why the write failed.
+        with patch.object(safety.json, "dump", side_effect=full), patch.object(Path, "unlink", side_effect=PermissionError(13, "Permission denied")), \
+                self.assertRaises(OSError) as ctx:
+            safety.write_snapshot(self.folder, {"model": "P"}, "disable", ["com.a"], ["com.a"], ["com.a"])
+        self.assertIs(ctx.exception, full)
+
     def test_safe_filename(self):
         """Verify filename sanitization prevents problematic characters."""
         self.assertEqual(safety.safe_filename("Pixel_7"), "Pixel_7")

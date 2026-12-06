@@ -224,7 +224,14 @@ def write_snapshot(folder: Path, device: dict[str, Any], action: str, names: Seq
     snapshot = {"created_at": datetime.now().isoformat(), "timestamp": ts, "device": device, **({} if user is None else {"user": user}),
                 "action": action, "package_count": len(entries), "packages": entries}
     tmp = path.with_suffix(".json.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(snapshot, fh, indent=2)
-    os.replace(tmp, path)
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(snapshot, fh, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:  # what was begun is no snapshot; the caller gets the error of the write, also when the file cannot be removed
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return path

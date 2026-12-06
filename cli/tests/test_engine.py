@@ -309,20 +309,21 @@ class TestSnapshots(EngineTestCase):
         device = {"manufacturer": "G" + escape, "model": "Pixel" + escape, "serial": "X" + escape}
         self.write_snapshot("snapshot_Pixel_2.json", "2026-01-02T00:00:00" + escape, device=device, user="0" + escape, action="disable" + escape,
                             package_count="1" + escape)
-        older = self.write_snapshot("snapshot_Pixel_1.json", "2026-01-01T00:00:00", device=device)
+        older = self.write_snapshot("snapshot_Pixel_1.json", "2026-01-01T00:00:00", device={**device, "hardware_serial": "H" + escape})
         engine = self.make_engine(dry_run=True, quiet=False)
-        with patch.object(eng, "BACKUPS_DIR", self.backups), patch("builtins.input", side_effect=["", "q"]), patch("sys.stdout", io.StringIO()) as out:
+        with patch.object(eng, "BACKUPS_DIR", self.backups), patch("builtins.input", side_effect=["1", "q"]), patch("sys.stdout", io.StringIO()) as out:
             self.assertEqual(eng.main(["--list-snapshots"]), 0)
             engine._menu_list_backups()
-            engine._interactive_restore()  # lists the snapshots; Enter takes the newest one, "q" leaves its checklist
-            engine.restore(older)  # warns that the snapshot was taken on another phone
+            engine._interactive_restore()  # lists the snapshots; "1" takes the newest one, "q" leaves its checklist
+            engine.restore(older)  # says which phone the snapshot was taken on
         text = out.getvalue()
         for character in "\x1b\r\x07":
             self.assertNotIn(character, text)
         self.assertIn(f"2026-01-02T00:00:00{shown} | G{shown} Pixel{shown} (X{shown}) | user 0{shown} | disable{shown} | 1{shown} package(s)", text)
         self.assertIn(f"  snapshot_Pixel_2.json (1{shown} pkgs, 2026-01-02T00:00:00{shown})", text)  # menu option 7
-        self.assertIn(f"  [1] snapshot_Pixel_2.json — G{shown} Pixel{shown} (1{shown} pkgs, 2026-01-02T00:00:00{shown})", text)  # menu option 8
-        self.assertIn(f"Snapshot was taken on G{shown} Pixel{shown} (X{shown}), restoring to TestPhone (SERIAL1).", text)
+        self.assertIn(f"  [1] snapshot_Pixel_2.json — G{shown} Pixel{shown}, serial X{shown} (1{shown} pkgs, 2026-01-02T00:00:00{shown})\n", text)  # menu option 8
+        self.assertIn(f"  [2] snapshot_Pixel_1.json — G{shown} Pixel{shown}, serial H{shown} (1 pkgs, 2026-01-01T00:00:00)\n", text)
+        self.assertIn(f"This snapshot was taken on G{shown} Pixel{shown} (serial H{shown}). The connected phone is TestPhone (serial SERIAL1).", text)
         # The path line as well: the name of a file can hold such characters where the file system lets it.
         row = {"path": "/b/snapshot_\x1b[2J.json", "created_at": None, "device": {}, "user": 0, "action": None, "package_count": None}
         with patch.object(eng, "BACKUPS_DIR", self.backups), patch.object(eng.SnapshotManager, "list_backups", return_value=[row]), \
@@ -371,6 +372,250 @@ class TestSnapshots(EngineTestCase):
         # A plan without scan data has the three rule fields too.
         entry = json.loads(Path(engine.execute_plan([BLOAT])["snapshot"]).read_text(encoding="utf-8"))["packages"]
         self.assertEqual(entry, [{"name": BLOAT, "enabled": True, "installed_user0": True, "tier": 0, "reason": "", "source": ""}])
+
+
+class TestSnapshotOfAnotherPhone(EngineTestCase):
+    """One computer, the snapshots of several phones: a restore takes the snapshot of another phone only after a yes.
+    The phone of these tests is a TestPhone that adb calls SERIAL1."""
+
+    QUESTION = "Restore it to this phone? [y/N]: "
+    NO_DEFAULT = "\nSelect backup number (Enter to cancel; none is known to be this phone's): "
+    NO_TERMINAL = "This snapshot may be another phone's, and there is no terminal to ask at. Nothing was changed. Pass --yes to restore it to this phone."
+
+    def snapshot(self, day, **device):
+        """A snapshot of one package, taken on that day of January 2026. `device` changes its device block: without it the
+        block is this phone's, as a release that knew no hardware serial wrote it."""
+        self.backups.mkdir(exist_ok=True)
+        path = self.backups / f"snapshot_TestPhone_202601{day:02}_000000.json"
+        write_json(path, {"created_at": f"2026-01-{day:02}T00:00:00", "device": {"manufacturer": "Test", "model": "TestPhone", "serial": "SERIAL1", **device},
+                          "package_count": 1, "packages": [{"name": BLOAT, "enabled": True, "installed_user0": True}]})
+        return str(path)
+
+    def restore(self, *argv, typed=(), terminal=True, **phone):
+        """A --restore command line. `typed` is what the user answers, `phone` what is known of the phone besides the above.
+        Returns the exit code, the report file of the run, what the run printed and what it asked."""
+        engine = self.make_engine(quiet=False, dry_run="--dry-run" in argv)
+        engine._confirmed = "--yes" in argv
+        vars(engine.device).update(phone)
+        self.commands.clear()
+        with patch("builtins.input", side_effect=[*typed, AssertionError("a question more than the test answers")]) as asked, \
+                patch("sys.stdout", io.StringIO()) as out, patch.object(eng.DebloatEngine, "_tty", return_value=terminal):
+            code = self.main("--restore", *argv, "--report-json", str(self.tmp / "run.json"), engine=engine)
+        run = json.loads((self.tmp / "run.json").read_text(encoding="utf-8"))
+        return code, run, out.getvalue(), [call.args[0] for call in asked.call_args_list]
+
+    @staticmethod
+    def taken_on(phone, here="TestPhone (serial SERIAL1)"):
+        return f"  [WARN] This snapshot was taken on {phone}. The connected phone is {here}.\n"
+
+    def test_bare_restore_takes_only_a_snapshot_of_this_phone(self):
+        # Two phones of one model: the snapshot of the other one would switch on what the owner of this one had switched off.
+        self.snapshot(2, serial="PHONE_A")
+        code, run, _out, asked = self.restore()
+        self.assertEqual((code, run["error"], asked, self.mutating()),
+                         (1, "No backup snapshot found for this device (SERIAL1). Run --list-snapshots and pass one to --restore.", [], []))
+        mine = self.snapshot(1)  # older, and written by a release that knew no hardware serial: adb's serial says whose it is
+        code, run, out, asked = self.restore()
+        self.assertEqual((code, run["report"]["snapshot"], run["report"]["restored"], asked), (0, mine, [BLOAT], []))
+        self.assertNotIn("This snapshot was taken on", out)
+        self.assertIn("this phone's newest snapshot if omitted", " ".join(eng.build_parser().format_help().split()))  # --help says whose
+
+    def test_named_snapshot_of_another_phone_is_restored_only_after_a_yes(self):
+        # The same model or another one, and a file that does not say which phone it is from.
+        cases = (({"serial": "PHONE_A"}, "Test TestPhone (serial PHONE_A)"), ({"serial": "PHONE_A", "model": "OtherPhone", "manufacturer": "Other"},
+                 "Other OtherPhone (serial PHONE_A)"), ({"serial": None, "model": None, "manufacturer": None}, "? ? (serial ?)"))
+        for device, phone in cases:
+            path = self.snapshot(2, **device)
+            for answer in ("", "n", "yes please"):  # Enter is a no
+                code, run, out, asked = self.restore(path, typed=[answer])
+                self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []), (device, answer))
+                self.assertEqual((run["report"]["cancelled"], run["report"]["restored"], run["error"]), (True, [], None))
+                self.assertIn(self.taken_on(phone) + "  [WARN] Cancelled; nothing restored.\n", out)  # which phone, before the question
+            code, run, out, asked = self.restore(path, typed=["y"])
+            self.assertEqual((code, asked, run["report"]["restored"]), (0, [self.QUESTION], [BLOAT]), device)
+            self.assertEqual(self.mutating(), [f"shell pm enable --user 0 {BLOAT}"])
+            # With --package the snapshot is still another phone's.
+            code, _run, _out, asked = self.restore(path, "--package", BLOAT, typed=["n"])
+            self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []), device)
+
+    def test_yes_flag_restores_it_and_still_says_which_phone_it_is_from(self):
+        path = self.snapshot(2, serial="PHONE_A")
+        for terminal in (True, False):
+            code, run, out, asked = self.restore(path, "--yes", terminal=terminal)
+            self.assertEqual((code, asked, run["report"]["restored"]), (0, [], [BLOAT]))
+            self.assertIn(self.taken_on("Test TestPhone (serial PHONE_A)"), out)
+
+    def test_without_a_terminal_it_stops_with_an_error_that_names_the_yes_flag(self):
+        path = self.snapshot(2, serial="PHONE_A")
+        code, run, out, asked = self.restore(path, terminal=False)
+        self.assertEqual((code, asked, self.mutating(), run["report"]["restored"]), (1, [], [], []))
+        self.assertEqual(run["error"], self.NO_TERMINAL)
+        self.assertIn(self.taken_on("Test TestPhone (serial PHONE_A)"), out)
+        # --help names this case where it says what --yes is required for.
+        self.assertIn("and for --restore SNAPSHOT when the snapshot is not known to be this phone's)", " ".join(eng.build_parser().format_help().split()))
+        # A snapshot of this phone needs neither a terminal nor the flag, as before.
+        code, run, _out, asked = self.restore(self.snapshot(1), terminal=False)
+        self.assertEqual((code, asked, run["report"]["restored"]), (0, [], [BLOAT]))
+
+    def test_dry_run_asks_nothing_and_changes_nothing(self):
+        path = self.snapshot(2, serial="PHONE_A")
+        for terminal in (True, False):
+            code, run, out, asked = self.restore(path, "--dry-run", terminal=terminal)
+            self.assertEqual((code, asked, run["report"]["planned"], self.mutating()), (0, [], [BLOAT], []))
+            self.assertIn(self.taken_on("Test TestPhone (serial PHONE_A)"), out)
+            self.assertIn(f"[DRY-RUN] Would restore {BLOAT}", out)
+
+    def test_hardware_serial_says_whose_snapshot_it_is_whatever_adb_calls_the_phone(self):
+        # Taken on a cable, restored over Wi-Fi: adb's serial is now an address, the hardware serial is the same.
+        wifi = {"serial": "192.168.1.5:5555", "hardware_serial": "HW1"}
+        mine = self.snapshot(1, serial="HW1", hardware_serial="HW1")
+        other = self.snapshot(2, serial="192.168.1.5:5555", hardware_serial="HW2")  # a phone of that model which had this address before
+        code, run, out, asked = self.restore(**wifi)
+        self.assertEqual((code, run["report"]["snapshot"], run["report"]["restored"], asked), (0, mine, [BLOAT], []))
+        self.assertNotIn("This snapshot was taken on", out)
+        # Named, the other one is asked about, with the two hardware serials: the address is the same on both sides.
+        code, _run, out, asked = self.restore(other, typed=["n"], **wifi)
+        self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []))
+        self.assertIn(self.taken_on("Test TestPhone (serial HW2)", "TestPhone (serial HW1)"), out)
+        # A snapshot that has a hardware serial is not this phone's because adb's serial is the same. A phone whose
+        # hardware serial is not known is shown by adb's serial.
+        code, _run, out, asked = self.restore(other, typed=["n"], serial="192.168.1.5:5555")
+        self.assertEqual((code, asked), (1, [self.QUESTION]))
+        self.assertIn(self.taken_on("Test TestPhone (serial HW2)", "TestPhone (serial 192.168.1.5:5555)"), out)
+        # A snapshot without one, taken on a cable: over Wi-Fi adb's serial differs, and the same model proves nothing.
+        old = self.snapshot(3, serial="HW1")
+        code, run, _out, asked = self.restore(**wifi)
+        self.assertEqual((run["report"]["snapshot"], asked), (mine, []))
+        code, _run, out, asked = self.restore(old, typed=["n"], **wifi)
+        self.assertEqual((code, asked), (1, [self.QUESTION]))
+        # It is this phone's snapshot, which nothing in the file shows: the two lines say what is known and call it no other phone.
+        self.assertIn(self.taken_on("Test TestPhone (serial HW1)", "TestPhone (serial 192.168.1.5:5555)"), out)
+        self.assertEqual(self.restore(old, terminal=False, **wifi)[1]["error"], self.NO_TERMINAL)
+
+    def test_serial_of_this_phone_with_another_model_is_not_this_phones_snapshot(self):
+        # Phones of two models can report one serial number (some makers give the same one to all of theirs), and a
+        # Wi-Fi address goes from one phone to the next.
+        cable, wifi = {}, {"serial": "192.168.1.5:5555", "hardware_serial": "0123456789ABCDEF"}
+        other = {"manufacturer": "Other", "model": "OtherPhone"}
+        # (this phone, what the device block of the snapshot says besides this phone's, the phone and the serial of the warning)
+        cases = ((wifi, {**other, "serial": "0123456789ABCDEF", "hardware_serial": "0123456789ABCDEF"}, "Other OtherPhone", "0123456789ABCDEF"),  # on a cable
+                 (wifi, {**other, "serial": "192.168.1.5:5555"}, "Other OtherPhone", "192.168.1.5:5555"),  # at this address, without a hardware serial
+                 (cable, other, "Other OtherPhone", "SERIAL1"),
+                 (cable, {"model": None}, "Test ?", "SERIAL1"))  # a file that names no model does not say that it is this phone's
+        for phone, device, taken_on, serial in cases:
+            path = self.snapshot(2, **device)
+            code, run, _out, asked = self.restore(**phone)
+            self.assertEqual((code, asked, self.mutating()), (1, [], []), device)
+            self.assertEqual(run["error"], f"No backup snapshot found for this device ({phone.get('serial', 'SERIAL1')}). "
+                                           "Run --list-snapshots and pass one to --restore.")
+            code, _run, out, asked = self.restore(path, typed=["n"], **phone)
+            self.assertEqual((code, asked, self.mutating()), (1, [self.QUESTION], []), device)
+            self.assertIn(self.taken_on(f"{taken_on} (serial {serial})", f"TestPhone (serial {serial})"), out)
+        # In the menu it has no mark, and Enter does not take it.
+        restored, out, asked = self.menu_restore("")
+        self.assertEqual((restored, asked), (None, [self.NO_DEFAULT]))
+        self.assertIn("  [1] snapshot_TestPhone_20260102_000000.json — Test ?, serial SERIAL1 (1 pkgs, 2026-01-02T00:00:00)\n", out)
+
+    def menu_restore(self, *typed):
+        """Menu option 8 with these answers. Returns the snapshot it restored from (None when it restored nothing), what
+        it printed and what it asked."""
+        engine = self.make_engine()
+        engine._confirmed = False  # the menu runs without --yes
+        self.commands.clear()
+        with patch("builtins.input", side_effect=[*typed, AssertionError("a question more than the test answers")]) as asked, \
+                patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", out), patch.object(eng.DebloatEngine, "_tty", return_value=True):
+            engine._interactive_restore()
+        restored = engine.report["snapshot"] if self.mutating() else None
+        return restored, out.getvalue(), [call.args[0] for call in asked.call_args_list]
+
+    def test_menu_marks_the_snapshots_of_this_phone_and_enter_takes_the_newest_of_them(self):
+        other = self.snapshot(4, serial="PHONE_A")
+        mine = self.snapshot(2)
+        self.snapshot(1, serial="192.168.1.5:5555", hardware_serial="HW9")
+        default = "\nSelect backup number, or press Enter for this phone's newest one that lists a package: "
+        restored, out, asked = self.menu_restore("", "")  # Enter for the snapshot, Enter in its checklist: the whole snapshot
+        self.assertEqual((restored, asked[0]), (mine, default))
+        self.assertNotIn(self.QUESTION, asked)
+        self.assertIn("\nAvailable Backup Snapshots:\n"
+                      "  [1] snapshot_TestPhone_20260104_000000.json — Test TestPhone, serial PHONE_A (1 pkgs, 2026-01-04T00:00:00)\n"
+                      "  [2] snapshot_TestPhone_20260102_000000.json — Test TestPhone, serial SERIAL1 (1 pkgs, 2026-01-02T00:00:00) [this phone]\n"
+                      "  [3] snapshot_TestPhone_20260101_000000.json — Test TestPhone, serial HW9 (1 pkgs, 2026-01-01T00:00:00)\n", out)
+        # Another phone's snapshot is taken by its number only, and the restore asks before it changes anything.
+        restored, out, asked = self.menu_restore("1", "", "n")
+        self.assertEqual((restored, asked[-1]), (None, self.QUESTION))
+        self.assertIn(self.taken_on("Test TestPhone (serial PHONE_A)") + "  [WARN] Cancelled; nothing restored.\n", out)
+        self.assertEqual(self.menu_restore("1", "", "y")[0], other)
+
+    def test_menu_offers_no_default_when_this_phone_has_no_snapshot(self):
+        self.snapshot(4, serial="PHONE_A")
+        restored, out, asked = self.menu_restore("")
+        self.assertEqual((restored, asked), (None, [self.NO_DEFAULT]))
+        self.assertNotIn("[this phone]", out)
+        self.assertIn("  [WARN] Cancelled; nothing restored.\n", out)
+
+
+class TestBackupsFolder(EngineTestCase):
+    """A backups folder that cannot be made: a file stands where the folder above it would be."""
+
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "file").write_text("", encoding="utf-8")
+        self.backups = self.tmp / "file" / "backups"
+        try:
+            self.backups.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:  # the reason in this computer's own words ("Not a directory" on Linux), from the call that the tool makes
+            self.refused = (f"The folder {self.backups} cannot be used: {exc.strerror}. The tool writes its snapshots and its exports there. "
+                            "Nothing was changed.")
+
+    def error(self, *argv, engine=None):
+        """The error that ends a run, as its report file has it; None for a run that ends well."""
+        report = self.tmp / "run.json"
+        code = self.main(*argv, "--report-json", str(report), engine=engine)
+        run = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(code, 1 if run["error"] else 0, argv)
+        return run["error"]
+
+    def test_run_that_writes_nothing_there_does_not_need_the_folder(self):
+        # None of these writes there. A tool that made the folder at every start would end each of them with a bare
+        # "[Errno 20] Not a directory: .../backups".
+        runs = (("--scan",), ("--tier", "1", "--dry-run"), ("--diagnostics",), ("--restore", "--package", BLOAT),
+                ("--scan", "--export-ai", str(self.tmp / "profile.md"), "--export-json", str(self.tmp / "scan.json")))
+        for argv in runs:
+            self.assertIsNone(self.error(*argv), argv)
+        with patch.object(eng, "BACKUPS_DIR", self.backups), patch("builtins.print") as printed:
+            self.assertEqual(eng.main(["--list-snapshots"]), 0)
+        printed.assert_called_once_with("No backup snapshots found.")
+        engine = self.make_engine()
+        with patch("builtins.input", side_effect=["0"]), patch("sys.stdout", io.StringIO()):
+            engine.interactive()  # the menu opens
+        # A change without a snapshot (--no-backup) writes nothing there either.
+        self.commands.clear()
+        self.assertIsNone(self.error("--tier", "1", "--no-backup"))
+        self.assertEqual(self.mutating(), [f"shell pm disable-user --user 0 {BLOAT}"])
+
+    def test_change_stops_before_the_question_and_says_which_folder_it_needs(self):
+        for argv in (("--tier", "1"), ("--package", BLOAT, "--action", "uninstall")):
+            engine = self.make_engine()
+            engine._confirmed = False  # no --yes: the question would come before the snapshot
+            with patch("builtins.input", side_effect=AssertionError("asked for a yes to a plan that cannot start")), patch("sys.stdout", io.StringIO()):
+                self.assertEqual(self.error(*argv, engine=engine), self.refused, argv)
+        self.assertEqual(self.mutating(), [])
+
+    def test_export_without_a_path_needs_the_folder_and_is_refused_before_the_phone_is_changed(self):
+        # The file would go to that folder. With --no-backup the run would change the phone first and fail at the export.
+        for flag in ("--export-ai", "--export-json", "--export-csv"):
+            for argv in (("--scan",), ("--tier", "1", "--no-backup")):
+                self.assertEqual(self.error(*argv, flag), self.refused, (flag, argv))
+        self.assertEqual(self.commands, [])
+
+    def test_folder_that_is_there_but_cannot_be_written_stops_a_change_too(self):
+        self.backups = self.tmp / "backups"
+        engine = self.make_engine()
+        with patch.object(eng.os, "access", return_value=False), self.assertRaises(eng.DebloatError) as ctx:
+            engine.debloat_tier(1)
+        self.assertEqual(str(ctx.exception), f"The folder {self.backups} cannot be used: it cannot be written to. "
+                                             "The tool writes its snapshots and its exports there. Nothing was changed.")
+        self.assertEqual(self.mutating(), [])
 
 
 class TestScanExportIsNoSnapshot(EngineTestCase):
@@ -445,6 +690,50 @@ class TestBridgeFlag(unittest.TestCase):
     def test_allow_origin_requires_bridge(self):
         with self.assertRaises(SystemExit), patch("sys.stderr"):
             eng.main(["--allow-origin", "http://localhost:4321", "--scan"])
+
+
+class TestFlagsThatRunAlone(EngineTestCase):
+    """--bridge, --diagnostics and --list-snapshots end the run themselves. Another action on the same command line would never
+    start, and the run would still end with exit code 0: a script would take that action for done."""
+
+    def setUp(self):
+        super().setUp()
+        self.bridge = MagicMock()  # stands in for the bridge module: no command line of these tests starts a bridge
+        for p in (patch.dict(sys.modules, {"bridge_server": self.bridge}), patch.object(eng, "BACKUPS_DIR", self.backups)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_another_action_next_to_one_of_them_is_refused(self):
+        names = self.tmp / "names.txt"
+        names.write_text(f"{BLOAT}\n", encoding="utf-8")
+        actions = {"--scan": (), "--tier": ("1",), "--package": (BLOAT,), "--packages-from": (str(names),), "--pick": (), "--restore": (),
+                   "--export-json": (), "--export-csv": (), "--export-ai": (), "--qr-pair": (), "--switch-transport": ("usb",)}
+        for alone in ("--bridge", "--diagnostics", "--list-snapshots"):
+            for flag, value in actions.items():
+                for argv in ((alone, flag, *value), (flag, *value, alone)):  # in either order
+                    self.assertIn(f"error: {alone} cannot be combined with {flag}\n", self.usage_error(*argv))
+        self.assertIn("error: --bridge cannot be combined with --tier\n", self.usage_error("--bridge", "--tier", "1", "--action", "uninstall", "--yes"))
+        self.assertIn("error: --list-snapshots cannot be combined with --restore\n", self.usage_error("--list-snapshots", "--restore", "snap.json"))
+        # Two of the three: the one that would have run is named first.
+        for argv, said in ((("--diagnostics", "--bridge"), "--bridge cannot be combined with --diagnostics"),
+                           (("--list-snapshots", "--bridge"), "--bridge cannot be combined with --list-snapshots"),
+                           (("--diagnostics", "--list-snapshots"), "--list-snapshots cannot be combined with --diagnostics")):
+            self.assertIn(f"error: {said}\n", self.usage_error(*argv))
+        self.bridge.start_bridge.assert_not_called()
+
+    def test_flags_that_work_next_to_them_are_not_refused(self):
+        # Those that change what a run prints or where its report goes, and the two that are the bridge's own.
+        report = self.tmp / "run.json"
+        output = ("--quiet", "--verbose", "--report-json", str(report))
+        with patch("builtins.print") as printed:
+            self.assertEqual(self.main("--list-snapshots", *output), 0)
+        printed.assert_called_once_with("No backup snapshots found.")
+        engine = self.make_engine()
+        self.assertEqual(self.main("--diagnostics", *output, "--serial", "SERIAL1", engine=engine), 0)
+        engine.connection_ui.handle_diagnostics_flow.assert_called_once_with()
+        self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["exit_code"], 0)
+        self.assertEqual(self.main("--bridge", "--port", "5", "--allow-origin", "http://localhost:4321", "--quiet", "--verbose"), 0)
+        self.bridge.start_bridge.assert_called_once_with(port=5, allow_origins=["http://localhost:4321"], adb_path=str(self.adb_file))
 
 
 class TestGuards(EngineTestCase):
@@ -549,7 +838,7 @@ class TestGuards(EngineTestCase):
                                                      "Nothing was changed.")
                 self.assertNotIn("Target Packages", out.getvalue())  # the run ends before the plan is shown
         self.assertEqual(self.mutating(), [])
-        self.assertEqual(list(self.backups.iterdir()), [])  # and before a snapshot is written
+        self.assertEqual(list(self.backups.glob("*")), [])  # and before a snapshot is written
         # A plan without a package asks nothing, so the missing answer does not turn "nothing to do" into an error.
         self.pm_lists["-e"] = (NORULE, CRITICAL)  # BLOAT is installed but disabled
         self.commands.clear()
@@ -835,6 +1124,39 @@ class TestPhoneIdentity(EngineTestCase):
                       "  [ERR] Stopped: The phone is no longer reachable (Device validation failed: Target device SERIAL1 was disconnected from ADB.). "
                       "0 package(s) were not attempted.\n", seen.getvalue())
 
+    def restore_newest(self):
+        """A bare --restore on a new engine. Nobody is there to answer a question."""
+        self.commands.clear()
+        with patch("builtins.input", side_effect=AssertionError("a question was asked")):
+            return self.make_engine().restore()
+
+    def test_snapshot_holds_the_hardware_serial_and_a_restore_over_wifi_finds_it_by_that(self):
+        self.phone["ro.serialno"] = "HW1"
+        taken = self.debloat()["snapshot"]  # on a cable
+        device = json.loads(Path(taken).read_text(encoding="utf-8"))["device"]
+        self.assertEqual((device["serial"], device["hardware_serial"], list(device)[-1]), ("SERIAL1", "HW1", "hardware_serial"))
+        self.serial = "192.168.1.5:5555"  # the same phone over Wi-Fi: adb calls it by its address
+        report = self.restore_newest()
+        self.assertEqual((report["snapshot"], report["restored"]), (taken, [BLOAT]))
+        self.assertEqual(self.mutating(), [f"-s 192.168.1.5:5555 shell pm enable --user 0 {BLOAT}"])
+        self.phone["ro.serialno"] = "HW2"  # another phone of that model which got the address
+        with self.assertRaises(eng.DebloatError) as ctx:
+            self.restore_newest()
+        self.assertEqual(str(ctx.exception), "No backup snapshot found for this device (192.168.1.5:5555). Run --list-snapshots and pass one to --restore.")
+        self.assertEqual(self.mutating(), [])
+
+    def test_phone_without_a_serial_number_gets_no_hardware_serial_in_its_snapshot(self):
+        # Over Wi-Fi the connection layer knows such a phone by maker, model and build, and a second phone of that model
+        # has the same three. Written as a hardware serial, they would make its snapshot the other phone's too.
+        self.serial, self.phone["ro.serialno"] = "192.168.1.5:5555", ""
+        taken = self.debloat()["snapshot"]
+        self.assertEqual(list(json.loads(Path(taken).read_text(encoding="utf-8"))["device"]),
+                         ["serial", "state", "manufacturer", "model", "release", "security_patch", "build_id", "architecture", "sdk_int"])
+        self.assertEqual(self.restore_newest()["snapshot"], taken)  # adb's serial says whose it is
+        self.serial = "192.168.1.6:5555"
+        with self.assertRaises(eng.DebloatError):
+            self.restore_newest()
+
 
 class TestCategory(EngineTestCase):
     def test_category_limits_tier_runs_and_the_scan_listing(self):
@@ -1084,6 +1406,7 @@ class TestRestoreFlags(EngineTestCase):
         engine = self.make_engine(dry_run=True)
         self.assertEqual(engine.restore(self.snapshot([{"name": NORULE}], device="a phone"))["planned"], [NORULE])
         # In the backups folder such a file used to stop "--restore" for every snapshot beside it.
+        self.backups.mkdir()
         shutil.copy(self.tmp / "snap.json", self.backups / "snapshot_damaged_1.json")
         shutil.copy(self.snapshot([{"name": BLOAT}]), self.backups / "snapshot_TestPhone_1.json")
         self.assertEqual(engine.restore()["planned"], [BLOAT])
@@ -1236,6 +1559,28 @@ class TestRunFiles(EngineTestCase):
         access.assert_called_once_with(path, os.W_OK)
         self.assertEqual(self.commands, [])
 
+    def test_export_path_that_cannot_be_used_stops_the_run_before_the_phone_is_changed(self):
+        # Found out after the run, the packages would be disabled first and the run would then end with "Cannot write export".
+        (self.tmp / "file").write_text("", encoding="utf-8")
+        report = self.tmp / "run.json"
+        for flag in ("--export-ai", "--export-json", "--export-csv"):
+            for bad in (self.tmp / "file" / "out", self.tmp):  # its folder is a file, and a folder in the place of the file
+                self.assertEqual(self.main("--tier", "1", "--action", "disable", "--yes", flag, str(bad), "--report-json", str(report)), 1, flag)
+                self.assertEqual(self.commands, [], flag)  # the phone was neither asked nor changed
+                run = json.loads(report.read_text(encoding="utf-8"))  # the report of the run is written all the same
+                self.assertEqual((run["exit_code"], run["report"]), (1, None), flag)
+                self.assertRegex(run["error"], rf"^Cannot write {re.escape(str(bad))}: .")
+                report.unlink()
+            engine = self.make_engine()
+            with patch.object(eng.os, "access", return_value=False):  # a file, or a folder, that the user may not write
+                self.assertEqual(self.main("--tier", "1", "--yes", flag, str(self.tmp / "out"), engine=engine), 1, flag)
+            self.assertEqual(self.commands, [], flag)
+        # A path that can be used: its folder is made, and the file is written after the change.
+        paths = {flag: self.tmp / "made" / flag / "out" for flag in ("--export-ai", "--export-json", "--export-csv")}
+        self.assertEqual(self.main("--tier", "1", "--yes", *(part for flag, path in paths.items() for part in (flag, str(path)))), 0)
+        self.assertEqual(self.mutating(), [f"shell pm disable-user --user 0 {BLOAT}"])
+        self.assertEqual([path.is_file() for path in paths.values()], [True, True, True])
+
     def test_flag_with_an_empty_value_is_wrong_usage(self):
         # An unset shell variable. Read as "flag not given", the run would take another phone or write no file.
         for flag in ("--serial", "--adb-path", "--manufacturer", "--report-json", "--export-ai", "--export-json", "--export-csv"):
@@ -1357,7 +1702,7 @@ class TestRunFiles(EngineTestCase):
             self.assertEqual(str(ctx.exception), f"{names} holds no package names.")
         # It used to count as "no --packages-from": the whole tier was changed, the whole snapshot restored, or the menu opened.
         self.backups.mkdir()
-        write_json(self.backups / "snapshot_TestPhone_1.json", {"created_at": "2026-01-01T00:00:00", "device": {"serial": "SERIAL1"},
+        write_json(self.backups / "snapshot_TestPhone_1.json", {"created_at": "2026-01-01T00:00:00", "device": {"serial": "SERIAL1", "model": "TestPhone"},
                                                                  "packages": [{"name": BLOAT}]})
         with patch("builtins.input", side_effect=AssertionError("the menu opened")):
             for argv in (("--tier", "1", "--yes"), ("--restore",), ("--yes",)):
@@ -1658,7 +2003,7 @@ class TestPickFlows(EngineTestCase):
             with patch("builtins.input", side_effect=["1", "", "d"]), patch("sys.stdout", io.StringIO()):  # read by --pick only
                 self.assertEqual(self.main(*argv, "--no-backup"), 0, argv)
             self.assertEqual(self.mutating(), [f"shell pm disable-user --user 0 {BLOAT}"], argv)
-        self.assertEqual(list(self.backups.iterdir()), [])
+        self.assertFalse(self.backups.exists())  # not even the folder: only a run that writes there makes it
 
     def test_pick_with_a_tier_offers_that_tier_only(self):
         report, out, _err = self.run_with([], lambda: self.make_engine(quiet=False).pick_packages(tier=2))  # BLOAT is a Tier 1 package
@@ -1674,7 +2019,8 @@ class TestPickFlows(EngineTestCase):
     def test_restore_from_backup_passes_only_the_chosen_packages(self):
         engine = self.make_engine()
         snap = self.tmp / "snap.json"
-        engine.list_backups = MagicMock(return_value=[{"name": "snap.json", "path": str(snap), "device": {}, "package_count": 2, "created_at": ""}])
+        engine.list_backups = MagicMock(return_value=[{"name": "snap.json", "path": str(snap), "device": {"serial": "SERIAL1", "model": "TestPhone"},
+                                                       "package_count": 2, "created_at": ""}])
         engine.snapshot_mgr.load = MagicMock(return_value={"packages": [{"name": BLOAT, "tier": 1}, {"name": NORULE}, {"name": "bad name"}]})
         engine.restore = MagicMock()
         # Rows: 1 BLOAT (Tier 1), 2 NORULE (No rule). Both start selected; the invalid name gets no row.
@@ -1796,6 +2142,68 @@ class TestScanOutput(EngineTestCase):
         self.assertNotIn("Safety Tier Summary", self.scan(report="none")[1])
         with self.assertRaises(eng.DebloatError):
             self.make_engine().scan(report="everything")
+
+    LONG = "com.example.a.package.with.a.very.long.name.overlay"  # wider than the column of the ids
+    WORDY = "A description that no window holds on one line: it goes on, and on, and on, and then it says what the app does."
+
+    def listing(self, columns=0, app="Example Bloat"):
+        """The rows of a scan that lists every package, on a phone with a package of every kind: as a pipe or a file
+        gets them, or (columns) as a terminal that many columns wide does. `app` is the name in the rule of the first row."""
+        write_json(self.rules_dir / "universal-safe-to-remove.json", {"rules": [
+            {"package": BLOAT, "name": app, "tier": 1, "category": "adware", "description": "bloat"},
+            {"package": "com.example.noname", "tier": 1, "category": "adware", "description": "A rule without a name."},
+            {"package": self.LONG, "name": "Long Overlay", "tier": 2, "category": "bloatware", "description": self.WORDY, "breaks": "You lose it."}]})
+        installed = (*INSTALLED, "com.example.noname", self.LONG)
+        self.pm_lists = {"": installed, "-s": installed, "-e": tuple(name for name in installed if name != self.LONG)}
+        out = io.StringIO()
+        out.isatty = lambda: bool(columns)
+        # No spinner: on a terminal it writes from a thread of its own.
+        with patch("sys.stdout", out), patch.dict(os.environ, {"COLUMNS": str(columns or 100)}), patch.object(eng, "Progress"):
+            self.make_engine(quiet=False, verbose=True).scan()
+        return out.getvalue().split("Detailed Listing\n")[1].splitlines()
+
+    def test_rows_that_are_not_for_a_terminal_stay_as_scripts_know_them(self):
+        # Byte for byte: people and scripts read a scan from a pipe or a file. The whole text on one line, whatever its length.
+        self.assertEqual(self.listing(), [
+            "  Tier 1     com.example.bloat                             enabled      bloat",
+            "  Tier 1     com.example.noname                            enabled      A rule without a name.",
+            f"  Tier 2     com.example.a.package.with.a.very.long.name.overlay disabled     {self.WORDY}",
+            "  CRITICAL   com.example.critical                          enabled      core",
+            "  Unknown    com.example.norule                            enabled      not categorized"])
+
+    def test_terminal_row_that_is_wider_than_the_window_keeps_its_id_and_names_the_app_on_a_second_line(self):
+        self.assertEqual(self.listing(80), [
+            "  Tier 1     com.example.bloat                             enabled",
+            "             Example Bloat: bloat",
+            "  Tier 1     com.example.noname                            enabled",
+            "             A rule without a name.",
+            "  Tier 2     com.example.a.package.with.a.very.long.name.overlay disabled",
+            "             Long Overlay: A description that no window holds on one line: i...",
+            "  CRITICAL   com.example.critical                          enabled",
+            "             Core: core",
+            "  Unknown    com.example.norule                            enabled"])  # "Unknown" says that it has no rule
+        # A narrow window: the column of the ids narrows, so that the state stays beside a short id. No id is cut:
+        # the terminal breaks the line of a long one.
+        self.assertEqual(self.listing(40), [
+            "  Tier 1     com.example.bloat enabled",
+            "             Example Bloat: bloat",
+            "  Tier 1     com.example.noname enabled",
+            "             A rule without a name.",
+            "  Tier 2     com.example.a.package.with.a.very.long.name.overlay disabled",
+            "             Long Overlay: A descrip...",
+            "  CRITICAL   com.example.critical enabled",
+            "             Core: core",
+            "  Unknown    com.example.norule enabled"])
+        # A wide window: what fits stays on one line, with the app's name before the description.
+        self.assertEqual(self.listing(200), [
+            "  Tier 1     com.example.bloat                             enabled      Example Bloat: bloat",
+            "  Tier 1     com.example.noname                            enabled      A rule without a name.",
+            "  Tier 2     com.example.a.package.with.a.very.long.name.overlay disabled",
+            f"             Long Overlay: {self.WORDY}",
+            "  CRITICAL   com.example.critical                          enabled      Core: core",
+            "  Unknown    com.example.norule                            enabled      not categorized"])
+        # What a rule file says cannot drive the terminal.
+        self.assertEqual(self.listing(80, app="Example\x1b[2J Bloat")[1], "             Example?[2J Bloat: bloat")
 
 
 class TestExport(EngineTestCase):

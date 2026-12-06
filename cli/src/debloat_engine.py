@@ -7,6 +7,12 @@ Cross-platform (Windows / macOS / Linux) command-line tool for safely
 debloating Android devices via ADB.
 """
 
+import sys
+
+# Before every other import: an older Python lacks names that they ask for, and would end there with a traceback.
+if sys.version_info < (3, 11):  # noqa: UP036 - runtime guard for users on older Python, not dead code
+    sys.exit(f"[ERR] AI-Phone-Debloater needs Python 3.11 or newer (found {sys.version.split()[0]}).")
+
 import argparse
 import csv
 import io
@@ -16,7 +22,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import threading
 import time
 from datetime import UTC, datetime
@@ -40,9 +45,6 @@ PROJECT_ROOT = SCRIPT_DIR.parent.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-if sys.version_info < (3, 11):  # noqa: UP036 - runtime guard for users on older Python, not dead code
-    sys.exit(f"[ERR] AI-Phone-Debloater needs Python 3.11 or newer (found {sys.version.split()[0]}).")
-
 try:
     # This ConnectionError is the connection layer's base exception; it shadows the builtin in this module.
     from connection import (
@@ -63,7 +65,7 @@ except ImportError:
 
 try:
     from adb_tools import NoAdbError, get_adb
-    from picker import Group, Picker, Row, _safe
+    from picker import Group, Picker, Row, _clip, _safe
     from safety import (
         TIMESTAMP_FORMAT,
         UNINSTALL_REFUSED,
@@ -78,7 +80,7 @@ try:
     )
 except ImportError:
     from .adb_tools import NoAdbError, get_adb
-    from .picker import Group, Picker, Row, _safe
+    from .picker import Group, Picker, Row, _clip, _safe
     from .safety import (
         TIMESTAMP_FORMAT,
         UNINSTALL_REFUSED,
@@ -309,6 +311,17 @@ def read_package_names(path) -> list[str]:
     for name in names:
         if not is_valid_package(name): raise DebloatError(f"Invalid package name in {path}: {name!r}")
     return names
+
+def writable(path) -> None:
+    """DebloatError when no file can be written at `path`; its folder is made. For a file that the command line names,
+    before the run: a path that cannot be used must stop the run before the phone is changed, not after."""
+    target = Path(path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_dir() or not os.access(target if target.exists() else target.parent, os.W_OK):
+            raise OSError("it is a folder, or it cannot be written")
+    except OSError as exc:
+        raise DebloatError(f"Cannot write {path}: {exc}") from exc
 
 def write_run_report(path, exit_code, engine, error):
     """--report-json: what the run did, for scripts and agents. Written for a failed run too."""
@@ -565,6 +578,9 @@ class DeviceInfo:
         self.build_id = ""
         self.architecture = ""
         self.sdk_int = ""
+        # The phone's own serial number: the same on a cable and over Wi-Fi, where adb's serial is an address. "" when
+        # the phone has none. Only a snapshot records it, so to_dict() and the files made from it stay as they are.
+        self.hardware_serial = ""
 
     def summary(self):
         """One line for the terminal. The values are the phone's own words: their control characters are replaced."""
@@ -579,9 +595,18 @@ class DeviceInfo:
 
 class SnapshotManager:
     def __init__(self, backups_dir, logger):
+        # The folder is made by the run that writes into it: a scan, a dry run or a restore works without it.
         self.backups_dir = backups_dir
         self.logger = logger
-        self.backups_dir.mkdir(parents=True, exist_ok=True)
+
+    def check_folder(self):
+        """DebloatError when the folder cannot be made or written to. For a run that will write there, before it changes the phone."""
+        try:
+            self.backups_dir.mkdir(parents=True, exist_ok=True)
+            if not os.access(self.backups_dir, os.W_OK): raise OSError("it cannot be written to")
+        except OSError as exc:
+            raise DebloatError(f"The folder {self.backups_dir} cannot be used: {exc.strerror or exc}. "
+                               "The tool writes its snapshots and its exports there. Nothing was changed.") from exc
 
     def create(self, device, packages_meta, adb, targeted_pkgs=None, *, action):
         """Record the pre-change state (for adb.user) of the packages about to be changed, and the change planned.
@@ -598,7 +623,9 @@ class SnapshotManager:
         odd = [name for name in names if name not in user0_set or (action == "disable" and name not in enabled_set)]
         if odd:
             raise AdbError(f"the phone's package lists no longer match the plan ({', '.join(odd[:3])}{', ...' if len(odd) > 3 else ''})")
-        path = write_snapshot(self.backups_dir, device.to_dict(), action, names, user0_set, enabled_set, meta_by_name, adb.user)
+        described = device.to_dict()
+        if device.hardware_serial: described["hardware_serial"] = device.hardware_serial  # a restore knows the phone by it
+        path = write_snapshot(self.backups_dir, described, action, names, user0_set, enabled_set, meta_by_name, adb.user)
         self.logger.ok(f"Snapshot written: {path}")
         return path
 
@@ -858,6 +885,10 @@ class DebloatEngine:
         self.device.security_patch = dev.security_patch or "unknown"
         self.device.build_id = dev.build_id or "unknown"
         self.device.architecture = dev.architecture or "unknown"
+        # A phone that has no serial number of any kind is known to the connection layer by maker, model and build.
+        # Every phone of that model has those three: they are no hardware serial.
+        shared = f"{dev.manufacturer}_{dev.model}_{dev.build_id}".replace(" ", "_")
+        self.device.hardware_serial = "" if dev.physical_id == shared else dev.physical_id
 
         self._connected = True
         self.logger.ok(f"Connected: {self.device.summary()}")
@@ -934,13 +965,21 @@ class DebloatEngine:
         self.logger.section("Detailed Listing" if everything else "Debloat Candidates")
         if not shown: print("  None found.")
         styles = {4: ("CRITICAL", red), 1: ("Tier 1", green), 2: ("Tier 2", yellow), 3: ("Tier 3", magenta)}
-        # On a terminal a long reason is cut at the window edge, so each package stays on one line. A pipe gets the full text.
+        # A pipe or a file gets each package on one line with the full text: scripts read that. 0 stands for them.
         width = shutil.get_terminal_size().columns if sys.stdout.isatty() else 0
         for p in shown:
             text, paint = styles.get(p["tier"], ("Unknown", dim))
             status = "enabled" if p["enabled"] else "disabled"
-            row = f"{p['name']:<45} {status:<12} {p['reason']}"
-            if width and len(row) > width - 14: row = row[:max(width - 17, 0)] + "..."  # 13 columns of indent and tier label, 1 spare
+            about = p["reason"]
+            if width:  # a terminal row is for a person: it names the app before it describes it
+                about = _safe(f"{p['app_name']}: {about}" if p["app_name"] else str(about))
+            row = f"{p['name']:<45} {status:<12} {about}"
+            if width and len(row) > width - 14:  # 13 columns of indent and tier label, 1 spare
+                # Wider than the window: the id is not cut, and the text goes under it, cut at the window edge. The column
+                # of the ids narrows with the window (23: the 14, a space and "disabled"), so the state stays beside a short id.
+                row = f"{p['name']:<{max(min(45, width - 23), 0)}} {status}"
+                if p["tier"]:  # without a rule there is no text: "Unknown" has said so
+                    row += "\n" + dim(f"{'':13}{_clip(about, width - 14)}")
             print(f"  {paint(f'{text:<10}')} {row}")
         hidden = len(results) - len(shown)
         if hidden and self.categories:  # the rules of other categories are left out too, and --verbose would not list those
@@ -1066,6 +1105,7 @@ class DebloatEngine:
             self.logger.info(f"[DRY-RUN] Would {action} {len(actionable)} package(s) for user {self.adb.user}. No snapshot written, no changes made.")
             report["planned"] = list(actionable)
             return report
+        if auto_snapshot: self.snapshot_mgr.check_folder()  # before the question: no yes to a plan that cannot start
         if require_confirm and not self._confirm(f"Proceed with {action} on {len(actionable)} package(s)?"):
             self.logger.warning("Cancelled; no changes made.")
             report["cancelled"] = True
@@ -1370,13 +1410,26 @@ class DebloatEngine:
             return False, str(exc)
         return True, ""
 
+    def _snapshot_serials(self, snap_dev):
+        """(the serial a snapshot is known by, this phone's serial of that kind). The hardware serial when the snapshot
+        has it: it is the same on a cable and over Wi-Fi. Else adb's serial: a snapshot of an older release or of the
+        web app holds no other, nor does one of a phone that names no serial number."""
+        key = "hardware_serial" if snap_dev.get("hardware_serial") else "serial"
+        return snap_dev.get(key), getattr(self.device, key)
+
+    def _own_snapshot(self, snap_dev):
+        """Whether a snapshot is known to be the connected phone's: it has this phone's serial and this phone's model.
+        The same model is never enough: two phones can have it. Nor is the same serial: phones of two models can
+        report one serial number, and a Wi-Fi address goes from one phone to the next."""
+        theirs, mine = self._snapshot_serials(snap_dev)
+        return bool(theirs) and theirs == mine and snap_dev.get("model") == self.device.model
+
     def restore(self, ident=None, selected_pkgs=None):
         if ident is None:
             self.ensure_connected()
-            # Newest first. Only this phone's snapshots (same serial, or same model for USB vs wireless serials), and none
-            # without a package: an older bridge wrote one when a run had nothing left to change.
-            backups = [b for b in self.list_backups() if b["package_count"] != 0
-                       and (b["device"].get("serial") == self.device.serial or b["device"].get("model") == self.device.model)]
+            # Newest first. Only this phone's snapshots, and none without a package: an older bridge wrote one when a
+            # run had nothing left to change.
+            backups = [b for b in self.list_backups() if b["package_count"] != 0 and self._own_snapshot(b["device"])]
             if not backups:
                 raise DebloatError(f"No backup snapshot found for this device ({self.device.serial}). Run --list-snapshots and pass one to --restore.")
             ident = backups[0]["path"]
@@ -1389,14 +1442,26 @@ class DebloatEngine:
         except (TypeError, ValueError):
             raise DebloatError(f"Snapshot {snap_path} has an invalid user: {data.get('user')!r}") from None
         self.ensure_connected()
-        snap_dev = data["device"]
-        if snap_dev.get("serial") and snap_dev.get("serial") != self.device.serial and snap_dev.get("model") != self.device.model:
-            # _safe(): what a snapshot file says must not drive the terminal, here and wherever else it is printed.
-            self.logger.warning(_safe(f"Snapshot was taken on {snap_dev.get('manufacturer', '?')} {snap_dev.get('model', '?')} ({snap_dev.get('serial')}), "
-                                      f"restoring to {self.device.model} ({self.device.serial})."))
         entries = [e for e in data.get("packages", []) if isinstance(e, dict)]
         if not entries: raise DebloatError(f"Snapshot {snap_path} lists no package to restore.")
         report = self._restore_report(str(snap_path), user)
+        snap_dev = data["device"]
+        if not self._own_snapshot(snap_dev):
+            theirs, mine = self._snapshot_serials(snap_dev)
+            # _safe(): what a snapshot file says must not drive the terminal, here and wherever else it is printed.
+            # The two phones as they are known, and not "another phone": a snapshot of this phone that an older release
+            # took on a cable has another serial than the phone has over Wi-Fi.
+            self.logger.warning(_safe(f"This snapshot was taken on {snap_dev.get('manufacturer') or '?'} {snap_dev.get('model') or '?'} "
+                                      f"(serial {theirs or '?'}). The connected phone is {self.device.model} (serial {mine or self.device.serial})."))
+            # Another phone's snapshot would switch on what the owner of this phone has switched off. A dry run changes
+            # nothing and asks nothing.
+            if not (self.dry_run or self._confirmed or self._tty()):
+                raise DebloatError("This snapshot may be another phone's, and there is no terminal to ask at. Nothing was changed. "
+                                   "Pass --yes to restore it to this phone.")
+            if not (self.dry_run or self._confirm("Restore it to this phone?")):
+                self.logger.warning("Cancelled; nothing restored.")
+                report["cancelled"] = True
+                return report
         if selected_pkgs is not None:
             wanted = dict.fromkeys(selected_pkgs)
             entries = [e for e in entries if isinstance(e.get("name"), str) and e["name"] in wanted]
@@ -1431,13 +1496,21 @@ class DebloatEngine:
         if not backups:
             self.logger.info("No backup snapshots found.")
             return
+        self.ensure_connected()  # the list says which snapshots are this phone's
+        own = [b for b in backups if self._own_snapshot(b["device"])]
         print("\nAvailable Backup Snapshots:")
         for idx, b in enumerate(backups, 1):
             dev = b["device"]
-            print(_safe(f"  [{idx}] {b['name']} — {dev.get('manufacturer', '?')} {dev.get('model', '?')} ({b['package_count']} pkgs, {b['created_at']})"))
-        sel = ask("\nSelect backup number, or press Enter for the newest one that lists a package: ").strip()
+            print(_safe(f"  [{idx}] {b['name']} — {dev.get('manufacturer') or '?'} {dev.get('model') or '?'}, serial {self._snapshot_serials(dev)[0] or '?'} "
+                        f"({b['package_count']} pkgs, {b['created_at']}){' [this phone]' if b in own else ''}"))
+        # Enter never takes the snapshot of another phone: that one is chosen by its number, and the restore asks before it changes anything.
+        sel = ask("\nSelect backup number, or press Enter for this phone's newest one that lists a package: " if own
+                  else "\nSelect backup number (Enter to cancel; none is known to be this phone's): ").strip()
+        if not sel and not own:
+            self.logger.warning("Cancelled; nothing restored.")
+            return
         if not sel:
-            target = next((b["path"] for b in backups if b["package_count"] != 0), backups[0]["path"])
+            target = next((b["path"] for b in own if b["package_count"] != 0), own[0]["path"])
         elif sel.isdigit():
             i = int(sel) - 1
             target = backups[i]["path"] if 0 <= i < len(backups) else None
@@ -1644,9 +1717,11 @@ def build_parser():
                    help="Export scan results as CSV, one row per package (optionally to PATH)")
     p.add_argument("--serial", help="ADB serial of the device to use when several are attached (default: $ANDROID_SERIAL)")
     p.add_argument("--adb-path", help="Path to the adb executable (default: $AI_PHONE_DEBLOATER_ADB_PATH, then the platform-tools beside the tool, the PATH and the usual install folders)")
-    p.add_argument("--yes", "-y", action="store_true", help="Do not ask for confirmation (required for --tier/--package without a terminal)")
+    p.add_argument("--yes", "-y", action="store_true",
+                   help="Do not ask for confirmation (required without a terminal for --tier/--package, and for --restore SNAPSHOT "
+                        "when the snapshot is not known to be this phone's)")
     p.add_argument("--restore", nargs="?", const=True, metavar="SNAPSHOT",
-                   help="Restore packages from a backup snapshot (file name, path or unique part of the name; the newest snapshot if omitted). "
+                   help="Restore packages from a backup snapshot (file name, path or unique part of the name; this phone's newest snapshot if omitted). "
                         "With --package and no snapshot: bring those packages back directly. With --pick: choose from the packages that are off")
     p.add_argument("--list-snapshots", action="store_true", help="List backup snapshots, newest first, and exit (no device needed)")
     p.add_argument("--bridge", action="store_true", help="Start local WebApp ADB bridge server on port 53123")
@@ -1689,6 +1764,8 @@ def run(args, logger, exports, state):
         engine.ensure_connected()
         engine.switch_transport(args.switch_transport)
         return 0
+    # An export without a path goes to the tool's own folder: found out now, as for a path that the command line names.
+    if True in (args.export_json, args.export_csv, args.export_ai): engine.snapshot_mgr.check_folder()
     # "is not None": an empty value (an unset shell variable) must fail as a bad value, never count as "flag not given".
     if args.wireless is not None: engine.connect_wireless(args.wireless)
     if args.restore is not None:
@@ -1724,6 +1801,14 @@ def main(argv=None):
     exports = [(fmt, value if isinstance(value, str) else None)
                for fmt, value in (("json", args.export_json), ("csv", args.export_csv)) if value]
     names = args.package or args.packages_from
+    actions = {"--scan": args.scan, "--tier": args.tier, "--package": args.package, "--packages-from": args.packages_from, "--pick": args.pick,
+               "--restore": args.restore is not None, "--export-json": args.export_json, "--export-csv": args.export_csv, "--export-ai": args.export_ai,
+               "--qr-pair": args.qr_pair, "--switch-transport": args.switch_transport, "--bridge": args.bridge, "--list-snapshots": args.list_snapshots,
+               "--diagnostics": args.diagnostics}
+    given = [flag for flag, value in actions.items() if value]
+    for alone in ("--bridge", "--list-snapshots", "--diagnostics"):  # each ends the run itself: another action would never start
+        if alone in given and len(given) > 1:
+            parser.error(f"{alone} cannot be combined with {next(flag for flag in given if flag != alone)}")
     if args.restore is not None and (args.tier or args.scan or exports or args.export_ai or args.action or args.category
                                      or args.reboot_check or args.no_backup):
         parser.error("--restore takes only --package, --packages-from, --pick, --exclude, --dry-run and --yes")
@@ -1743,8 +1828,7 @@ def main(argv=None):
         parser.error("--pick needs a terminal; use --package NAME instead")
     if args.allow_origin and not args.bridge:
         parser.error("--allow-origin requires --bridge")
-    has_action = bool(args.scan or args.tier or names or args.pick or args.restore is not None or args.list_snapshots or exports or args.export_ai
-                      or args.diagnostics or args.qr_pair or args.switch_transport or args.bridge)
+    has_action = bool(given)
     if args.reboot_check and has_action and not (args.tier or names or args.pick):  # no action at all is the menu, which makes changes
         parser.error("--reboot-check requires --tier, --package or --pick")
     if not has_action and not args.interactive and not DebloatEngine._tty():
@@ -1761,17 +1845,16 @@ def main(argv=None):
 
     logger = Logger(args.quiet, args.verbose)
     if args.report_json:
-        report_path = Path(args.report_json)
-        try:  # now: a path that cannot be used must stop the run before the phone is changed, not after
-            report_path.parent.mkdir(parents=True, exist_ok=True)
-            if report_path.is_dir() or not os.access(report_path if report_path.exists() else report_path.parent, os.W_OK):
-                raise OSError("it is a folder, or it cannot be written")
-        except OSError as exc:
-            logger.error(f"Cannot write {args.report_json}: {exc}")
+        try:
+            writable(args.report_json)
+        except DebloatError as exc:  # this run has no place for its report
+            logger.error(str(exc))
             return 1
     state = {"engine": None}
     error, code = None, 1
     try:
+        for path in (args.export_json, args.export_csv, args.export_ai):
+            if isinstance(path, str): writable(path)  # True is the flag without a path: a file in the tool's own folder
         code = run(args, logger, exports, state)
     except (DebloatError, ConnectionError, OSError) as exc:
         error = str(exc)
