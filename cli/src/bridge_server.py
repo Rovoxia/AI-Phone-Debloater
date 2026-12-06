@@ -85,7 +85,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -96,18 +95,22 @@ try:
         UNINSTALL_REFUSED,
         failure_text,
         in_use_packages,
+        listed_packages,
         pm_succeeded,
         protected_reason,
         run_each,
+        write_snapshot,
     )
 except ImportError:
     from .safety import (
         UNINSTALL_REFUSED,
         failure_text,
         in_use_packages,
+        listed_packages,
         pm_succeeded,
         protected_reason,
         run_each,
+        write_snapshot,
     )
 
 # A device model or home directory in a log line must not abort a request.
@@ -140,7 +143,6 @@ def load_version() -> str:
     return "1.0.0"
 
 VERSION = load_version()
-TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"
 
 BACKUPS_DIR = Path.home() / "AiPhoneDebloater" / "backups"
 
@@ -257,10 +259,6 @@ def session_token() -> str:
     if not TOKEN_RE.fullmatch(token):
         sys.exit(f"[bridge] refusing to start: {TOKEN_ENV} must be at least 16 characters from A-Z a-z 0-9 . _ ~ -")
     return token
-
-
-def safe_filename(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "unknown")
 
 
 # ---------------------------------------------------------------------------
@@ -642,23 +640,13 @@ def await_device(adb_path: str, serial: str, seconds: float) -> str:
 PACKAGE_VIEWS = {"all": ("-u",), "installed": (), "disabled": ("-d",), "system": ("-s", "-u")}
 
 
-def pm_list(adb_path: str, serial: str, *flags: str, name: str = "") -> list[str]:
-    """`pm list packages` with these flags, for user 0. With `name`, only the packages whose name holds it."""
-    rc, out, err = run_adb(["shell", "pm", "list", "packages", *flags, "--user", "0", *([name] if name else [])],
-                           adb_path, serial=serial, timeout=30.0)
-    names = [line.strip()[len("package:"):].strip() for line in out.splitlines() if line.strip().startswith("package:")]
-    # pm prints some errors with exit code 0: without one package, such an answer is no list.
-    if rc != 0 or not (names or pm_succeeded(rc, out, err)):
-        raise AdbError(f"pm list packages failed: {err.strip() or out.strip() or f'exit {rc}'}")
-    return names
-
-
-def pm_set(adb_path: str, serial: str, *flags: str) -> set[str]:
-    """`pm_list` as a set, for a list that every phone has packages in. An empty one is a failed read:
-    read as a list, it says that nothing is a system app, or that nothing is installed."""
-    names = set(pm_list(adb_path, serial, *flags))
-    if not names:
-        raise AdbError("pm list packages failed: the phone listed no package")
+def pm_list(adb_path: str, serial: str, *flags: str, name: str = "", needed: bool = False) -> list[str]:
+    """`pm list packages` with these flags, for user 0. With `name`, only the packages whose name holds it.
+    With `needed`, a list without a package is a failed read too (safety.listed_packages)."""
+    names, failed = listed_packages(*run_adb(["shell", "pm", "list", "packages", *flags, "--user", "0", *([name] if name else [])],
+                                             adb_path, serial=serial, timeout=30.0), is_valid_package, needed)
+    if failed:
+        raise AdbError(failed)
     return names
 
 
@@ -726,23 +714,10 @@ def run_batch(packages: list[str], command: str, adb_path: str, serial: str,
 # Snapshots
 # ---------------------------------------------------------------------------
 
-def snapshot_path(model: str, ts: str | None = None) -> Path:
-    ts = ts or datetime.now().strftime(TIMESTAMP_FORMAT)
-    path = BACKUPS_DIR / f"snapshot_{safe_filename(model)}_{ts}.json"
-    n = 1
-    while path.exists():
-        path = BACKUPS_DIR / f"snapshot_{safe_filename(model)}_{ts}_{n}.json"
-        n += 1
-    return path
-
-
-def write_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[str], action: str) -> Path:
-    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime(TIMESTAMP_FORMAT)
-    path = snapshot_path(model, ts)
+def take_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[str], action: str) -> Path:
     # A snapshot that could not read the device state is worthless for restore:
     # raise (the caller aborts) instead of recording every package as absent.
-    user0_set, enabled_set = (pm_set(adb_path, serial, *flags) for flags in ((), ("-e",)))
+    user0_set, enabled_set = (set(pm_list(adb_path, serial, *flags, needed=True)) for flags in ((), ("-e",)))
     # A restore skips a package recorded as absent and does not enable one recorded as disabled. A list that came
     # back cut short records both. The CLI sees that from its plan; the bridge has none, so a package that a list
     # lacks is asked for by name: when the phone lists it then, the list was not whole. One question for a package:
@@ -752,22 +727,8 @@ def write_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[s
             continue
         if name in pm_list(adb_path, serial, *(("-e",) if name in user0_set else ()), name=name):
             raise AdbError(f"pm list packages failed: the phone's list came back without {name}")
-    # tier, reason and source belong to the snapshot format; the bridge has no rule data to fill them from.
-    entries = [{"name": name, "enabled": name in enabled_set, "installed_user0": name in user0_set,
-                "tier": 0, "reason": "", "source": ""} for name in targeted_pkgs]
-    snapshot = {
-        "created_at": datetime.now().isoformat(),
-        "timestamp": ts,
-        "device": {"serial": serial, "model": model},
-        "action": action,
-        "package_count": len(entries),
-        "packages": entries,
-    }
-    tmp = path.with_suffix(".json.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump(snapshot, fh, indent=2)
-    os.replace(tmp, path)
-    return path
+    # Without rule data and without a user: the bridge has no rules, and it changes user 0 only.
+    return write_snapshot(BACKUPS_DIR, {"serial": serial, "model": model}, action, targeted_pkgs, user0_set, enabled_set)
 
 
 # ---------------------------------------------------------------------------
@@ -1459,7 +1420,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             # off, and only a system app is uninstalled, because restore cannot bring another one back.
             # A phone that does not answer one of the two questions is not changed.
             try:
-                system = pm_set(adb_path, serial, *PACKAGE_VIEWS["system"]) if action == "uninstall" else set()
+                system = set(pm_list(adb_path, serial, *PACKAGE_VIEWS["system"], needed=True)) if action == "uninstall" else set()
             except RuntimeError as exc:
                 self._send_failure(exc, "cannot tell which packages are system apps, nothing changed: ")
                 return
@@ -1499,7 +1460,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
         snap: Path | None = None
         if action != "enable":
             try:
-                snap = write_snapshot(getprop(adb_path, serial, "ro.product.model") or "unknown", adb_path, serial, actionable, action)
+                snap = take_snapshot(getprop(adb_path, serial, "ro.product.model") or "unknown", adb_path, serial, actionable, action)
                 _log(f"snapshot written: {snap}")
             except (OSError, RuntimeError) as exc:
                 message = f"snapshot failed, nothing changed: {exc}"

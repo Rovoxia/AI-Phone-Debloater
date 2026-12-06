@@ -235,8 +235,6 @@ class AdbClient:
         self,
         cmd: list[str],
         timeout: float | None = None,
-        capture: bool = True,
-        env: dict | None = None,
     ) -> tuple[int, str, str]:
         """Execute an arbitrary command list safely.
 
@@ -255,22 +253,17 @@ class AdbClient:
         if timeout is None:
             timeout = self.timeout
 
-        merged_env = os.environ.copy()
-        if env:
-            merged_env.update(env)
-
         self._logger.debug("> %s", _redact_command(cmd))
 
         try:
             proc = subprocess.run(
                 cmd,
                 timeout=timeout,
-                capture_output=capture,
+                capture_output=True,
                 stdin=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                env=merged_env,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -286,12 +279,10 @@ class AdbClient:
                 f"failed to execute {cmd[0] if cmd else '<empty>'}: {exc}"
             ) from None
 
-        stdout = proc.stdout or ""
-        stderr = proc.stderr or ""
         self._logger.debug(
-            "< rc=%d out=%r err=%r", proc.returncode, stdout[:200], stderr[:200]
+            "< rc=%d out=%r err=%r", proc.returncode, proc.stdout[:200], proc.stderr[:200]
         )
-        return proc.returncode, stdout, stderr
+        return proc.returncode, proc.stdout, proc.stderr
 
     def run_adb(
         self,

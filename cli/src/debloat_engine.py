@@ -64,22 +64,30 @@ except ImportError:
 try:
     from picker import Group, Picker, Row, _safe
     from safety import (
+        TIMESTAMP_FORMAT,
         UNINSTALL_REFUSED,
         failure_text,
         in_use_packages,
+        listed_packages,
         pm_succeeded,
         protected_reason,
         run_each,
+        safe_filename,
+        write_snapshot,
     )
 except ImportError:
     from .picker import Group, Picker, Row, _safe
     from .safety import (
+        TIMESTAMP_FORMAT,
         UNINSTALL_REFUSED,
         failure_text,
         in_use_packages,
+        listed_packages,
         pm_succeeded,
         protected_reason,
         run_each,
+        safe_filename,
+        write_snapshot,
     )
 
 def load_version() -> str:
@@ -101,8 +109,6 @@ RULES_DIR_CANDIDATES = [SCRIPT_DIR.parent / "rules"]
 BACKUPS_DIR = Path.home() / "AiPhoneDebloater" / "backups"
 # Legacy snapshot folder beside src/: cli/backups in the repo, <install dir>/backups in the flat layout.
 LOCAL_BACKUPS_DIR = SCRIPT_DIR.parent / "backups"
-
-TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"
 
 # Picker headings. The digit toggles the whole group.
 TIER_GROUPS = (Group("Tier 1 - Safe", "1"), Group("Tier 2 - Advanced", "2"), Group("Tier 3 - Extreme", "3"), Group("No rule"))
@@ -255,9 +261,6 @@ def validate_package(pkg) -> str:
         raise DebloatError(f"Invalid package name: {pkg!r}")
     return pkg
 
-def safe_filename(text) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "unknown")
-
 def ask(prompt: str) -> str:
     try:
         return input(prompt)
@@ -326,23 +329,18 @@ def tier_group(tier) -> int:
     """Index into TIER_GROUPS."""
     return tier - 1 if tier in (1, 2, 3) else 3
 
-def run_cmd(cmd, timeout=30.0, check=False, capture=True, env=None):
-    full_env = os.environ.copy()
-    if env: full_env.update(env)
+def run_cmd(cmd, timeout=30.0):
     printable = " ".join(str(c) for c in cmd)
     try:
         # stdin=DEVNULL: "adb shell" would otherwise swallow our own piped stdin (answers to prompts).
-        proc = subprocess.run(cmd, capture_output=capture, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=full_env, check=False)
+        proc = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
     except FileNotFoundError as exc:
         raise AdbError(f"executable not found: {cmd[0]}") from exc
     except subprocess.TimeoutExpired as exc:
         raise AdbError(f"command timed out after {timeout:g}s: {printable}") from exc
     except OSError as exc:
         raise AdbError(f"command failed: {printable}: {exc}") from exc
-    stdout, stderr = proc.stdout or "", proc.stderr or ""
-    if check and proc.returncode != 0:
-        raise AdbError(f"command exited {proc.returncode}: {printable}\nstdout: {stdout}\nstderr: {stderr}")
-    return proc.returncode, stdout, stderr
+    return proc.returncode, proc.stdout, proc.stderr
 
 def user_id(value) -> int:
     """Android user id (argparse type, also used for the value stored in snapshots)."""
@@ -403,15 +401,8 @@ class Adb:
         return base
 
     def _run(self, cmd, timeout=None):
-        # Flatten and ensure every token is a string so list2cmdline / subprocess never gets a nested list
-        flat_cmd = []
-        for item in cmd:
-            if isinstance(item, (list, tuple)):
-                flat_cmd.extend(str(x) for x in item)
-            else:
-                flat_cmd.append(str(item))
-        self.logger.verbose_log("$ " + subprocess.list2cmdline(flat_cmd))
-        rc, out, err = run_cmd(flat_cmd, timeout=timeout or self.timeout)
+        self.logger.verbose_log("$ " + subprocess.list2cmdline(cmd))
+        rc, out, err = run_cmd(cmd, timeout=timeout or self.timeout)
         if rc != 0: self.logger.verbose_log(f"exit {rc}: {(err or out).strip()[:300]}")
         return rc, out, err
 
@@ -431,17 +422,6 @@ class Adb:
             return ""
         return out.strip() if rc == 0 else ""
 
-    @staticmethod
-    def _parse_packages(out):
-        """The names in "pm list packages" output. A line that holds anything but one valid name is dropped:
-        what a phone prints must not reach the terminal, an export or a command line as a package name."""
-        pkgs = []
-        for line in out.splitlines():
-            line = line.strip()
-            if line.startswith("package:") and is_valid_package(name := line[len("package:"):].strip()):
-                pkgs.append(name)
-        return pkgs
-
     def pm_list_packages(self, user=None, disabled=False, enabled=False, uninstalled=False, system=False, filter_text=None):
         args = ["pm", "list", "packages"]
         if disabled: args.append("-d")
@@ -450,10 +430,8 @@ class Adb:
         if system: args.append("-s")
         if user is not None: args += ["--user", str(int(user))]
         if filter_text: args.append(validate_package(filter_text))
-        rc, out, err = self.shell(args)
-        pkgs = self._parse_packages(out)
-        if rc != 0 or not (pkgs or pm_succeeded(rc, out, err)):  # pm prints some errors with exit code 0
-            raise AdbError(f"pm list packages failed: {(err or out).strip()}")
+        pkgs, failed = listed_packages(*self.shell(args), is_valid_package)
+        if failed: raise AdbError(failed)
         return pkgs
 
     def disable_user(self, package: str, timeout=None):
@@ -625,20 +603,9 @@ class SnapshotManager:
         self.logger = logger
         self.backups_dir.mkdir(parents=True, exist_ok=True)
 
-    def snapshot_path(self, model, ts=None):
-        ts = ts or datetime.now().strftime(TIMESTAMP_FORMAT)
-        path = self.backups_dir / f"snapshot_{safe_filename(model)}_{ts}.json"
-        n = 1
-        while path.exists():  # two snapshots in the same second must not overwrite each other
-            path = self.backups_dir / f"snapshot_{safe_filename(model)}_{ts}_{n}.json"
-            n += 1
-        return path
-
     def create(self, device, packages_meta, adb, targeted_pkgs=None, *, action):
         """Record the pre-change state (for adb.user) of the packages about to be changed, and the change planned.
         AdbError, and no file, when the phone's lists no longer hold a package of the plan."""
-        ts = datetime.now().strftime(TIMESTAMP_FORMAT)
-        path = self.snapshot_path(device.model, ts)
         enabled_set = set(adb.pm_list_packages(user=adb.user, enabled=True))
         user0_set = set(adb.pm_list_packages(user=adb.user))
         meta_by_name = {}
@@ -651,17 +618,7 @@ class SnapshotManager:
         odd = [name for name in names if name not in user0_set or (action == "disable" and name not in enabled_set)]
         if odd:
             raise AdbError(f"the phone's package lists no longer match the plan ({', '.join(odd[:3])}{', ...' if len(odd) > 3 else ''})")
-        entries = []
-        for name in names:
-            meta = meta_by_name.get(name, {})
-            entries.append({
-                "name": name, "enabled": name in enabled_set, "installed_user0": name in user0_set,
-                "tier": meta.get("tier", 0), "reason": meta.get("reason", ""), "source": meta.get("source", "")
-            })
-        snapshot = {"created_at": datetime.now().isoformat(), "timestamp": ts, "device": device.to_dict(), "user": adb.user, "action": action, "package_count": len(entries), "packages": entries}
-        tmp = path.with_suffix(".json.tmp")
-        with tmp.open("w", encoding="utf-8") as fh: json.dump(snapshot, fh, indent=2)
-        os.replace(tmp, path)
+        path = write_snapshot(self.backups_dir, device.to_dict(), action, names, user0_set, enabled_set, meta_by_name, adb.user)
         self.logger.ok(f"Snapshot written: {path}")
         return path
 
@@ -1782,6 +1739,8 @@ def main(argv=None):
         parser.error("--restore --pick takes no snapshot; menu option 8 picks from a snapshot")
     if args.action and not (args.tier or names or args.pick):
         parser.error("--action requires --tier, --package or --pick")
+    if args.no_backup and not (args.tier or names or args.pick):  # the menu saves its snapshot whatever the flags: it would drop this one without a word
+        parser.error("--no-backup requires --tier, --package or --pick")
     if args.category and names:  # a named package is planned whatever its category: the filter would be dropped without a word
         parser.error("--category cannot be combined with --package or --packages-from")
     if args.category and not (args.scan or args.tier or args.pick):

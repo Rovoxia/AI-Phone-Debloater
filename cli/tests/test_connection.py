@@ -319,6 +319,11 @@ class TestAdbClient(unittest.TestCase):
         with self.assertRaises(AdbServerError):
             self._temp_client().run_adb(["devices"])
 
+    def test_run_cmd_child_gets_the_environment_and_no_input(self):
+        code = "import os, sys; sys.stdout.write(os.environ['AIPD_TEST'] + repr(sys.stdin.read())); sys.stderr.write('warn'); sys.exit(3)"
+        with patch.dict(os.environ, {"AIPD_TEST": "seen"}):  # adb finds its keys and its server through the environment
+            self.assertEqual(self._temp_client().run_cmd([sys.executable, "-c", code]), (3, "seen''", "warn"))
+
     @patch("subprocess.run")
     def test_run_adb_shell_false(self, mock_run):
         mock_proc = MagicMock()

@@ -53,10 +53,10 @@ class DeviceIdentityManager:
             setattr(info, attr, val or "unknown")
 
         # Resolve physical hardware identifier
-        info.physical_id = self.resolve_physical_id(serial, info)
+        info.physical_id = self.resolve_physical_id(serial)
         return info
 
-    def resolve_physical_id(self, serial: str, info: DeviceInfo | None = None) -> str:
+    def resolve_physical_id(self, serial: str) -> str:
         """
         Determine canonical hardware identifier (ro.serialno, ro.boot.serialno, or USB serial).
         For wireless connections, queries ro.serialno so it matches the USB serial of the same phone.
@@ -77,11 +77,14 @@ class DeviceIdentityManager:
         if ":" not in serial and not serial.startswith("emulator-"):
             return serial.strip()
 
-        # Fallback to model + build_id fingerprint
-        if info and info.model and info.build_id:
-            return f"{info.manufacturer}_{info.model}_{info.build_id}".replace(" ", "_")
-
-        return serial.strip()
+        # Fallback to a manufacturer + model + build_id fingerprint. Read from the phone here, as the
+        # serials above are: verify_consistency() compares this ID with the one populate() recorded,
+        # so both must come out of the same answers.
+        maker, model, build = (
+            self.adb.getprop(prop, serial=serial) or "unknown"
+            for prop in ("ro.product.manufacturer", "ro.product.model", "ro.build.display.id")
+        )
+        return f"{maker}_{model}_{build}".replace(" ", "_")
 
     @staticmethod
     def is_same_physical_device(dev1: DeviceInfo, dev2: DeviceInfo) -> bool:
