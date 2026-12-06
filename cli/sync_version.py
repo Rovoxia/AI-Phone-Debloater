@@ -20,6 +20,7 @@ VERSION_JSON_FILE = REPO_ROOT / "web" / "src" / "data" / "version.json"
 LLMS_FILE = REPO_ROOT / "web" / "public" / "llms-full.txt"
 CHANGELOG_FILE = REPO_ROOT / "CHANGELOG.md"
 SECURITY_FILE = REPO_ROOT / "SECURITY.md"
+BY_HAND = "by hand: the sync does not"  # how the message of --check ends for what the sync cannot repair
 # The two rows of the "Supported Versions" table: the release line that gets fixes, and every line before it.
 # They must be the whole table, directly under its line of dashes and with no row after them. Beside a third row
 # the sync would name one release line twice, so such a table is not written and --check reports it.
@@ -194,16 +195,20 @@ def check_all(version: str | None = None) -> list[str]:
     if SECURITY_FILE.is_file():
         try:
             match = SUPPORTED_ROWS.search(SECURITY_FILE.read_text(encoding="utf-8"))
-            rows = list(match.groups()) if match else "missing"
-            if rows != supported_rows(version):
-                errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)} has version rows {rows!r}, expected {supported_rows(version)}")
+            expected = supported_rows(version)
+            if not match:  # a third row, another form of a line, no table: sync_security_md() writes nothing there
+                errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)}: the version table is not the two rows that the sync writes "
+                              f"('| {expected[0]} | :white_check_mark: |' and '| {expected[1]} | :x: |' right under the line "
+                              f"of dashes, and no row after them). Bring it to that form {BY_HAND}")
+            elif list(match.groups()) != expected:
+                errors.append(f"{SECURITY_FILE.relative_to(REPO_ROOT)} has version rows {list(match.groups())}, expected {expected}")
         except OSError as e:
             errors.append(f"Failed to read {SECURITY_FILE.relative_to(REPO_ROOT)}: {e}")
 
     try:
         if not release_notes(version):
             errors.append(f"{CHANGELOG_FILE.relative_to(REPO_ROOT)} lists no entry under '## [{version}]': the release notes are that section. "
-                          "Write it by hand: the sync does not")
+                          f"Write it {BY_HAND}")
     except OSError as e:
         errors.append(f"Failed to read {CHANGELOG_FILE.relative_to(REPO_ROOT)}: {e}")
 
@@ -231,7 +236,8 @@ def main() -> int:
                 print(f"[ERROR] Version drift detected against root VERSION (v{version}):", file=sys.stderr)
                 for err in errors:
                     print(f"  - {err}", file=sys.stderr)
-                print("\nRun 'python cli/sync_version.py' to synchronize.", file=sys.stderr)
+                if not all(err.endswith(BY_HAND) for err in errors):  # the hint only where the sync repairs something
+                    print("\nRun 'python cli/sync_version.py' to synchronize.", file=sys.stderr)
                 return 1
             print(f"[OK] All metadata manifests match root VERSION: v{version}")
             return 0

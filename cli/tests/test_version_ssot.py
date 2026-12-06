@@ -140,6 +140,10 @@ SECURITY_TEXT = (
     "# Security Policy\n\n## Supported Versions\n\nSecurity updates apply to the latest release branch.\n\n"
     "| Version | Supported |\n|---------|-----------|\n" + SECURITY_ROWS + "\n## Reporting a Vulnerability\n"
 )
+# What --check says of a table that the sync cannot write into, and its last line when the sync can repair something.
+NOT_THE_TABLE = ("SECURITY.md: the version table is not the two rows that the sync writes ('| 1.4.x | :white_check_mark: |' and "
+                 "'| < 1.4 | :x: |' right under the line of dashes, and no row after them). Bring it to that form by hand: the sync does not")
+SYNC_HINT = "Run 'python cli/sync_version.py' to synchronize."
 
 
 class TestSecurityTable(unittest.TestCase):
@@ -186,9 +190,20 @@ class TestSecurityTable(unittest.TestCase):
         code, err = self.check()
         self.assertEqual(code, 1)
         self.assertIn("SECURITY.md has version rows ['1.4.x', '< 1.4'], expected ['1.5.x', '< 1.5']", err)
+        self.assertIn(SYNC_HINT, err)
         with contextlib.redirect_stdout(io.StringIO()):
             sync_version.sync_all()
         self.assertEqual(self.check(), (0, ""))
+
+    def test_check_names_the_sync_only_when_the_sync_repairs_something(self):
+        """A CHANGELOG section is written by hand. When it is all that is missing, no line says to run the sync."""
+        root = self.repo("1.5.0")
+        (root / "CHANGELOG.md").write_text("## [1.4.0] - 2026-01-01\n\n- An entry\n", encoding="utf-8")
+        self.assertIn(SYNC_HINT, self.check()[1])  # the rows of SECURITY.md are stale too, and the sync writes those
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync_version.sync_all()
+        only = "CHANGELOG.md lists no entry under '## [1.5.0]': the release notes are that section. Write it by hand: the sync does not"
+        self.assertEqual(self.check(), (1, f"[ERROR] Version drift detected against root VERSION (v1.5.0):\n  - {only}\n"))
 
     def test_check_reports_a_file_without_the_table(self):
         """Rows that the tool cannot find are an error of --check; the sync has nothing to write there."""
@@ -196,8 +211,9 @@ class TestSecurityTable(unittest.TestCase):
         root = self.repo("1.4.0", security=text)
         self.assertFalse(sync_version.sync_security_md("1.4.0"))
         self.assertEqual((root / "SECURITY.md").read_bytes(), text.encode("utf-8"))
-        self.assertEqual(sync_version.check_all(), ["SECURITY.md has version rows 'missing', expected ['1.4.x', '< 1.4']"])
-        self.assertEqual(self.check()[0], 1)
+        self.assertEqual(sync_version.check_all(), [NOT_THE_TABLE])
+        # The sync cannot repair this, so --check does not send the reader to it.
+        self.assertEqual(self.check(), (1, f"[ERROR] Version drift detected against root VERSION (v1.4.0):\n  - {NOT_THE_TABLE}\n"))
 
     def test_a_table_with_a_third_row_is_reported_and_left_alone(self):
         """The two rows must be the whole table. Beside a third row the sync would name one release line twice,
@@ -209,8 +225,9 @@ class TestSecurityTable(unittest.TestCase):
                 root = self.repo(version, security=text)
                 self.assertFalse(sync_version.sync_security_md(version))
                 self.assertEqual((root / "SECURITY.md").read_bytes(), text.encode("utf-8"))
-                self.assertEqual(len(sync_version.check_all()), 1)
-                self.assertIn("SECURITY.md has version rows 'missing'", self.check()[1])
+                (error,) = sync_version.check_all()
+                self.assertEqual(error, NOT_THE_TABLE.replace("1.4", version[:3]))
+                self.assertNotIn(SYNC_HINT, self.check()[1])
 
     def test_a_missing_file_is_skipped_like_the_other_targets(self):
         """Without SECURITY.md there is nothing to write and nothing to report, as for web/package.json."""

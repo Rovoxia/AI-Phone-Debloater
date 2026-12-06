@@ -228,12 +228,37 @@ jobs:
 
       # The site CSP has no 'unsafe-inline'. astro dev does not apply it, so catch these here.
       # -i: a browser reads onClick= and STYLE= as it reads onclick= and style=.
+      # The grep reads one line at a time and stops at the first ">". A browser does neither: it takes an attribute of
+      # a tag that runs over two lines, and one behind a ">" inside a value (title="a > b"). The parser pass finds those.
+      # The grep stays: it also sees tag-like text inside an inline script, which a parser passes over.
       - name: Check built HTML for CSP-blocked inline handlers and style attributes
         run: |
           if grep -rIioE --include='*.html' '<[a-zA-Z][^<>]*[[:space:]](on[a-z]+|style)=' dist; then
             echo "::error::Inline event handler or style attribute in built HTML; the site CSP blocks these. Use a class or addEventListener."
             exit 1
           fi
+          python3 - <<'PY'
+          import pathlib, re, sys
+          from html.parser import HTMLParser
+
+          found = []
+
+          class StartTags(HTMLParser):
+              def handle_starttag(self, tag, attrs):
+                  for name, _value in attrs:
+                      if name == 'style' or re.fullmatch(r'on[a-z]+', name):
+                          found.append(f'{self.page}:{self.getpos()[0]}: <{tag} ... {name}=')
+
+          for path in sorted(pathlib.Path('dist').rglob('*.html')):
+              parser = StartTags()
+              parser.page = path.as_posix()
+              parser.feed(path.read_text(encoding='utf-8'))
+              parser.close()
+          if found:
+              print('\n'.join(found))
+              print('::error::Inline event handler or style attribute in built HTML; the site CSP blocks these. Use a class or addEventListener.')
+              sys.exit(1)
+          PY
         working-directory: web
 
       # The policy lets a browser run an inline <script> or <style> only when it lists the sha256 of its
