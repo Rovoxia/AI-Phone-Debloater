@@ -8,7 +8,7 @@ answer: >-
   Debloater then scans, previews and applies changes over Wi-Fi with the same commands, snapshot and
   restore as over a USB cable.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-06
 category: Setup
 tags: [Wireless ADB, Wireless debugging, QR pairing, Android 11]
 ---
@@ -159,6 +159,8 @@ python cli/src/debloat_engine.py --wireless <IP>:<PORT> --restore
 ```
 
 `--restore` with no name uses the newest snapshot for the connected phone. `--list-snapshots` shows them all and needs no phone.
+
+A snapshot that release 1.4.0 or older took over Wi-Fi names the phone only by its network address, and another phone can have that address later. `--restore` with no name passes over such a snapshot. Pass its file name to `--restore`: the tool shows what it knows of the snapshot's phone and asks before it restores.
 
 When you are done, turn Wireless debugging off again on the phone.
 

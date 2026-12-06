@@ -6,8 +6,8 @@ AI-Phone-Debloater is an open-source Android debloating utility. Security update
 
 | Version | Supported |
 |---------|-----------|
-| 1.4.x   | :white_check_mark: |
-| < 1.4   | :x: |
+| 1.5.x   | :white_check_mark: |
+| < 1.5   | :x: |
 
 ## Reporting a Vulnerability
 

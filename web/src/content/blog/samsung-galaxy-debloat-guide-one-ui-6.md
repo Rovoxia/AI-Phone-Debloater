@@ -8,7 +8,7 @@ answer: >-
   telemetry services, along with carrier and partner apps. The phone is not rooted, and a snapshot saved
   first lets you undo the changes.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-06
 category: Brand guides
 tags: [Samsung, Galaxy, One UI, Bixby]
 oemIds: [samsung]

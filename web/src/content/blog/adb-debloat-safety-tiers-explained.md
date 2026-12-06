@@ -8,7 +8,7 @@ answer: >-
   one. Tier 3 (Extreme) is packages whose loss reaches people who never open them. Tier 4 (Critical)
   is core Android and stock apps, which the tool protects.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-06
 category: Safety
 tags: [Safety tiers, Tier 4, Critical packages, ADB]
 tierOverview: true
