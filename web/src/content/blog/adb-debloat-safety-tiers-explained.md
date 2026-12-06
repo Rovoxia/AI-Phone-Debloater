@@ -38,7 +38,7 @@ The table at the top of this page has the current count for each tier.
 
 No. Safe means the project judges that the phone keeps working without the package. It does not mean you will not notice. Turn off Bixby and Bixby stops answering. Turn off a manufacturer's app store and the apps you installed from it stop updating there.
 
-A tier is the project's classification, not a promise. That is why every run starts with a list you can read, and why a snapshot is saved before the first change.
+A tier is the project's classification, not a promise. That is why every run starts with a list you can read, and why by default a snapshot is saved before the first change.
 
 ## How does the CLI use tiers?
 
@@ -89,7 +89,7 @@ Both checks are not yet confirmed on a real phone.
 
 Both act on one Android user, user 0 unless you pass `--user`. Neither one needs root or an unlocked bootloader, and neither writes to the system partition. With `-k`, the uninstall keeps the app's data.
 
-Before the first change the tool saves a snapshot of the affected packages under `~/AiPhoneDebloater/backups/`. If the snapshot cannot be written, the run stops before anything changes. To go back:
+By default the tool saves a snapshot of the affected packages under `~/AiPhoneDebloater/backups/` before the first change. If the snapshot cannot be written, the run stops before anything changes. To go back:
 
 ```bash
 python cli/src/debloat_engine.py --restore

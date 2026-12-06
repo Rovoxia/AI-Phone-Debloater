@@ -20,11 +20,11 @@ const { rules } = rulesData;
 /* ---- Head ---------------------------------------------------------------- */
 
 const TITLE = 'Android Debloater Without Root (ADB) | AI Phone Debloater';
-const DESCRIPTION = `Open-source Android debloater that removes bloatware over ADB without root. ${RULE_STATS.total} curated rules, ${RULE_STATS.critical} protected system packages and a snapshot before each removal.`;
+const DESCRIPTION = `Open-source Android debloater that removes bloatware over ADB without root. ${RULE_STATS.total} curated rules, ${RULE_STATS.critical} protected system packages and a restore snapshot by default.`;
 
 // The definition under the <h1>. It names the product, so it stands alone when quoted, and it is
 // also the SoftwareApplication description.
-const DEFINITION = `AI Phone Debloater is a free, open-source Android debloater. It disables or uninstalls preinstalled apps over ADB for one user profile, without root, an unlocked bootloader or any write to the system partition. It matches installed packages against a set of ${RULE_STATS.removable} removal rules in three safety tiers, refuses to touch ${RULE_STATS.critical} critical system packages, and saves a restore snapshot before every disable or uninstall.`;
+const DEFINITION = `AI Phone Debloater is a free, open-source Android debloater. It disables or uninstalls preinstalled apps over ADB for one user profile, without root, an unlocked bootloader or any write to the system partition. It matches installed packages against a set of ${RULE_STATS.removable} removal rules in three safety tiers, refuses to touch ${RULE_STATS.critical} critical system packages, and by default saves a restore snapshot before every disable or uninstall.`;
 
 /* ---- Master prompt (read at build time, embedded once) ------------------- */
 
@@ -143,7 +143,7 @@ const facts: { icon: IconName; title: string; html: string }[] = [
   },
   {
     icon: 'rotate-ccw',
-    title: 'A snapshot before every disable or uninstall',
+    title: 'By default, a snapshot before every disable or uninstall',
     html: 'Before it disables or uninstalls anything, it records which packages are installed and enabled. If the snapshot cannot be saved, it stops without touching the phone.',
   },
   {
@@ -177,7 +177,7 @@ const comparison: { label: string; cells: [string, string, string] }[] = [
   },
   {
     label: 'Undo',
-    cells: ['A snapshot is saved before every disable or uninstall', 'You keep your own record of what you changed', 'Depends on what was changed'],
+    cells: ['By default, a snapshot is saved before every disable or uninstall', 'You keep your own record of what you changed', 'Depends on what was changed'],
   },
 ];
 
@@ -333,8 +333,8 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
           <p>
             It does not back up your photos, chats or files: a snapshot holds package states only. It does not measure
             memory or battery use, so this site publishes no performance figures. And turning off an app can take a
-            feature you use with it, which is why the tool saves a snapshot before every disable or uninstall and can
-            restore from it.
+            feature you use with it, which is why the tool by default saves a snapshot before every disable or
+            uninstall and can restore from it.
           </p>
         </div>
       </div>
@@ -409,8 +409,8 @@ const guides: { href: string; icon: IconName; title: string; text: string }[] = 
         <li>
           <h3 class="h4">Confirm</h3>
           <p class="mt-1 text-muted">
-            Nothing changes until you confirm. The tool saves a snapshot of package states first and stops if it
-            cannot. Then it disables each package with <code class="code">pm disable-user</code>, or uninstalls it for
+            Nothing changes until you confirm. By default the tool saves a snapshot of package states first and stops
+            if it cannot. Then it disables each package with <code class="code">pm disable-user</code>, or uninstalls it for
             that user with <code class="code">pm uninstall -k</code>, which keeps the app's data. Critical packages are
             refused even if they were selected. The apps in use as home screen, keyboard, phone app or SMS app are
             skipped, and so is the uninstall of a package that is not a system app. If the phone disconnects or refuses

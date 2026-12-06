@@ -15,7 +15,7 @@ Source: https://github.com/Rovoxia/AI-Phone-Debloater
 - A critical list of system packages that the engine and the bridge refuse to disable or uninstall
 - Master AI prompt for coding agents (`prompt/master-prompt.md`), served at https://debloater.rovoxia.com/prompt.md and, as an installable agent skill, at https://debloater.rovoxia.com/skill.md
 - One-line installers: `irm https://debloater.rovoxia.com/run.ps1 | iex` (Windows) and `curl -fsSL https://debloater.rovoxia.com/run.sh | bash` (macOS, Linux)
-- A JSON restore snapshot before each disable or uninstall, and `--restore` to undo it
+- A JSON restore snapshot before each disable or uninstall (the CLI can skip it with `--no-backup`), and `--restore` to undo it
 - No ads, no telemetry, no account
 - MIT License: free to use, modify and distribute
 
