@@ -43,7 +43,7 @@ from .qr_generator import (
     render_qr_for_terminal,
 )
 from .qr_pairing import QrPairingManager
-from .ui import ConnectionUI
+from .ui import ConnectionUI, stdin_is_terminal
 from .usb import UsbConnectionHandler
 from .wireless import WirelessConnectionHandler
 
@@ -89,6 +89,7 @@ __all__ = [
     "generate_qr_matrix",
     "no_permissions_hint",
     "render_qr_for_terminal",
+    "stdin_is_terminal",
     "validate_endpoint",
     "validate_host",
 ]

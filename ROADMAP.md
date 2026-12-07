@@ -108,4 +108,4 @@ All versions follow SemVer as tracked in the root `VERSION` file.
 
 ---
 
-*Last updated: 2026-12-02*
+*Last updated: 2026-12-06*

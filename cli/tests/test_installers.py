@@ -162,6 +162,77 @@ class TestInstallers(StubBin, unittest.TestCase):
         self.assertIn(f"Launching AI-Phone-Debloater v{VERSION}...\n", version.stdout)
         self.assertIn(f"debloat_engine.py {VERSION}\n", version.stdout)
 
+    def test_run_sh_that_arrives_cut_off_changes_nothing(self):
+        """Under "curl ... | bash" a script is run while it arrives. Cut behind the line that clears the old install, the
+        lines that came would leave the install folder without the CLI."""
+        old = self.installed / "src" / "module_of_the_old_version.py"
+        old.parent.mkdir(parents=True)
+        old.write_text("", encoding="utf-8")
+        script = self.run_sh()
+        for cut in (script.index("\n", script.index("-exec rm -rf")) + 1, script.rindex("main")):
+            with self.subTest(cut=cut):
+                self.pipe_to_bash(script[:cut])
+                self.assertEqual(sorted(path.name for path in self.installed.rglob("*")), ["module_of_the_old_version.py", "src"])
+                self.assertEqual((list(self.scratch.iterdir()), self.calls()), ([], []))
+
+    def old_install(self, version, folder):
+        """What an earlier start left: files that the new version no longer has, a snapshot that an older version saved,
+        and the platform-tools that the engine downloaded."""
+        for name, text in (("VERSION", version + "\n"), ("src/module_of_an_old_version.py", ""), ("rules/rule_file_of_an_old_version.json", "{}"),
+                           ("backups/snapshot.json", "{}"), ("tools/platform-tools/adb", "")):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+
+    def scripts(self):
+        return (("run.sh", self.run_sh()), ("bridge.sh", self.bridge_sh(self.closed_port())))
+
+    def fresh(self, folder):
+        """A subtest starts as a test does: without this folder, with an empty scratch folder and an empty call log.
+        What one script left can then neither pass nor fail the subtest of the other."""
+        for used in (folder, self.scratch):
+            shutil.rmtree(used, ignore_errors=True)
+        self.scratch.mkdir()
+        self.log.unlink(missing_ok=True)
+
+    def test_an_update_removes_the_files_of_the_old_version_and_keeps_the_snapshots(self):
+        """The engine reads every rule file that lies in rules/: one that the new version no longer has must not stay.
+        The platform-tools stay only when the version is the same."""
+        for name, script in self.scripts():
+            for version, tools_kept in ((VERSION, True), ("0.0.1", False)):
+                with self.subTest(script=name, installed=version):
+                    self.fresh(self.installed)
+                    self.old_install(version, self.installed)
+                    self.pipe_to_bash(script)
+                    self.assert_installed()
+                    left = {str(path.relative_to(self.installed)) for path in self.installed.rglob("*_old_version.*")}
+                    self.assertEqual((left, (self.installed / "backups" / "snapshot.json").read_text(encoding="utf-8"),
+                                      (self.installed / "tools" / "platform-tools" / "adb").is_file()), (set(), "{}", tools_kept))
+
+    def test_an_install_folder_that_is_a_link_keeps_what_else_lies_behind_the_link(self):
+        """The folder behind a link that the user made can hold more than the tool: the clean-up line deletes nothing
+        through the link, at the same version and at an update. (At an update tools/ goes there too, as in a folder.)"""
+        real = self.tmp / "other disk"
+        # With and without a space in the name: a clean-up that splits names at spaces spares only the first three.
+        mine = ("file of the user.txt", "docs of the user/notes.txt", ".hidden of the user", "notes.txt", "photos/1.jpg", ".profile")
+        for name, script in self.scripts():
+            for version in (VERSION, "0.0.1", None):  # None: the first install, into a folder that holds no VERSION file yet
+                with self.subTest(script=name, installed=version):
+                    self.fresh(real)
+                    shutil.rmtree(self.installed, ignore_errors=True)  # a folder that a broken script put in the place of the link
+                    self.installed.unlink(missing_ok=True)
+                    self.installed.symlink_to(real, target_is_directory=True)
+                    self.old_install(version or VERSION, real)
+                    if version is None:
+                        (real / "VERSION").unlink()
+                    for file in mine:
+                        (real / file).parent.mkdir(exist_ok=True)
+                        (real / file).write_text("mine", encoding="utf-8")
+                    self.pipe_to_bash(script)
+                    self.assert_installed()
+                    self.assertEqual((self.installed.is_symlink(), [(real / file).is_file() and (real / file).read_text(encoding="utf-8") for file in mine],
+                                      (real / "backups" / "snapshot.json").read_text(encoding="utf-8"),
+                                      (real / "tools" / "platform-tools" / "adb").is_file()), (True, ["mine"] * len(mine), "{}", version == VERSION))
+
     def test_run_sh_in_a_terminal_window_opens_the_menu_on_the_terminal(self):
         code, shown = self.on_terminal([BASH], script=self.run_sh())
         self.assertEqual(code, 0, shown)
@@ -190,6 +261,7 @@ class TestInstallers(StubBin, unittest.TestCase):
         self.assertIn("neither 'unzip' nor 'python3' is installed", result.stderr)
         self.assertNotIn("command not found", result.stderr)
         self.assertFalse(self.installed.exists())
+        self.assertEqual(list(self.scratch.iterdir()), [], "the script left temporary files behind")
 
     def assert_bridge_started(self, result):
         """The launcher was run once for its version, without the token. Only then the app was opened, once, and the
@@ -218,17 +290,26 @@ class TestInstallers(StubBin, unittest.TestCase):
         # under "curl ... | bash" the stdin of the script is the rest of the script: an opener that reads it takes it.
         taken = self.tmp / "input of the opener"
         self.link("cat")
-        # This opener reads its input to the end. It returns when the bridge has started, or after 10 seconds.
-        self.recorder("xdg-open", f"cat > {shlex.quote(str(taken))}\n" + self.until_logged("--bridge") + self.record("opener-returns"))
-        result = self.pipe_to_bash(self.bridge_sh(self.closed_port()))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        end = time.monotonic() + 10  # the opener may write its last line after the script has ended
-        while len(self.calls()) < 4 and time.monotonic() < end:
-            time.sleep(0.01)
-        self.assertEqual(taken.read_bytes(), b"", "the opener got the rest of the script as its input")
-        names = [call[0] for call in self.calls()]
-        self.assertEqual((names[:1], sorted(names[1:3]), names[3:]), (["engine"], ["engine", "xdg-open"], ["opener-returns"]),
-                         "the bridge was not started while the opener was still running")
+        openers = ("xdg-open", "open", "start")  # the three lines of open_browser, in the order in which bridge.sh asks
+        for opener in openers:
+            with self.subTest(opener=opener):
+                for name in openers:  # only this opener is there: bridge.sh then takes its line
+                    (self.bin / name).unlink(missing_ok=True)
+                self.log.unlink(missing_ok=True)
+                taken.unlink(missing_ok=True)
+                # This opener reads its input to the end. It returns when the bridge has started, or after 10 seconds.
+                self.recorder(opener, f"echo OPENER-NOISE; echo OPENER-NOISE >&2\ncat > {shlex.quote(str(taken))}\n"
+                                      + self.until_logged("--bridge") + self.record("opener-returns"))
+                result = self.pipe_to_bash(self.bridge_sh(self.closed_port()))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("OPENER-NOISE", result.stdout + result.stderr, "the opener wrote into the output of the script")
+                end = time.monotonic() + 10  # the opener may write its last line after the script has ended
+                while len(self.calls()) < 4 and time.monotonic() < end:
+                    time.sleep(0.01)
+                self.assertEqual(taken.read_bytes(), b"", "the opener got the rest of the script as its input")
+                names = [call[0] for call in self.calls()]
+                self.assertEqual((names[:1], sorted(names[1:3]), names[3:]), (["engine"], ["engine", opener], ["opener-returns"]),
+                                 "the bridge was not started while the opener was still running")
 
     def without_python(self):
         """A Linux where the user is not root and has sudo and apt-get, but no Python. Returns the command that the launcher offers."""
