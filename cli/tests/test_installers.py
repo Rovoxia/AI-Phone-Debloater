@@ -212,12 +212,15 @@ class TestInstallers(StubBin, unittest.TestCase):
         """The folder behind a link that the user made can hold more than the tool: the clean-up line deletes nothing
         through the link, at the same version and at an update. (At an update tools/ goes there too, as in a folder.)"""
         real = self.tmp / "other disk"
-        self.installed.symlink_to(real, target_is_directory=True)
-        mine = ("file of the user.txt", "docs of the user/notes.txt", ".hidden of the user")
+        # With and without a space in the name: a clean-up that splits names at spaces spares only the first three.
+        mine = ("file of the user.txt", "docs of the user/notes.txt", ".hidden of the user", "notes.txt", "photos/1.jpg", ".profile")
         for name, script in self.scripts():
             for version in (VERSION, "0.0.1"):
                 with self.subTest(script=name, installed=version):
                     self.fresh(real)
+                    shutil.rmtree(self.installed, ignore_errors=True)  # a folder that a broken script put in the place of the link
+                    self.installed.unlink(missing_ok=True)
+                    self.installed.symlink_to(real, target_is_directory=True)
                     self.old_install(version, real)
                     for file in mine:
                         (real / file).parent.mkdir(exist_ok=True)
