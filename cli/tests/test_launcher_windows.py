@@ -66,29 +66,70 @@ done(written.value == len(keys), f"WriteConsoleInputW took {written.value} of {l
 
 
 def own_console():
-    """Popen arguments that give a process a console of its own. The window is hidden: nobody can type there."""
+    """Popen arguments that give a process a console of its own. The window is hidden: no person can type there, and
+    the tests type through the console API (type_keys)."""
     return {"creationflags": subprocess.CREATE_NEW_CONSOLE,
             "startupinfo": subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)}
+
+
+# The words that the reader below looks for in a line of the launcher: "exit" as a command, the text of an echo or rem
+# (up to the next "&" or "|"), and the label that a goto or a "call :" names.
+EXIT = re.compile(r"(?<![\w.:-])exit(?![\w.-])", re.IGNORECASE)
+SAID = re.compile(r"(^|[&|(@]\s*)(?:echo|rem)\b[^&|]*", re.IGNORECASE)
+JUMP = re.compile(r"(?<![\w.-])(?:goto\s+:?|call\s+:)([^\s&|()]+)", re.IGNORECASE)
+
+
+def launcher_problems(text):
+    """What is wrong in the text of the launcher: (open blocks at its end, lines with an exit that can lose its exit
+    code, jumps to a label that the file does not have). A reader of lines, not cmd.exe.
+
+    From inside a ( ) block that holds further commands, "exit /b 1" sets the error level, but cmd.exe can end with
+    exit code 0 when the launcher was started without "call": so PowerShell, Python and a CI step start it. The error
+    ends of the blocks jump to a label for that reason, and its "exit /b 1" stands outside every block. An exit also
+    counts as inside when its own line holds a parenthesis, or a command behind it.
+    """
+    depth, exits, labels, jumps = 0, [], {"eof"}, []
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if line.startswith("::"):
+            continue
+        if line.startswith(":"):
+            labels.add(line[1:].split()[0].lower())
+            continue
+        depth -= line.startswith(")")
+        # Without the character behind a caret, what stands in quotes, and what an echo or rem says: there "exit" is no command.
+        code = SAID.sub(r"\1", re.sub(r'"[^"]*"', "", re.sub(r"\^.", "", line)))
+        found = EXIT.search(code)
+        if found and (depth or "(" in code or ")" in code or re.search(r"(?<![<>])[&|]", code[found.end():])):
+            exits.append(f"line {number}: {line}")
+        jumps += [(number, name.lower()) for name in JUMP.findall(code)]
+        depth += line.endswith("(")
+    return depth, exits, [f"line {number}: {name}" for number, name in jumps if name not in labels]
 
 
 class TestWindowsLauncherText(unittest.TestCase):
     """What every system can read in the launcher."""
 
-    def test_every_exit_stands_outside_the_blocks(self):
-        # From inside a ( ) block that holds further commands, "exit /b 1" sets the error level, but cmd.exe can end with
-        # exit code 0 when the launcher was started without "call": so PowerShell, Python and a CI step start it. The
-        # error ends of the blocks jump to a label for that reason, and its "exit /b 1" stands outside every block.
-        depth, inside = 0, []
-        for number, line in enumerate((CLI / "bin" / "debloat.bat").read_text(encoding="ascii").splitlines(), 1):
-            line = line.strip()
-            if line.startswith("::"):
-                continue
-            depth -= line.startswith(")")
-            # Without what stands in quotes: there "exit" belongs to PowerShell or to Python.
-            if depth and re.search(r"(^|\s)exit(\s|$)", re.sub(r'"[^"]*"', "", line), re.IGNORECASE):
-                inside.append(f"line {number}: {line}")
-            depth += line.endswith("(")
-        self.assertEqual((depth, inside), (0, []))
+    def setUp(self):
+        self.lines = (CLI / "bin" / "debloat.bat").read_text(encoding="ascii").splitlines()
+
+    def test_every_exit_stands_outside_the_blocks_and_every_jump_has_its_label(self):
+        self.assertEqual(launcher_problems("\n".join(self.lines)), (0, [], []))
+
+    def test_the_reader_reports_an_exit_in_a_block_in_every_spelling_and_no_text_that_holds_the_word(self):
+        jump = self.lines.index("        goto :end_1")  # the first error end inside a block
+        for line, clean in (("exit /b 1", False), ("EXIT /B 1", False), ("exit/b 1", False), ("(exit /b 1)", False), ("echo.&exit /b 1", False),
+                            ("@exit /b 1", False), ("if defined X (exit /b 1) else (echo y)", False), ("goto :end1", False),
+                            ("echo [INFO] Press Ctrl+C to exit ^& close :^) the window.", True), ("rem no exit here: the jump ends the launcher", True),
+                            ("echo [INFO] Then goto https://www.python.org/downloads/ in a browser.", True)):
+            with self.subTest(line=line):
+                # The changed line stands in front of the jump, so the block still ends as it did.
+                text = "\n".join(self.lines[:jump] + ["        " + line] + self.lines[jump:])
+                self.assertEqual(launcher_problems(text) == (0, [], []), clean, launcher_problems(text))
+        end = self.lines.index("exit /b 1")  # the end that the label end_1 leads to, outside every block
+        for line in ("exit /b 1 & echo never", "if not defined PY (echo [ERROR] no Python & exit /b 1 & echo never)"):
+            with self.subTest(line=line):
+                self.assertNotEqual(launcher_problems("\n".join(self.lines[:end] + [line] + self.lines[end + 1:])), (0, [], []))
 
 
 @unittest.skipUnless(os.name == "nt", "debloat.bat is the launcher for Windows: cmd.exe runs it")
@@ -107,10 +148,11 @@ class TestWindowsLauncher(unittest.TestCase):
         (install / "VERSION").write_bytes(f"{VERSION}\n".encode("ascii"))
         self.output = self.tmp / "output.txt"
         self.system32 = Path(os.environ["SystemRoot"]) / "System32"
-        # SAFETY NET. A launcher that takes a start without a console for one at a console goes on to download the
-        # Python installer and to run it, on the computer that runs these tests. It saves the installer as
-        # %TEMP%\python-installer.exe. In the TEMP of these starts that name is a folder: the download has no file
-        # to write to, so there is nothing to run. The launcher installs in no other way.
+        # SAFETY NET. The test "the answer y starts the install" reaches the download of the Python installer on
+        # purpose, in every run, on the computer that runs these tests. A launcher with a broken console check and a
+        # default of yes would reach it too. The launcher saves the installer as %TEMP%\python-installer.exe. In the
+        # TEMP of these starts that name is a folder: the download has no file to write to, so there is nothing to
+        # run. The launcher installs in no other way.
         # Not a TEMP that does not exist: PowerShell writes a test file there when it starts, to learn the script
         # policy of the computer. Without a TEMP it may make the folder, or start in another language mode: the check
         # of the launcher would then not be the one that the computer of a user runs.
@@ -148,7 +190,10 @@ class TestWindowsLauncher(unittest.TestCase):
         """Types `text` at the console of the process `pid`, as a person at its keyboard does."""
         script = self.tmp / "type_keys.py"
         script.write_text(TYPE_KEYS, encoding="ascii")
-        typed = subprocess.run([sys.executable, str(script), str(pid), *(str(ord(char)) for char in text)], stdin=subprocess.DEVNULL,
+        # In a virtual environment sys.executable is a small program that starts the real interpreter as its child, without
+        # DETACHED_PROCESS: the child would get a console of its own, and AttachConsole refuses a process that has one.
+        python = getattr(sys, "_base_executable", None) or sys.executable
+        typed = subprocess.run([python, str(script), str(pid), *(str(ord(char)) for char in text)], stdin=subprocess.DEVNULL,
                                capture_output=True, text=True, timeout=TIME_LIMIT, check=False, creationflags=subprocess.DETACHED_PROCESS)
         self.assertEqual(typed.returncode, 0, f"the keys could not be typed at the console of the launcher: {typed.stderr}")
 
