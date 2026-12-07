@@ -73,16 +73,16 @@ def own_console():
 
 
 # What the reader below looks for in a line of the launcher: "exit" as a command, the label that a goto or a "call :"
-# names, and a line that is text only: one echo or rem, with no & | ( ) that could end its text.
-EXIT = re.compile(r"(?<![\w.:-])exit(?![\w.-])", re.IGNORECASE)
-JUMP = re.compile(r"(?<![\w.-])(?:goto(?:\s+:?|:)|call\s*:)([^\s&|()]+)", re.IGNORECASE)
-TEXT_ONLY = re.compile(r"@?(?:echo|rem)\b[^&|()]*", re.IGNORECASE)
+# names, and a line that is text only: one echo or rem, with no & | ( ) that could end its text (the & of >&2 ends none).
+EXIT = re.compile(r"(?<![\w.-])exit(?![\w.-])", re.IGNORECASE)
+JUMP = re.compile(r"(?<![\w.-])(?:goto(?:\s+|(?=:))|call\s*(?=:))(:?[^\s&|()]+)", re.IGNORECASE)
+TEXT_ONLY = re.compile(r"@?(?:echo|rem)\b(?:[<>]&\d|[^&|()])*", re.IGNORECASE)
 
 
 def launcher_problems(text):
     """What is wrong in the text of the launcher: (open blocks at its end, or a number below 0 for a ")" that ends no
     block; lines with an exit that can lose its exit code; jumps to a label that the file does not have). A reader of
-    lines, not cmd.exe: where it cannot tell, it reports.
+    lines, not cmd.exe: it knows the spellings that its test lists, and not what a %VARIABLE% holds.
 
     From inside a ( ) block that holds further commands, "exit /b 1" sets the error level, but cmd.exe can end with
     exit code 0 when the launcher was started without "call": so PowerShell, Python and a CI step start it. The error
@@ -91,27 +91,38 @@ def launcher_problems(text):
 
     The reader does not work out where the text of an echo ends. It leaves out a line that is one echo or rem without
     & | ( ), and takes the words exit and goto for commands everywhere else. So a text that holds one of these words
-    stands on an echo line of its own, with a caret in front of each & | ( ) of the text.
+    stands on an echo line of its own, with a caret in front of each & | ( ) of the text; the & of a redirection such
+    as >&2 behind the text needs none. Inside a block, a line that starts with a colon is read as code (a note there
+    is a rem line), and a "(" in the text of an echo is reported: cmd.exe opens no block there, and ends the block
+    around the line at the ")" behind it.
     """
-    depth, lowest, exits, labels, jumps = 0, 0, [], {"eof"}, []
-    for number, line in enumerate(text.splitlines(), 1):
-        line = line.strip()
-        if line.startswith("::"):
+    depth, lowest, exits, labels, jumps, joined = 0, 0, [], set(), [], ""
+    lines = text.splitlines()
+    for number, line in enumerate(lines, 1):
+        line = joined + line
+        if line.endswith("^") and not line.endswith("^^") and number < len(lines):
+            joined = line  # cmd.exe joins the next line to a line that ends with a caret
             continue
-        if line.startswith(":"):
-            labels.add(line[1:].split()[0].lower())
-            continue
-        # Without the character behind a caret and without what stands in quotes: there "exit" is no command and ")" ends no block.
-        code = re.sub(r'"[^"]*"', "", re.sub(r"\^.", "", line))
+        joined, line = "", line.strip()
+        if line.startswith(":") and not line.startswith("::"):
+            labels.add((line[1:].split() or [""])[0].lower())
+        if line.startswith(":") and not depth:
+            continue  # inside a block cmd.exe can run what stands behind an "&" of such a line: there it is read as code
+        # Without what stands in quotes, and without a caret and the sign behind it: there "exit" is no command and ")"
+        # ends no block. A letter behind a caret stays: e^xit is exit.
+        code = re.sub(r'"[^"]*"|\^(?:(\w)|.)', r"\1", line)
         if TEXT_ONLY.fullmatch(code):
             continue
         found = EXIT.search(code)
         if found and (depth or "(" in code or ")" in code or re.search(r"(?<![<>])[&|]", code[found.end():])):
             exits.append(f"line {number}: {line}")
+        if depth and re.search(r"(?<![\w.-])echo\b[^&|()]*\(", code, re.IGNORECASE):
+            lowest = -1  # a "(" in the text of an echo opens no block for cmd.exe, and the ")" behind it ends the block around the line
         jumps += [(number, name.lower()) for name in JUMP.findall(code)]
         depth += code.count("(") - code.count(")")  # every parenthesis: a block can open and close in the middle of a line
         lowest = min(lowest, depth)  # below 0, the count says nothing about the lines that follow
-    return depth or lowest, exits, [f"line {number}: {name}" for number, name in jumps if name not in labels]
+    # ":eof" with its colon is the end of the file. Without the colon cmd.exe looks for a label of that name.
+    return depth or lowest, exits, [f"line {number}: {name}" for number, name in jumps if name != ":eof" and name.removeprefix(":") not in labels]
 
 
 class TestWindowsLauncherText(unittest.TestCase):
@@ -123,34 +134,47 @@ class TestWindowsLauncherText(unittest.TestCase):
     def test_every_exit_stands_outside_the_blocks_and_every_jump_has_its_label(self):
         self.assertEqual(launcher_problems("\n".join(self.lines)), (0, [], []),
                          "An error end inside a block jumps to a label outside (goto :end_1). A text that holds the word exit or goto "
-                         "stands on an echo line of its own, with ^ in front of each & | ( ) of the text.")
+                         "stands on an echo line of its own, with ^ in front of each & | ( ) of the text (not in front of the & of >&2). "
+                         "Inside a block, an echo text holds no parenthesis without ^, and a note is a rem line.")
 
-    def test_the_reader_reports_an_exit_in_a_block_in_every_spelling_and_no_text_line_that_holds_the_word(self):
-        jump = self.lines.index("        goto :end_1")  # the first error end inside a block
-        reported = ("exit /b 1", "EXIT /B 1", "exit/b 1", "(exit /b 1)", "@exit /b 1", "if errorlevel 1 exit /b 1", "echo.&exit /b 1",
-                    "echo use rem for a note & exit /b 1", "if defined X (exit /b 1) else (echo y)",
-                    "if defined CONSOLE (echo [INFO] Nothing was installed.) else (exit /b 1)",
-                    "if defined CONSOLE (echo [INFO] Nothing was installed.) else exit /b 1", "goto :end1", "goto:end1", "call :find_consol", "call:find_consol",
+    def test_the_reader_reports_each_wrong_line_of_its_lists_and_no_right_one(self):
+        jump = self.lines.index("        goto :end_1")  # the first error end inside two blocks
+        reported = ("exit /b 1", "EXIT /B 1", "exit/b 1", "(exit /b 1)", "@exit /b 1", "e^xit /b 1", "exit /b%RC%", "if errorlevel 1 exit /b 1", "echo.&exit /b 1",
+                    "echo use rem for a note & exit /b 1", "echo a ^& b & exit /b 1", "ver>nul||exit /b 1", "echo %PY% | findstr /i python >nul || exit /b 1",
+                    'if not exist "%PY%" exit /b 1 >"%TEMP%\\debloat.log"', 'if "%X%"=="^" exit /b 1 & echo "never"',
+                    "if defined X (exit /b 1) else (echo y)", "if defined CONSOLE (echo [INFO] Nothing was installed.) else (exit /b 1)",
+                    "if defined CONSOLE (echo [INFO] Nothing was installed.) else exit /b 1",
+                    # A jump to a label that the launcher does not have. "eof" without its colon is such a label.
+                    "goto :end1", "goto:end1", "goto end1", "GOTO :END1", "goto eof", "call :find_consol", "call:find_consol", "CALL :FIND_CONSOL",
+                    # Inside a block cmd.exe can run what stands behind the "&" of the second of two colon lines.
+                    ":: a note\n:: a second note & exit /b 1",
+                    # Inside a block cmd.exe opens no block at the "(" of a text, and ends the block at its ")".
+                    "echo [INFO] Python (3.11 or newer) was not found.", "if defined CONSOLE echo [INFO] Python (3.11 or newer) was not found.",
                     # Text behind another command: the reader cannot tell it from a command, so it reports it.
                     "if defined CONSOLE echo [INFO] Press Ctrl+C to exit, or answer the question.")
         right = ("echo [INFO] Press Ctrl+C to exit ^& close :^) the window.", "echo [ERROR] PowerShell ended with exit code %ERRORLEVEL%.",
-                 "echo [INFO] Then goto https://www.python.org/downloads/ in a browser.", "rem no exit here: the jump ends the launcher",
-                 'powershell -NoProfile -Command "exit 1"', "call :find_console", "goto :eof", "goto:eof")
+                 "ECHO [ERROR] PowerShell ended with exit code %ERRORLEVEL%.", "echo [ERROR] PowerShell ended with exit code %ERRORLEVEL%. >&2",
+                 "echo [INFO] Then goto https://www.python.org/downloads/ in a browser.", "rem no exit here: the jump ends the launcher", "REM no exit here",
+                 'powershell -NoProfile -Command "exit 1"', "set EXIT_CODE=%ERRORLEVEL%", "call :find_console", "CALL :Find_Console",
+                 "goto :eof", "goto:eof", "goto :END_1", "if errorlevel 1 (goto :end_1)")
         for line in reported + right:
             with self.subTest(line=line):
                 # The changed line stands in front of the jump, so the block still ends as it did.
                 text = "\n".join(self.lines[:jump] + ["        " + line] + self.lines[jump:])
                 self.assertEqual(launcher_problems(text) == (0, [], []), line in right, launcher_problems(text))
         end = self.lines.index("exit /b 1")  # the end that the label end_1 leads to, outside every block
-        for line in ("exit /b 1 & echo never", "(exit /b 1)", "if defined X (exit /b 1)", "if not defined PY (echo [ERROR] no Python & exit /b 1)",
-                     "if defined X (echo y) else (exit /b 1)", "if errorlevel 1 (echo a) else (goto :nolabel)",
+        for line in ("exit /b 1 & echo never", "exit /b 1 || echo never", "(exit /b 1)", "if defined X (exit /b 1)",
+                     "if not defined PY (echo [ERROR] no Python & exit /b 1)", "if defined X (echo y) else (exit /b 1)", "if errorlevel 1 (echo a) else (goto :nolabel)",
                      "if defined X ( echo a\nexit /b 1\necho b )",  # a block that opens and closes in the middle of its lines
                      # A ")" that ends no block, and a "(" behind the block that brings the count back to 0.
-                     "echo 1) one\nif defined X (\nexit /b 1\n)\necho (2 two"):
+                     "echo 1) one\nif defined X (\nexit /b 1\n)\necho (2 two",
+                     # A caret at the end of a line joins the next line to it.
+                     "exit /b 1 ^\n    & echo never", "if defined X (\n    echo a\n) else ^\n    exit /b 1"):
             with self.subTest(line=line):
                 self.assertNotEqual(launcher_problems("\n".join(self.lines[:end] + [line] + self.lines[end + 1:])), (0, [], []))
-        # A text with a parenthesis is read: inside a block its ")" ends the block, so the exit on the next line stands outside.
-        closed = ["if defined X (", "echo one line )", "exit /b 1"]
+        # A text with a lone ")" is read as cmd.exe reads it: inside a block it ends the block, so the exit on the next line
+        # stands outside. A line that holds a colon alone is a label without a name.
+        closed = ["if defined X (", "echo one line )", ":", "exit /b 1"]
         self.assertEqual(launcher_problems("\n".join(self.lines[:end] + closed + self.lines[end + 1:])), (0, [], []))
 
 
