@@ -155,14 +155,18 @@ class ConnectionCase(unittest.TestCase):
         return (patch("builtins.input", fake_input), patch("sys.stdin", stdin),
                 patch.object(eng.DebloatEngine, "_tty", staticmethod(lambda: tty)), patch("connection.ui.stdin_is_terminal", lambda: tty))
 
-    def run_main(self, *argv, answers=(), tty=True, isatty=True):
-        """Exit code, stdout and stderr of main() for a command line, on the fake adb."""
-        keyboard, stdin, engine_terminal, ui_terminal = self.typing(answers, tty, isatty)
+    def run_main(self, *argv, answers=None, tty=True, isatty=True):
+        """Exit code, stdout and stderr of main() for a command line, on the fake adb.
+
+        Without a terminal and without `answers` the run must ask nothing. For a run that asks by design and gets the end
+        of its input (the menu, the y/N question of a change without --yes), pass answers=().
+        """
+        keyboard, stdin, engine_terminal, ui_terminal = self.typing(answers or (), tty, isatty)
         asked_before = len(self.asked)
         with keyboard, stdin, engine_terminal, ui_terminal, patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
             code = eng.main(["--adb-path", str(self.adb_file), *argv])
-        if not tty and answers == ():  # nobody is there: a question would get the end of the input, or wait at an open pipe
-            self.assertEqual(self.asked[asked_before:], [], argv)
+        if not tty and answers is None:  # nobody is there: a question would get the end of the input, or wait at an open pipe
+            self.assertEqual(self.asked[asked_before:], [], f"{argv} asked without a terminal. If it asks by design, pass answers=().")
         return code, out.getvalue(), err.getvalue()
 
     def client(self):
@@ -836,14 +840,24 @@ class TestQrPairingWithoutConnectPort(QrCase):
         self.assertEqual((err, self.asked.count(self.PORT_QUESTION)), ("", 1))
         self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234")
 
+    def test_at_a_terminal_the_menu_and_the_wizard_ask_for_the_port_too(self):
+        for devices, answers in (([PIXEL], ["w", "1", "41234", "0"]), ([], ["2", "41234", "0"])):  # without a phone the wizard opens by itself
+            self.devices, self.asked[:] = devices, []
+            _code, _out, err = self.pair("--interactive", answers=answers)
+            self.assertEqual((err, self.asked.count(self.PORT_QUESTION)), ("", 1), answers)
+            self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234", answers)
+
     def test_without_a_terminal_the_port_is_not_asked_for_and_the_error_names_the_way_on(self):
         # An agent runs --qr-pair and the user scans the code. A question there gets no answer: at the end of the input it
         # ended the run as "User cancelled input.", and at a pipe that stays open it waited without end.
-        code, _out, err = self.pair("--qr-pair", tty=False)
-        self.assertEqual((code, self.asked), (1, []))
-        self.assertEqual(err, "  [ERR] Pairing succeeded with 192.168.1.30, but the phone's connect port was not announced on this network. "
-                              "Turn Wireless debugging off and on again on the phone and try again, or use the IP address and port shown "
-                              "on the phone's Wireless debugging screen (in the CLI: --wireless IP:PORT).\n")
+        for isatty in (True, False):  # the null device of Windows; a pipe or a file. A port on the pipe is not taken either.
+            for answers in ((), ["41234"]):
+                with self.subTest(isatty=isatty, answers=answers):
+                    code, _out, err = self.pair("--qr-pair", answers=answers, tty=False, isatty=isatty)
+                    self.assertEqual((code, self.asked), (1, []))
+                    self.assertEqual(err, "  [ERR] Pairing succeeded with 192.168.1.30, but the phone's connect port was not announced on this network. "
+                                          "Turn Wireless debugging off and on again on the phone and try again, or use the IP address and port shown "
+                                          "on the phone's Wireless debugging screen (in the CLI: --wireless IP:PORT).\n")
 
 
 class TestQrPairingNeedsMdns(QrCase):
