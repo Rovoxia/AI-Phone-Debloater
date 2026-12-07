@@ -40,12 +40,12 @@ Not ready to open a pull request? Use an issue form instead: [request a rule](ht
   - `web/public/llms.txt` and `web/public/pricing.md`: the total and each tier.
   - `web/public/llms-full.txt`: "Key facts" (total, each tier, Tiers 1 to 3 together), the tier table of section 2, and the table of section 5 (each file, with its split by tier).
 
-  After check 2, the unit tests fail for a stale number in these places (`cli/tests/test_docs.py`): they compare the total, the count of each tier and the count of each file with the rule files. For any other number on a line about rules they know only that a number of `50` or more must be some current count, so a count that you add in a new place or in a new form needs your own look.
+  After check 2, the unit tests fail for a stale number in these places (`cli/tests/test_docs.py`): they compare the total, the count of each tier and the count of each file with the rule files. For any other number on a line about rules they know at most that a number of `50` or more, written without backquotes, must be some current count, so a count that you add in a new place or in a new form needs your own look.
 - **The protected list.** The list in section 4 of `web/public/llms-full.txt` must hold the same packages as `cli/rules/critical-do-not-touch.json`. After check 2, the unit tests fail when the two differ.
 - **A new rule file** also needs:
   - An entry in `COPY` in `web/src/data/brands.ts`, under the file's `oemId` in the dataset, with the `manufacturers` words that load the file. The unit tests fail without it. A header `manufacturer` of more than one word first needs a one-word `oemId` in `OEM_MAP` in `cli/generate_rules_dataset.py`. Add the `oemId` to `ORDER` in `brands.ts` too, or the site lists the brand after the protected list.
-  - A row in the OEM Coverage Matrix of `README.md` and in the table of section 5 of `web/public/llms-full.txt`, and the number of rule files there (the README's "Total" line and the first sentence of section 5).
-  - A line in the "Rule files" list of `prompt/master-prompt.md`, and for a new brand its name in the lists of brands: the sentence that starts with "It covers" in `web/public/llms.txt`, "Key facts" in `web/public/llms-full.txt` and the answer about OEM rules in `web/src/data/faq.ts`. No test notices when this point or the one before it is left out.
+  - A row in the OEM Coverage Matrix of `README.md` and in the table of section 5 of `web/public/llms-full.txt`, and the number of rule files there (the README's "Total" line and the first sentence of section 5). After check 2, the unit tests fail when a row or the number of rule files is missing or stale.
+  - A line in the "Rule files" list of `prompt/master-prompt.md`, and for a new brand its name in the lists of brands: the sentence that starts with "It covers" in `web/public/llms.txt`, "Key facts" in `web/public/llms-full.txt` and the answer about OEM rules in `web/src/data/faq.ts`. No test notices when this point is left out.
 
 ---
 
