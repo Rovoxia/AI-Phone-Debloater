@@ -63,7 +63,7 @@ class TestQuotedCounts(unittest.TestCase):
             for number, line in enumerate(read(doc).splitlines(), 1):
                 if ABOUT_RULES.search(line):
                     # ponytail: numbers under 50 are not checked; versions, steps and small table cells look the same.
-                    # A number passes when it is any current count. The two tests below compare by tier and by file.
+                    # A number passes when it is any current count. The three tests below compare by tier, by sum and by file.
                     stale += [f"{doc}:{number}: {n}" for n in NUMBER.findall(CODE_SPAN.sub("", line))
                               if int(n) >= 50 and int(n) not in self.counts]
         self.assertEqual(stale, [], f"Not a current rule count ({sorted(self.counts)}). Update the number, or reword the line if it is not a count.")
@@ -72,7 +72,8 @@ class TestQuotedCounts(unittest.TestCase):
         for doc, pattern, tier_first in TIER_COUNTS:
             with self.subTest(doc=doc, pattern=pattern):
                 stated = [pair if tier_first else pair[::-1] for pair in re.findall(pattern, read(doc), re.MULTILINE)]
-                self.assertEqual({int(tier): int(count) for tier, count in stated}, self.per_tier,
+                # Sets of pairs, not a dict: a dict keeps the last statement of a tier, so a stale one before it would pass.
+                self.assertEqual({(int(tier), int(count)) for tier, count in stated}, set(self.per_tier.items()),
                                  "Update the count. If the line has a new form, update its pattern in TIER_COUNTS.")
 
     def test_a_line_that_states_a_sum_states_the_current_one(self):
@@ -86,14 +87,16 @@ class TestQuotedCounts(unittest.TestCase):
     def test_a_row_that_names_a_rule_file_states_the_count_of_that_file(self):
         readme, reference = read("README.md"), read("web/public/llms-full.txt")
         # README: the OEM Coverage Matrix. llms-full.txt: the table of section 5, with the split by tier.
-        self.assertEqual(dict(re.findall(r"\(cli/rules/([\w-]+\.json)\) \| (\d+) \|", readme)),
-                         {name: str(count) for name, count in self.per_file.items()})
-        self.assertEqual({name: (count, split.strip()) for name, count, split
+        # Sets of every match: a second row or sentence of the same form with a stale number fails too.
+        self.assertEqual(set(re.findall(r"\(cli/rules/([\w-]+\.json)\) \| (\d+) \|", readme)),
+                         {(name, str(count)) for name, count in self.per_file.items()})
+        self.assertEqual({(name, count, split.strip()) for name, count, split
                           in re.findall(r"^\| `([\w-]+\.json)` \|[^|]*\| (\d+) \|([^|]*)\|", reference, re.MULTILINE)},
-                         {name: (str(count), "blocked" if self.split[name, 4] else " / ".join(str(self.split[name, tier]) for tier in (1, 2, 3)))
+                         {(name, str(count), "blocked" if self.split[name, 4] else " / ".join(str(self.split[name, tier]) for tier in (1, 2, 3)))
                           for name, count in self.per_file.items()})
-        self.assertIn(f"across {len(self.per_file)} rule databases", readme)
-        self.assertIn(f"`cli/rules/` has {len(self.per_file)} files", reference)
+        files = {str(len(self.per_file))}
+        self.assertEqual(set(re.findall(r"across (\d+) rule databases", readme)), files)
+        self.assertEqual(set(re.findall(r"`cli/rules/` has (\d+) files", reference)), files)
 
     def test_readme_badge_shows_the_rule_total(self):
         badges = BADGE.findall(read("README.md"))
@@ -111,7 +114,9 @@ class TestQuotedVersions(unittest.TestCase):
         pinned = set(RUFF.findall(read(".github/workflows/ci.yml")))
         self.assertEqual(len(pinned), 1, pinned)
         for doc in ("CONTRIBUTING.md", "test_all.bat"):
-            self.assertEqual(set(RUFF.findall(read(doc))), pinned, doc)
+            # Every version on a line that names ruff, also where the line is no install command.
+            named = {version for line in read(doc).splitlines() if "ruff" in line.lower() for version in re.findall(r"\d+\.\d+\.\d+", line)}
+            self.assertEqual(named, pinned, f"{doc}: a line that names ruff states another version than CI installs")
 
 
 if __name__ == "__main__":
