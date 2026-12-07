@@ -34,7 +34,7 @@ SUMS = (
     ("web/public/llms-full.txt", r"^- (\d+) curated rules:.* (\d+) rules can be acted on", ("all rules", "Tiers 1 to 3")),
     ("web/public/pricing.md", r"^- (\d+) curated rules in four tiers", ("all rules",)),
 )
-RUFF = re.compile(r"ruff==([\d.]+)")
+RUFF = re.compile(r"ruff==(\d+(?:\.\d+)*)")
 
 
 def read(path):
@@ -113,10 +113,16 @@ class TestQuotedVersions(unittest.TestCase):
     def test_the_ruff_that_the_documents_name_is_the_ruff_of_ci(self):
         pinned = set(RUFF.findall(read(".github/workflows/ci.yml")))
         self.assertEqual(len(pinned), 1, pinned)
+        (pin,) = pinned
+        # A version in running text is found by its three parts, so the pin needs three.
+        self.assertRegex(pin, r"\A\d+\.\d+\.\d+\Z", "Pin ruff in ci.yml with a version of three parts (0.18.0, not 0.18).")
         for doc in ("CONTRIBUTING.md", "test_all.bat"):
-            # Every version on a line that names ruff, also where the line is no install command.
-            named = {version for line in read(doc).splitlines() if "ruff" in line.lower() for version in re.findall(r"\d+\.\d+\.\d+", line)}
-            self.assertEqual(named, pinned, f"{doc}: a line that names ruff states another version than CI installs")
+            lines = [(f"{doc}:{number}", line) for number, line in enumerate(read(doc).splitlines(), 1) if "ruff" in line.lower()]
+            self.assertTrue(any(RUFF.search(line) for _place, line in lines), f"{doc} holds no install command of the form ruff=={pin}")
+            # The version of each install command, and every version of three parts on a line that names ruff.
+            named = {(place, version) for place, line in lines for version in RUFF.findall(line) + re.findall(r"\d+\.\d+\.\d+", line)}
+            self.assertEqual({found for found in named if found[1] != pin}, set(),
+                             f"CI installs ruff {pin}. Update the version, or move the version of another tool to a line that does not name ruff.")
 
 
 if __name__ == "__main__":
