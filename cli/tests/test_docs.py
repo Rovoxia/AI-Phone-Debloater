@@ -35,6 +35,8 @@ SUMS = (
     ("web/public/pricing.md", r"^- (\d+) curated rules in four tiers", ("all rules",)),
 )
 RUFF = re.compile(r"ruff==(\d+(?:\.\d+)*)")
+# A pip command that installs ruff without "ruff==": up to the next "&", "|" or ";".
+RUFF_UNPINNED = re.compile(r"pip install(?![^&|;]*ruff==)[^&|;]*\bruff\b")
 
 
 def read(path):
@@ -123,6 +125,10 @@ class TestQuotedVersions(unittest.TestCase):
             named = {(place, version) for place, line in lines for version in RUFF.findall(line) + re.findall(r"\d+\.\d+\.\d+", line)}
             self.assertEqual({found for found in named if found[1] != pin}, set(),
                              f"CI installs ruff {pin}. Update the version, or move the version of another tool to a line that does not name ruff.")
+        # The pin in another place of the file does not make a command without one right.
+        for doc in (".github/workflows/ci.yml", "CONTRIBUTING.md", "test_all.bat"):
+            unpinned = [f"{doc}:{number}" for number, line in enumerate(read(doc).splitlines(), 1) if RUFF_UNPINNED.search(line)]
+            self.assertEqual(unpinned, [], f"An install command of ruff without ruff=={pin}")
 
 
 if __name__ == "__main__":
