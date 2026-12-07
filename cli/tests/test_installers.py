@@ -215,20 +215,23 @@ class TestInstallers(StubBin, unittest.TestCase):
         # With and without a space in the name: a clean-up that splits names at spaces spares only the first three.
         mine = ("file of the user.txt", "docs of the user/notes.txt", ".hidden of the user", "notes.txt", "photos/1.jpg", ".profile")
         for name, script in self.scripts():
-            for version in (VERSION, "0.0.1"):
+            for version in (VERSION, "0.0.1", None):  # None: the first install, into a folder that holds no VERSION file yet
                 with self.subTest(script=name, installed=version):
                     self.fresh(real)
                     shutil.rmtree(self.installed, ignore_errors=True)  # a folder that a broken script put in the place of the link
                     self.installed.unlink(missing_ok=True)
                     self.installed.symlink_to(real, target_is_directory=True)
-                    self.old_install(version, real)
+                    self.old_install(version or VERSION, real)
+                    if version is None:
+                        (real / "VERSION").unlink()
                     for file in mine:
                         (real / file).parent.mkdir(exist_ok=True)
                         (real / file).write_text("mine", encoding="utf-8")
                     self.pipe_to_bash(script)
                     self.assert_installed()
                     self.assertEqual((self.installed.is_symlink(), [(real / file).is_file() and (real / file).read_text(encoding="utf-8") for file in mine],
-                                      (real / "backups" / "snapshot.json").read_text(encoding="utf-8")), (True, ["mine"] * len(mine), "{}"))
+                                      (real / "backups" / "snapshot.json").read_text(encoding="utf-8"),
+                                      (real / "tools" / "platform-tools" / "adb").is_file()), (True, ["mine"] * len(mine), "{}", version == VERSION))
 
     def test_run_sh_in_a_terminal_window_opens_the_menu_on_the_terminal(self):
         code, shown = self.on_terminal([BASH], script=self.run_sh())
