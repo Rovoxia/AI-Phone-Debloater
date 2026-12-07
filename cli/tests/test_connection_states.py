@@ -133,7 +133,7 @@ class ConnectionCase(unittest.TestCase):
         self.probes.append(ip)
         return f"{ip}:{port}" if ip in self.listening else None
 
-    def typing(self, answers, tty):
+    def typing(self, answers, tty, isatty=True):
         """The patches of a session at the keyboard: `answers` are typed in turn, then the input ends.
 
         An answer is taken only when its question is asked, so a generator can check what happened before it.
@@ -148,17 +148,21 @@ class ConnectionCase(unittest.TestCase):
                 raise EOFError from None
 
         stdin = MagicMock()
-        # True whatever `tty` is: Python says that of NUL on Windows, the input that a program without a terminal often
-        # gets there. A question that looks at sys.stdin.isatty() alone is asked in a test without a terminal, and fails it.
-        stdin.isatty.return_value = True
+        # True also without a terminal, unless the test says otherwise: Python says that of NUL on Windows, the input that a
+        # program without a terminal often gets there, so a question that looks at sys.stdin.isatty() alone is asked in such
+        # a test. `isatty=False` is what Python says of a pipe or a file: for a question that must be asked there.
+        stdin.isatty.return_value = isatty
         return (patch("builtins.input", fake_input), patch("sys.stdin", stdin),
                 patch.object(eng.DebloatEngine, "_tty", staticmethod(lambda: tty)), patch("connection.ui.stdin_is_terminal", lambda: tty))
 
-    def run_main(self, *argv, answers=(), tty=True):
+    def run_main(self, *argv, answers=(), tty=True, isatty=True):
         """Exit code, stdout and stderr of main() for a command line, on the fake adb."""
-        keyboard, stdin, engine_terminal, ui_terminal = self.typing(answers, tty)
+        keyboard, stdin, engine_terminal, ui_terminal = self.typing(answers, tty, isatty)
+        asked_before = len(self.asked)
         with keyboard, stdin, engine_terminal, ui_terminal, patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
             code = eng.main(["--adb-path", str(self.adb_file), *argv])
+        if not tty and answers == ():  # nobody is there: a question would get the end of the input, or wait at an open pipe
+            self.assertEqual(self.asked[asked_before:], [], argv)
         return code, out.getvalue(), err.getvalue()
 
     def client(self):
@@ -794,8 +798,8 @@ class QrCase(ConnectionCase):
 
 
 class TestQrPairingWithoutConnectPort(QrCase):
-    """The phone was paired, but the network does not announce its connect port. The CLI asks for the port where a
-    question can be answered: at a terminal, and in the menu, which takes every answer from its input."""
+    """The phone was paired, but the network does not announce its connect port. --qr-pair asks for the port at a
+    terminal only. The menu and the wizard ask also without one, as in 1.4.0: whoever feeds them their lines can answer."""
 
     def phone(self, serial, bare):
         shown = re.findall(r"Session ID: (\w+)", sys.stdout.getvalue()) if bare == "mdns services" else []
@@ -821,8 +825,14 @@ class TestQrPairingWithoutConnectPort(QrCase):
         self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234")
 
     def test_the_menu_asks_for_the_port_also_when_its_answers_come_from_a_pipe(self):
-        # Whoever feeds the menu its lines answers this question as every other one: only --qr-pair has nobody there.
-        _code, _out, err = self.pair("--interactive", answers=["w", "1", "41234", "0"], tty=False)
+        # Whoever feeds the menu its lines can answer this question too: only --qr-pair has nobody there.
+        _code, _out, err = self.pair("--interactive", answers=["w", "1", "41234", "0"], tty=False, isatty=False)
+        self.assertEqual((err, self.asked.count(self.PORT_QUESTION)), ("", 1))
+        self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234")
+
+    def test_the_wizard_asks_for_the_port_also_when_its_answers_come_from_a_pipe(self):
+        self.devices = []  # no phone attached; the menu opens all the same, and c opens the wizard
+        _code, _out, err = self.pair("--interactive", answers=["c", "2", "41234", "0"], tty=False, isatty=False)
         self.assertEqual((err, self.asked.count(self.PORT_QUESTION)), ("", 1))
         self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234")
 

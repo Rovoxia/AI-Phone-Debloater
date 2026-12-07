@@ -255,7 +255,7 @@ class ConnectionUI:
         """Execute Wireless QR code pairing step progress.
 
         `ask_port`: ask for the phone's connect port when the network does not announce it. The menu and the wizard
-        ask, as they ask everything else. --qr-pair asks only at a terminal.
+        ask also without a terminal, as in 1.4.0: whoever feeds them their lines can answer. --qr-pair asks only at a terminal.
         """
         print(f"\n  {cyan('[1/5]')} Initializing ADB and mDNS services...")
         self.mgr.initialize()
