@@ -339,6 +339,13 @@ class TestWindowsLauncher(unittest.TestCase):
         self.assertIn("no action given and stdin is not a terminal", output, shown)
         self.assertNotIn("Interactive Mode", output, shown)
 
+    def test_started_without_call_the_exit_code_of_the_engine_arrives(self):
+        # The two ends of the main part: "if defined ENGINE_ARGS exit /b %RC%" with an argument, the last "exit /b %RC%" without one.
+        for args in (("--no-such-flag",), ()):
+            with self.subTest(args=args):
+                code, output = self.run_launcher(*args, env=self.with_python(), stdin=subprocess.PIPE, call=False)
+                self.assertEqual(code, 2, self.shown(code, output))
+
     def a_new_process_gets_a_console(self):
         probe = subprocess.run([sys.executable, "-c", IS_CONSOLE], timeout=TIME_LIMIT, check=False, **own_console())
         self.assertEqual(probe.returncode, 0, "on this computer a new process with a console of its own does not have that console "
