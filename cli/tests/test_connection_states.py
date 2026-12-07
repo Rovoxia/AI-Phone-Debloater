@@ -148,7 +148,9 @@ class ConnectionCase(unittest.TestCase):
                 raise EOFError from None
 
         stdin = MagicMock()
-        stdin.isatty.return_value = tty
+        # True whatever `tty` is: Python says that of NUL on Windows, the input that a program without a terminal often
+        # gets there. A question that looks at sys.stdin.isatty() alone is asked in a test without a terminal, and fails it.
+        stdin.isatty.return_value = True
         return (patch("builtins.input", fake_input), patch("sys.stdin", stdin),
                 patch.object(eng.DebloatEngine, "_tty", staticmethod(lambda: tty)), patch("connection.ui.stdin_is_terminal", lambda: tty))
 
@@ -792,7 +794,8 @@ class QrCase(ConnectionCase):
 
 
 class TestQrPairingWithoutConnectPort(QrCase):
-    """The phone was paired, but the network does not announce its connect port. At a terminal the CLI asks for the port."""
+    """The phone was paired, but the network does not announce its connect port. The CLI asks for the port where a
+    question can be answered: at a terminal, and in the menu, which takes every answer from its input."""
 
     def phone(self, serial, bare):
         shown = re.findall(r"Session ID: (\w+)", sys.stdout.getvalue()) if bare == "mdns services" else []
@@ -802,15 +805,31 @@ class TestQrPairingWithoutConnectPort(QrCase):
             return 0, "Successfully paired to 192.168.1.30:37001 [guid=adb-ZY22ABCDEF-a1b2c3]\n", ""
         return ConnectionCase.phone(self, serial, bare)
 
-    def test_without_a_terminal_the_port_is_not_asked_for_and_the_error_names_the_way_on(self):
-        # An agent runs --qr-pair and the user scans the code. A question there gets no answer: at the end of the input it
-        # ended the run as "User cancelled input.", and at a pipe that stays open it waited without end.
+    PORT_QUESTION = "  Enter the 5-digit port shown under 'IP address & Port' (e.g. 39441): "
+
+    def pair(self, *argv, **keyboard):
         clock = MagicMock()  # the 30 seconds in which the flow looks for the connect port take no real time
         clock.now = 0.0
         clock.time.side_effect = lambda: clock.now
         clock.sleep.side_effect = lambda seconds: setattr(clock, "now", clock.now + seconds)
         with patch("connection.qr_pairing.time", clock):
-            code, _out, err = self.run_main("--qr-pair", tty=False)
+            return self.run_main(*argv, **keyboard)
+
+    def test_at_a_terminal_the_typed_port_connects_the_phone(self):
+        code, _out, err = self.pair("--qr-pair", answers=["41234"])
+        self.assertEqual((code, err, self.asked), (0, "", [self.PORT_QUESTION]))
+        self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234")
+
+    def test_the_menu_asks_for_the_port_also_when_its_answers_come_from_a_pipe(self):
+        # Whoever feeds the menu its lines answers this question as every other one: only --qr-pair has nobody there.
+        _code, _out, err = self.pair("--interactive", answers=["w", "1", "41234", "0"], tty=False)
+        self.assertEqual((err, self.asked.count(self.PORT_QUESTION)), ("", 1))
+        self.assertEqual(self.pairing_commands()[-1], "connect 192.168.1.30:41234")
+
+    def test_without_a_terminal_the_port_is_not_asked_for_and_the_error_names_the_way_on(self):
+        # An agent runs --qr-pair and the user scans the code. A question there gets no answer: at the end of the input it
+        # ended the run as "User cancelled input.", and at a pipe that stays open it waited without end.
+        code, _out, err = self.pair("--qr-pair", tty=False)
         self.assertEqual((code, self.asked), (1, []))
         self.assertEqual(err, "  [ERR] Pairing succeeded with 192.168.1.30, but the phone's connect port was not announced on this network. "
                               "Turn Wireless debugging off and on again on the phone and try again, or use the IP address and port shown "

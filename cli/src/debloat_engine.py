@@ -1834,7 +1834,7 @@ def run(args, logger, exports, state):
         engine.connection_ui.handle_diagnostics_flow()
         return 0
     if args.qr_pair:
-        if not engine.connection_ui.handle_qr_flow(): raise DebloatError("QR pairing did not connect a phone.")
+        if not engine.connection_ui.handle_qr_flow(ask_port=engine._tty()): raise DebloatError("QR pairing did not connect a phone.")
         return 0
     if args.switch_transport:
         engine.switch_transport(args.switch_transport, args.wireless)  # it connects first, unless a dry run refuses the switch

@@ -251,8 +251,12 @@ class ConnectionUI:
         self.print_connected_device_banner(dev)
         return dev
 
-    def handle_qr_flow(self) -> DeviceInfo:
-        """Execute Wireless QR code pairing step progress."""
+    def handle_qr_flow(self, ask_port: bool = True) -> DeviceInfo:
+        """Execute Wireless QR code pairing step progress.
+
+        `ask_port`: ask for the phone's connect port when the network does not announce it. The menu and the wizard
+        ask, as they ask everything else. --qr-pair asks only at a terminal.
+        """
         print(f"\n  {cyan('[1/5]')} Initializing ADB and mDNS services...")
         self.mgr.initialize()
         # The phone that scans the code announces itself over mDNS. Without it the wait below could only run out.
@@ -287,9 +291,9 @@ class ConnectionUI:
             sys.stdout.flush()
 
         def on_port_prompt(phone_ip: str) -> int | None:
-            if not stdin_is_terminal():
-                # Nobody can answer: the question would end the run as "cancelled", or wait without end at an open pipe.
-                # Without a port the pairing ends with the error that names the phone's address and --wireless IP:PORT.
+            if not ask_port:
+                # --qr-pair without a terminal: the question would end the run as "cancelled", or wait without end at an
+                # open pipe. Without a port the pairing ends with the error that names the phone's address and --wireless IP:PORT.
                 return None
             print()
             print(f"\n  {green(bold('[+] Encrypted pairing confirmed with phone!'))}")
