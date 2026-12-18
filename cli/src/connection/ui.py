@@ -53,6 +53,22 @@ def _supports_color() -> bool:
 USE_COLOR = _supports_color()
 
 
+def stdin_is_terminal() -> bool:
+    """A person can type an answer. Without one a question gets none: the end of the input, or a wait without end at an open pipe."""
+    try:
+        if sys.stdin is None or not sys.stdin.isatty():
+            return False
+        if sys.platform == "win32":
+            # isatty() is also True for NUL on Windows; only a real console has a console mode.
+            import ctypes
+            import msvcrt
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            return bool(ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(ctypes.c_uint32())))
+        return True
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
 def _c(text: str, code: str) -> str:
     return f"{code}{text}\033[0m" if USE_COLOR else text
 
@@ -235,8 +251,12 @@ class ConnectionUI:
         self.print_connected_device_banner(dev)
         return dev
 
-    def handle_qr_flow(self) -> DeviceInfo:
-        """Execute Wireless QR code pairing step progress."""
+    def handle_qr_flow(self, ask_port: bool = True) -> DeviceInfo:
+        """Execute Wireless QR code pairing step progress.
+
+        `ask_port`: ask for the phone's connect port when the network does not announce it. The menu and the wizard
+        ask also without a terminal, as in 1.4.0: whoever feeds them their lines can answer. --qr-pair asks only at a terminal.
+        """
         print(f"\n  {cyan('[1/5]')} Initializing ADB and mDNS services...")
         self.mgr.initialize()
         # The phone that scans the code announces itself over mDNS. Without it the wait below could only run out.
@@ -271,6 +291,10 @@ class ConnectionUI:
             sys.stdout.flush()
 
         def on_port_prompt(phone_ip: str) -> int | None:
+            if not ask_port:
+                # --qr-pair without a terminal: the question would end the run as "cancelled", or wait without end at an
+                # open pipe. Without a port the pairing ends with the error that names the phone's address and --wireless IP:PORT.
+                return None
             print()
             print(f"\n  {green(bold('[+] Encrypted pairing confirmed with phone!'))}")
             print(f"  {yellow('Notice: Wi-Fi network did not forward mDNS connection port.')}")
@@ -367,7 +391,7 @@ class ConnectionUI:
         Only a yes typed at a terminal counts: the search opens 254 connections on a network that
         may not be the user's own, and no flag answers for them.
         """
-        if not sys.stdin.isatty():
+        if not stdin_is_terminal():
             print(yellow("No phone found by mDNS. The 254 addresses of this network were not tried: "
                          "that needs a yes at a terminal."))
             return False
@@ -451,7 +475,7 @@ class ConnectionUI:
 
         # The export question needs a person at a terminal. A script or an agent has none, and a pipe
         # that stays open on stdin would hold the question forever: the report above is the result.
-        if not sys.stdin.isatty():
+        if not stdin_is_terminal():
             return
         try:
             choice = ask("  [c] Copy / Export Diagnostic Report  [Enter] Return to menu: ").strip().lower()

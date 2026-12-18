@@ -215,6 +215,15 @@ class TestLauncherStart(LauncherCase):
         self.assertNotIn("ADB", result.stdout + result.stderr)
         self.assertEqual(sorted(p.name for p in (self.tmp / "repo" / "cli").iterdir()), ["bin"])
 
+    def test_start_by_a_relative_path_works_with_a_cdpath_of_the_user(self):
+        # With a CDPATH that names a folder, "cd repo/cli/bin" prints where it went, and "$(cd ... && pwd)" then holds two
+        # lines. "." in the CDPATH is enough, and the documents start the launcher just so: bash cli/bin/debloat.sh
+        self.python("python3", "3.12.4")
+        result = subprocess.run([BASH, "repo/cli/bin/debloat.sh", "--version"], env=self.env(CDPATH=f".:{self.home}"), cwd=self.tmp,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True, timeout=60, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [self.engine_call("3.12.4", "--version")])
+
     def test_engine_may_fetch_adb_unless_the_user_has_set_the_variable(self):
         self.python("python3", "3.12.4")
         arguments = ("--scan", "--report-json", "my report.json")

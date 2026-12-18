@@ -59,7 +59,7 @@ curl -fsSL https://debloater.rovoxia.com/run.sh | bash
 - **On macOS / Linux:**
   Open terminal and run `bash cli/bin/debloat.sh`
 
-*(The launcher looks for Python 3.11 or newer and asks before it installs it; where it cannot ask, it installs nothing. The engine finds ADB on `PATH`, in `cli/tools/platform-tools` or in the usual install folders. Started by the launcher, an engine that finds none downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into `cli/tools`; set `AI_PHONE_DEBLOATER_FETCH_ADB` to `0` to forbid that.)*
+*(The launcher looks for Python 3.11 or newer and asks before it installs it; where it cannot ask, it installs nothing. The engine finds ADB in `cli/tools/platform-tools`, on `PATH` or in the usual install folders. Started by the launcher, an engine that finds none downloads Android platform-tools (Windows, macOS, x86-64 Linux) from `dl.google.com` into `cli/tools`; set `AI_PHONE_DEBLOATER_FETCH_ADB` to `0` to forbid that.)*
 
 ---
 
@@ -98,9 +98,9 @@ bash cli/bin/debloat.sh --restore --package com.facebook.katana   # bring one ap
   1. Make sure phone and PC are connected to the same Wi-Fi.
   2. On phone: **Settings → Developer Options → Wireless Debugging** (turn ON).
   3. Tap **"Pair device with pairing code"** to view the IP:Port and 6-digit code.
-  4. Run launcher, press **`w`**, then select **`3`** to pair with the 6-digit code (or **`1`** to pair via QR code; **`4`** lists the endpoints that mDNS finds and, when it finds none, asks before it tries TCP port `5555` on the `254` addresses of the computer's network). After pairing, run:
+  4. Run launcher, press **`w`**, then select **`3`** to pair with the 6-digit code (or **`1`** to pair via QR code; **`4`** lists the endpoints that mDNS finds and, when it finds none, asks before it tries TCP port `5555` on the `254` addresses of the computer's network). After pairing, run (on Windows: `cli\bin\debloat.bat --wireless <ip>:<port>`):
      ```bash
-     python cli/src/debloat_engine.py --wireless <ip>:<port>
+     bash cli/bin/debloat.sh --wireless <ip>:<port>
      ```
 
 ---

@@ -146,7 +146,8 @@ jobs:
           fi
 
       # The one-line installers copy cli/* and VERSION into one folder: VERSION then lies beside bin\ and not
-      # two levels above it, and only this step starts debloat.bat from such a folder.
+      # two levels above it. This step makes such a folder from the checkout and starts its launcher there.
+      # cli/tests/test_launcher_windows.py builds the same layout in a temporary folder for its own starts.
       # The input is empty: without a console the launcher asks nothing and waits for no key, also on an error path.
       # The launcher prints a footer after the engine ends, so the version line is looked for as a whole line.
       # "shell: bash" sets pipefail: an exit code of the launcher other than 0 fails the step through the pipe.
