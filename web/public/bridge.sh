@@ -15,6 +15,16 @@ echo "========================================================"
 echo "  AI-Phone-Debloater WebApp Local ADB Bridge (Linux/macOS)"
 echo "========================================================"
 
+# Behind a line of the sync that may fail without harm. "|| true" there would also hide a stop key: Ctrl+\ ends the
+# command and not bash, which ignores that key, and the script would go on, copy the new files and start the bridge.
+# So a command that a signal ended (a code above 128) ends the script with that code.
+unless_stopped() {
+    local code=$?
+    if [ "${code}" -gt 128 ]; then
+        exit "${code}"
+    fi
+}
+
 # --- Helper: sync repo zip ---
 sync_repo() {
     local zipfile extracted_root source_subfolder new_versionfile installed_version
@@ -78,7 +88,7 @@ sync_repo() {
         if [ -n "${installed_version}" ]; then
             echo "[INFO] Version update detected (${installed_version} -> ${new_version}). Refreshing binaries and ADB tools..."
         fi
-        rm -rf "${INSTALL_DIR}/tools" 2>/dev/null || true
+        rm -rf "${INSTALL_DIR}/tools" 2>/dev/null || unless_stopped
     fi
 
     mkdir -p "${INSTALL_DIR}"
@@ -86,7 +96,7 @@ sync_repo() {
     # backups: an older version saved its snapshots there, and the engine still restores from them
     # No "/" behind the folder: find does not go into a start folder that is a link, so this line deletes nothing
     # through a link that the user made. Such a folder keeps the files that a new version no longer has.
-    find "${INSTALL_DIR}" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || true
+    find "${INSTALL_DIR}" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || unless_stopped
 
     # Copy updated CLI files
     cp -R "${source_subfolder}/"* "${INSTALL_DIR}/"

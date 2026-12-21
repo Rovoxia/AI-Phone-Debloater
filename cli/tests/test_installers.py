@@ -408,6 +408,30 @@ class TestInstallers(Download, StubBin, unittest.TestCase):
                 result = self.pipe_to_bash(offline, "--version")
                 self.assertEqual((result.returncode, self.calls()), (37, []), result.stderr)
 
+    def test_a_signal_that_ends_the_removal_of_the_old_files_ends_the_script(self):
+        """The two lines that remove the old files may fail without harm. A command that a signal ended has not failed:
+        Ctrl+\\ ends rm or find and not bash, which ignores that key. Who stops the script does not want the new files
+        copied over what is left and the tool, or the bridge, started."""
+        find = shlex.quote(shutil.which("find"))
+        # The rm that the scripts find, started with the folders behind that of the stand-ins as its PATH: where a guard
+        # stands in front of rm, it looks there for the rm behind it.
+        rm = f"PATH={shlex.quote(os.pathsep.join(map(str, self.path[1:])))} exec {shlex.quote(os.path.realpath(self.bin / 'rm'))}"
+        stand_ins = (("rm", f'case "$*" in "-rf "*/tools) kill -TERM $$ ;; esac\n{rm} "$@"\n'),
+                     ("find", f'case " $* " in *" -exec "*) kill -TERM $$ ;; esac\nexec {find} "$@"\n'))
+        for name, script in self.scripts():
+            for tool, body in stand_ins:
+                with self.subTest(script=name, stopped=tool):
+                    self.fresh(self.installed)
+                    self.copy_of_another_version()
+                    self.stub(tool, body)
+                    result = self.pipe_to_bash(script)
+                    # The real tool comes back in front of the assertion: should it fail, the next case must not get this stand-in.
+                    self.unlink(tool)
+                    self.link(tool)
+                    # No VERSION file: the folder does not count as a complete copy for the next start without a network.
+                    self.assertEqual((result.returncode, self.calls(), (self.installed / "VERSION").exists(), list(self.scratch.iterdir())),
+                                     (128 + signal.SIGTERM, [], False, []), result.stderr)
+
     def test_run_sh_in_a_terminal_window_opens_the_menu_on_the_terminal(self):
         code, shown = self.on_terminal([BASH], script=self.run_sh())
         self.assertEqual(code, 0, shown)
