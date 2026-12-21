@@ -99,7 +99,7 @@ export const FAQ: FaqItem[] = [
   item(
     'phone-not-found',
     'What can I do when my phone is not found?',
-    'When the AI Phone Debloater CLI finds no phone, check the cable, the phone and the prompt: use a USB data cable and not a charge-only one, unlock the phone, make sure that <a href="#adb-setup">USB debugging</a> is on, and accept the &quot;Allow USB debugging&quot; prompt. Then run the connection check of the CLI, with <code>--diagnostics</code> or with the key <code>d</code> in its menu. It inspects ADB, USB and the network and prints what it found. For the <a href="/app">web app</a>: if adb is already running on the computer, it holds the USB connection. Stop it with <code>adb kill-server</code>, or use the local bridge.',
+    'When the AI Phone Debloater CLI finds no phone, check the cable, the phone and the prompt: use a USB data cable and not a charge-only one, unlock the phone, make sure that <a href="#adb-setup">USB debugging</a> is on, and accept the &quot;Allow USB debugging&quot; prompt. Then run the connection check of the CLI, with <code>--diagnostics</code> or with <strong>Connection diagnostics</strong> in its menu. It inspects ADB, USB and the network and prints what it found. For the <a href="/app">web app</a>: if adb is already running on the computer, it holds the USB connection. Stop it with <code>adb kill-server</code>, or use the local bridge.',
   ),
   item(
     'android-versions',
