@@ -46,7 +46,7 @@ The themes below are ordered by priority. They are not tied to version numbers o
 - [x] **Rule conflict detector** — `cli/tests/validate_rules.py` (run in CI) rejects a package that appears in more than one rule file and names the tiers when they differ
 
 ### Should-Have
-- [x] **Community rule submission form** — GitHub issue form with required fields (manufacturer, model, Android version, package, tier, what it is, what breaks when it is off, source); a second form, "A package broke something", reports a rule that cost a feature
+- [x] **Community rule submission form**: GitHub issue form with required fields (manufacturer, model, Android version, package, proof that the package exists, tier, what it is, what breaks when it is off, source); a second form, "A package broke something", reports a rule that cost a feature
 - [ ] **Rules versioning** — Tag rule database versions independently of engine version
 
 ---
