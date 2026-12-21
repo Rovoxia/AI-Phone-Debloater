@@ -1119,6 +1119,11 @@ class TestGuards(EngineTestCase):
             report = engine.debloat_packages([BLOAT, NORULE])
         self.assertIn(f"\nTarget Packages for disable:\n  - {NORULE}\n{self.NOT_SYSTEM}\n  - {BLOAT} (Example Bloat)\n      You lose the example.\n", out.getvalue())
         self.assertEqual(report["planned"], [NORULE, BLOAT])  # the run takes the packages in the order of the plan
+        self.pm_lists["-s"] = (CRITICAL,)  # two apps that are no system apps: one line above both
+        with patch("sys.stdout", io.StringIO()) as out:
+            engine.debloat_packages([BLOAT, NORULE])
+        self.assertIn(f"\nTarget Packages for disable:\n{self.NOT_SYSTEM}\n  - {BLOAT} (Example Bloat)\n      You lose the example.\n  - {NORULE}\n", out.getvalue())
+        self.pm_lists["-s"] = (NORULE, CRITICAL)
         for call in (lambda: engine.debloat_tier(1), lambda: engine.pick_packages(action="disable")):  # every kind of plan says it
             with patch("builtins.input", side_effect=["1", ""]), patch("sys.stdout", io.StringIO()) as out:  # read by the checklist only
                 call()
@@ -1169,9 +1174,45 @@ class TestEndOfAChange(EngineTestCase):
         # A run without a snapshot leaves no file that names what it changed: the line does.
         said, _report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE], auto_snapshot=False))
         self.assertEqual(said[1:], [f"Failed: {BLOAT}", f"To undo the change, run the tool with: --restore --package {NORULE}"])
+        # A restore by name acts on user 0 unless it is told the user: pasted after a run on user 10, the line without it switched packages of user 0 on.
+        said, _report = self.end(lambda engine: engine.debloat_packages([NORULE], auto_snapshot=False), user=10)
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {NORULE} --user 10")
+        said, report = self.end(lambda engine: engine.debloat_packages([NORULE]), user=10)
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore {Path(report['snapshot']).name}")  # a snapshot holds its user
         with patch("sys.stdout", io.StringIO()) as out:
             self.make_engine().debloat_packages([BLOAT, NORULE])  # --quiet: none of these lines
         self.assertEqual(out.getvalue(), "")
+
+    def test_named_package_that_is_not_installed_is_counted_and_named_as_failed(self):
+        # The summary said "0 failed" for it, while the exit code of the run was 1: it was filed as failed after the summary.
+        absent = "com.example.absent"
+        write_json(self.rules_dir / "xiaomi.json", {"manufacturer": "Xiaomi", "setup": ["Turn on Install via USB."], "rules": []})
+        said, report = self.end(lambda engine: engine.debloat_packages([absent, BLOAT]), manufacturer="xiaomi")
+        self.assertEqual(said, ["Done: 1 succeeded, 1 failed, 0 protected.", f"Failed: {absent}",
+                                f"To undo the change, run the tool with: --restore {Path(report['snapshot']).name}"])
+        # The phone refused no change: alone, such a name ends the run as before, without the summary and without the steps of the brand.
+        engine = self.make_engine(quiet=False, manufacturer="xiaomi")
+        with patch("sys.stdout", io.StringIO()) as out:
+            report = engine.debloat_packages([absent])
+        self.assertEqual((out.getvalue().splitlines()[-1], report["failed"]), ("Nothing to do.", [{"package": absent, "error": "not installed for user 0"}]))
+
+    def test_way_back_by_name_holds_the_package_at_which_a_batch_was_cut_off(self):
+        # That package got no answer: the phone may have changed it. A snapshot holds it; the names must hold it too.
+        extra = "com.example.extra"
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra)))
+        self.answers[f"pm disable-user --user 0 {NORULE}"] = KeyboardInterrupt()
+        # The first name is not installed. It has failed too, but before the batch: the line is not about it.
+        said, report = self.end(lambda engine: engine.debloat_packages(["com.example.absent", BLOAT, NORULE, extra], auto_snapshot=False))
+        self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [extra]))
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}")
+        # A package that the phone refused, with an answer, was not changed: it stays out.
+        self.answers = {f"pm disable-user --user 0 {NORULE}": (1, "Failure [x]", "")}
+        said, _report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE], auto_snapshot=False))
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {BLOAT}")
+        # So does the package at which the phone refused to uninstall system apps, where the batch ends too.
+        self.answers = {f"pm uninstall -k --user 0 {NORULE}": (1, "Failure [only root can delete system app for a particular user]", "")}
+        said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, extra], action="uninstall", auto_snapshot=False))
+        self.assertEqual((report["stopped"], said[-1]), (safety.UNINSTALL_REFUSED, f"To undo the change, run the tool with: --restore --package {BLOAT}"))
 
     def test_five_failed_packages_are_named_and_every_package_to_bring_back(self):
         names = [f"com.example.p{number}" for number in range(7)]
@@ -1630,6 +1671,11 @@ class TestRestoreFlags(EngineTestCase):
         # A restore by name enables every package: it has none that it leaves disabled.
         self.assertEqual(self.restored(lambda engine: engine.restore_packages([BLOAT, NORULE])),
                          ["Restore: 2 restored, 0 failed, 0 skipped.", "1 of them was on already."])
+        self.pm_lists["-d"] = ()  # nothing is disabled, as on most phones: an empty answer is a list here, not an error
+        self.commands.clear()
+        self.assertEqual(self.restored(lambda engine: engine.restore_packages([BLOAT, NORULE])),
+                         ["Restore: 2 restored, 0 failed, 0 skipped.", "2 of them were on already."])
+        self.assertEqual([line for line in self.commands if "pm list packages" in line], ["shell pm list packages --user 0", "shell pm list packages -d --user 0"])
         # A dry run asks the phone nothing: its lines say what each package would get.
         self.commands.clear()
         self.assertEqual(self.restored(lambda engine: engine.restore(path), dry_run=True)[-1], "Restore (dry run, nothing changed): 5 planned, 0 failed, 0 skipped.")
@@ -2006,6 +2052,14 @@ class TestRunFiles(EngineTestCase):
         other = os.path.join(self.tmp, "sub", "..", "out.json")
         self.assertIn("error: --export-json and --export-csv name the same file\n", self.usage_error("--scan", "--export", out, "--export-csv", other))
         self.assertIn("error: --report-json and --export-ai name the same file\n", self.usage_error("--scan", "--report-json", "x.md", "--export-ai", "./x.md"))
+        link = self.tmp / "link.json"  # one file under two names: a link
+        Path(out).touch()  # the file is there, so that every system follows the link to it
+        try:
+            link.symlink_to(out)
+        except OSError:
+            pass  # Windows, without the right to make links
+        else:
+            self.assertIn("error: --report-json and --export-json name the same file\n", self.usage_error("--scan", "--report-json", out, "--export-json", str(link)))
         # A flag without a path gets a file of its own in the tool's folder, so those never name the same file.
         self.assertEqual(self.main("--scan", "--export-json", "--export-csv", "--export-ai", "--report-json", out), 0)
         self.assertEqual(sorted(path.suffix for path in self.backups.iterdir()), [".csv", ".json", ".md"])
@@ -2149,6 +2203,15 @@ class TestRunFiles(EngineTestCase):
         # A run that was started with its output closed (`>&-`) has no stdout at all.
         with patch("sys.stdout", None):
             self.assertEqual(self.main("--scan"), 0)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "needs /dev/full, a device that takes no byte (Linux)")
+    def test_lines_that_a_full_device_did_not_take_are_not_tried_again_when_the_interpreter_ends(self):
+        # They stayed in Python's buffer: the interpreter wrote them once more at its end, failed again, and made the exit code 120.
+        path = self.tmp / "run.json"
+        with open("/dev/full", "w", encoding="utf-8") as full, patch("sys.stdout", full):
+            self.assertEqual(self.main("--scan", "--report-json", str(path), engine=self.make_engine(quiet=False)), 1)
+            full.flush()  # what the interpreter does at its end
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["error"], "[Errno 28] No space left on device")
 
     def test_run_that_ends_before_its_plan_has_no_report(self):
         self.answers["resolve-activity"] = (1, "", "error: closed")
@@ -2383,6 +2446,9 @@ class TestRebootCheck(EngineTestCase):
             _engine, report, err = self.run_check([(0, "1", ""), (1, "", "")], packages=packages, auto_snapshot=False)
         self.assertIsNone(report["snapshot"])
         self.assertTrue(err.endswith(f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}\n"), err)
+        with patch.object(eng, "REBOOT_UP_WAIT", 0):  # after a run on another user, this line names that user as the line under the summary does
+            _engine, _report, err = self.run_check([(0, "1", ""), (1, "", "")], packages=packages, auto_snapshot=False, user=10)
+        self.assertTrue(err.endswith(f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE} --user 10\n"), err)
 
     def test_way_back_can_be_typed_as_it_is_printed(self):
         # The path of the snapshot would need quotes as soon as a folder name holds a space, and a home folder on Windows often does.

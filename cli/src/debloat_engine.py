@@ -216,6 +216,14 @@ def cyan(text: str): return _c(text, Color.CYAN)
 def bold(text: str): return _c(text, Color.BOLD)
 def dim(text: str): return _c(text, Color.DIM)
 
+def to_null(stream):
+    """Put the null device in the place of what `stream` writes to. Python still holds lines for the stream, and writes them
+    when the interpreter ends: a failure there would make the exit code 120, whatever the run did."""
+    try:
+        with open(os.devnull, "wb") as null: os.dup2(null.fileno(), stream.fileno())
+    except (OSError, ValueError):
+        pass  # a stream without a file descriptor: nothing can take its place, and its next write fails in the same way
+
 @contextlib.contextmanager
 def dropped_if_unread(stream):
     """For a write to `stream`, or to sys.stdout when it is None: print() takes that one for a stream that the run was
@@ -226,12 +234,7 @@ def dropped_if_unread(stream):
     except OSError as exc:
         # Windows reports a pipe that nobody reads as EINVAL. Python's own subprocess module takes the two for the same thing.
         if not isinstance(exc, BrokenPipeError) and exc.errno != errno.EINVAL: raise
-        try:
-            # The null device takes the place of the pipe. Python still holds lines for the stream, and writes them when the
-            # interpreter ends: a failure there would make the exit code 120, whatever the run did.
-            with open(os.devnull, "wb") as null: os.dup2(null.fileno(), (stream or sys.stdout).fileno())
-        except (OSError, ValueError):
-            pass  # a stream without a file descriptor: its next write fails in the same way and is dropped in the same way
+        to_null(stream or sys.stdout)  # where that cannot be done, the next write fails in the same way and is dropped in the same way
 
 class Logger:
     def __init__(self, quiet=False, verbose=False):
@@ -411,13 +414,19 @@ def first_five(names) -> str:
     """At most five of the names, then how many more there are: a run can name every package of a phone, and five say enough."""
     return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
 
-def undo_hint(report) -> str:
+def undo_hint(report, user) -> str:
     """The sentence that says how to undo the change a run just made. It names the flags for it: the snapshot of the run
     when it wrote one, else the packages it changed, by name. A bare --restore would take the newest snapshot of an
     earlier run. Flags only, because the command in front of them differs: a checkout, an installed copy and the
     launchers each start the tool another way. The snapshot is named by its file name, which --restore finds in the
-    backups folder: its path would need quotes wherever a folder name holds a space."""
-    flags = Path(report["snapshot"]).name if report["snapshot"] else " ".join(f"--package {entry['package']}" for entry in report["executed"])
+    backups folder: its path would need quotes wherever a folder name holds a space. `user` is the Android user of the
+    run. A snapshot holds it. A restore by name acts on user 0 unless --user names another, so --user follows the names
+    of a run on another user."""
+    names = [entry["package"] for entry in report["executed"]]
+    # The package at which the batch stopped (the phone was gone, Ctrl+C) got no answer: its change may have been made.
+    if report["stopped"] not in (None, UNINSTALL_REFUSED) and report["failed"]: names.append(report["failed"][-1]["package"])
+    flags = Path(report["snapshot"]).name if report["snapshot"] else (
+        " ".join(f"--package {name}" for name in names) + (f" --user {user}" if user else ""))
     return f"To undo the change, run the tool with: --restore {flags}"
 
 def tier_group(tier) -> int:
@@ -1150,10 +1159,12 @@ class DebloatEngine:
         left = self._excluded([p["name"] for p in rows])
         return [p for p in rows if p["name"] not in left]
 
-    def _change_report(self, action, total=0, cancelled=False):
-        """Start the report of a disable or uninstall run, with every key it will ever hold."""
+    def _change_report(self, action, total=0, cancelled=False, failed=()):
+        """Start the report of a disable or uninstall run, with every key it will ever hold. `failed` is what failed before
+        the plan: the named packages that are not installed. The report holds them from its start, so the summary of the
+        run counts them, and a run that ends early reports them too."""
         self.report = {"action": action, "total": total, "dry_run": self.dry_run, "cancelled": cancelled, "planned": [],
-                       "executed": [], "failed": [], "skipped_protected": [], "not_attempted": [], "stopped": None,
+                       "executed": [], "failed": list(failed), "skipped_protected": [], "not_attempted": [], "stopped": None,
                        "snapshot": None, "restarted": None}
         self.report_device = self.device.to_dict() if self._connected else None  # None: connect() names the phone
         return self.report
@@ -1207,14 +1218,14 @@ class DebloatEngine:
         _outcomes, _rest, report["stopped"] = run_each(packages, reported, self._reachable)
         if report["stopped"]: self.logger.error(f"Stopped: {report['stopped']} {len(report['not_attempted'])} package(s) were not attempted.")
 
-    def execute_plan(self, packages, action="disable", require_confirm=True, auto_snapshot=True, packages_meta=None):
+    def execute_plan(self, packages, action="disable", require_confirm=True, auto_snapshot=True, packages_meta=None, failed=()):
         if action not in ("disable", "uninstall"):
             raise DebloatError(f"Unknown action: {action}")
         # A plan that ends before it starts has no report: not the "cancelled" one of the picker it came from, nor that of an earlier run of the menu.
         self.report = None
         if not packages:  # nothing to ask the phone about
             self.logger.info("Nothing to do.")
-            return self._change_report(action)
+            return self._change_report(action, failed=failed)
         # Asked once per plan, also in a dry run, so the plan shown is the plan that would run.
         in_use = in_use_packages(self.adb.shell, self.adb.user)
         if in_use is None:  # no answer is not "nothing in use": a launcher or keyboard could be in the plan
@@ -1222,7 +1233,7 @@ class DebloatEngine:
         system = {p["name"] for p in packages_meta or [] if isinstance(p, dict) and p.get("system")}
         if action == "uninstall" and not system:  # a phone always has system apps: an empty list is a failed answer, not "none is one"
             raise DebloatError("Could not tell which packages are system apps: the phone listed none. Nothing was changed.")
-        report = self._change_report(action, len(packages))
+        report = self._change_report(action, len(packages), failed=failed)
         actionable, seen = [], set()
         for pkg in packages:
             if pkg in seen: continue
@@ -1294,7 +1305,7 @@ class DebloatEngine:
                 self.logger.info("No change worked. This brand lets adb change apps only after these steps on the phone. Check them, then run again:")
                 for step in self.rules.setup: self.logger.info(_safe(f"  - {step}"))
         if report["executed"]:
-            self.logger.info(undo_hint(report))
+            self.logger.info(undo_hint(report, self.adb.user))
             if not report["stopped"]: self._reboot_check(report)
         return report
 
@@ -1331,7 +1342,7 @@ class DebloatEngine:
             self.logger.ok("The phone has restarted.")
         else:
             self.logger.error("The phone did not restart and finish starting in time. Wait for it, then check that it works. "
-                              'If the phone shows "Allow USB debugging?", it has started: accept the prompt. ' + undo_hint(report))
+                              'If the phone shows "Allow USB debugging?", it has started: accept the prompt. ' + undo_hint(report, self.adb.user))
 
     def debloat_tier(self, tier, action="disable", **kwargs):
         if tier not in (1, 2, 3): raise DebloatError(f"Invalid tier: {tier}")
@@ -1369,9 +1380,7 @@ class DebloatEngine:
                 if not info["tier"]:  # "in the plan", not "applying": the plan can still leave it alone (in use, not a system app)
                     self.logger.warning(f"No rule for {name}; it is in the plan only because it was named.")
                 pkgs.append(name)
-        report = self.execute_plan(pkgs, action=action, packages_meta=results, **kwargs)
-        report["failed"] += missing
-        return report
+        return self.execute_plan(pkgs, action=action, packages_meta=results, failed=missing, **kwargs)
 
     def _ask_action(self):
         """Disable or uninstall, asked at the prompt. None when the answer is neither."""
@@ -2101,8 +2110,12 @@ def main(argv=None):
             # Python keeps the lines for a stdout that is no terminal, and writes the last of them when the interpreter ends.
             # A failure there makes the exit code 120, whatever the run did and whatever its report says. Written here, by
             # every way out of the run, a failure is an error of the run, and a reader who has left changes no exit code.
-            with dropped_if_unread(sys.stdout):
-                if sys.stdout: sys.stdout.flush()  # None: the run was started with its output closed
+            try:
+                with dropped_if_unread(sys.stdout):
+                    if sys.stdout: sys.stdout.flush()  # None: the run was started with its output closed
+            except OSError:
+                to_null(sys.stdout)  # the lines are lost: Python would try them once more at its end, fail again, and exit with 120
+                raise
         code = ended  # not before its last lines are written: a run that could not write them has failed
     except (DebloatError, ConnectionError, OSError) as exc:
         error = str(exc)
