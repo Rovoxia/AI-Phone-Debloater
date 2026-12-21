@@ -217,6 +217,9 @@ class TestUser(EngineTestCase):
             self.assertEqual(self.mutating(), [f"shell pm enable --user {user} {BLOAT}"])
         hand_over = (TEST_DIR.parents[1] / "prompt" / "master-prompt.md").read_text(encoding="utf-8").split("## Step 5: Verify and hand over")[1]
         self.assertIn("After a run with `--user <id>`, add `--user <id>` to `--restore --package`", hand_over)
+        # The plan shows the same command before the run, in the Undo line that the user approves with it.
+        undo = hand_over.split("**Undo**")[1].split("**Before you approve**")[0]
+        self.assertIn("`--restore --package <package>` for one package, with `--user <id>` after it when the dry run had `--user <id>`", undo)
 
     def test_default_user_is_zero(self):
         self.make_engine().debloat_packages([BLOAT], action="uninstall")

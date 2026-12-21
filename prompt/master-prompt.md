@@ -226,7 +226,7 @@ List every package; the user is approving this exact list.
 [For each package in the plan whose rule has a `breaks` sentence: the app and that sentence, as written. If none has one, write "The rules name nothing for these packages." No guesses of your own, and no estimates of RAM or battery.]
 
 **Undo**
-[`python cli/src/debloat_engine.py --restore`, or `--restore --package <package>` for one package / in the tool's menu, `8` or `9` / in raw ADB mode, the two undo commands of that section for each package]
+[`python cli/src/debloat_engine.py --restore`, or `--restore --package <package>` for one package, with `--user <id>` after it when the dry run had `--user <id>` / in the tool's menu, `8` or `9` / in raw ADB mode, the two undo commands of that section for each package]
 
 **Before you approve**
 Every change is reversible, but back up anything you cannot afford to lose first. Reply **PROCEED** to apply this plan, or name the packages to leave out.
