@@ -408,11 +408,13 @@ def run_adb(args: list[str], adb_path: str, serial: str | None = None,
         raise AdbNotFoundError(f"command failed: {_command_text(cmd, args)}: {exc}") from exc
     except ValueError as exc:  # a NUL byte in an argument, for one
         raise AdbError(f"command could not be run: {exc}") from None
-    if proc.returncode < 0 or proc.returncode == 0xC000013A:
+    if proc.returncode < 0 or proc.returncode in (0xC000013A, 130, 143):
         # A signal ended the command (on Windows, where this was not run: the exit code after Ctrl+C). Ctrl+C in the
         # bridge's terminal ends the adb command in hand at once, and the stop flag can follow up to half a second
         # later: only the main thread sets it, and it can sleep to the end of its poll in serve_forever first. With this
         # wait no caller goes on before it can see the flag. Without a stop, such a command costs the whole second.
+        # 130 and 143: a program around adb (a script with a trap, a sandbox) that reports the end by SIGINT or SIGTERM
+        # as an exit code, 128 plus the number of the signal, as a shell does.
         _STOP.wait(1.0)
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 

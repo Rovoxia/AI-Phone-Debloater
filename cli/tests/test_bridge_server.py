@@ -388,14 +388,15 @@ class TestRunAdbAndValidation(unittest.TestCase):
     def test_command_that_a_signal_ended_waits_for_the_stop_flag(self):
         """Ctrl+C ends the adb command at once; the stop flag can follow up to half a second later (one poll of serve_forever)."""
         stop = mock.Mock(wait=mock.Mock(return_value=True))
-        for code, waits in ((-2, 1), (-15, 1), (0xC000013A, 1), (0, 0), (1, 0), (255, 0), (4294967295, 0)):
+        for code, waits in ((-2, 1), (-15, 1), (0xC000013A, 1), (130, 1), (143, 1), (0, 0), (1, 0), (255, 0), (4294967295, 0)):
             stop.wait.reset_mock()
             done = SimpleNamespace(returncode=code, stdout="", stderr="")
             with mock.patch.object(bridge_server, "_STOP", stop), mock.patch.object(bridge_server.subprocess, "run", return_value=done):
                 self.assertEqual(bridge_server.run_adb(["shell", "getprop", "ro.product.model"], "adb-test", serial="S1"), (code, "", ""))
             self.assertEqual(stop.wait.call_count, waits, code)  # a command that ended by itself does not wait
             if waits:
-                self.assertGreaterEqual(stop.wait.call_args.args[0], 0.5)  # serve_forever looks every 0.5 s
+                # The second that the module text and the documents name. serve_forever looks every 0.5 s: a wait of that length has no margin.
+                self.assertEqual(stop.wait.call_args.args, (1.0,))
 
     def test_pairing_code_never_in_an_error(self):
         """A timed-out or unstartable `adb pair` reports the command without the code."""
