@@ -3,12 +3,12 @@ title: How to debloat a Google Pixel without root
 seoTitle: Google Pixel Debloat Guide (No Root)
 description: Most Pixel rules are optional Google features, not junk. See what Tier 1 and Tier 2 turn off on a Pixel, how to pick single packages, and how to restore them.
 answer: >-
-  A Pixel has little bloatware, so most of its rules in AI Phone Debloater are Tier 2: optional Google
-  features such as Android Auto, Digital Wellbeing, Google Wallet and Now Playing. Run Tier 1 for the
-  few preloaded apps, then pick Tier 2 packages one at a time. Everything is done over ADB without root,
-  and changes can be undone.
+  A Pixel has little bloatware. Its rule file in AI Phone Debloater is short and mostly Tier 2: features
+  such as Now Playing. The rules for Google's own apps, such as Android Auto and Google Wallet, are in
+  the universal file. Run Tier 1, then pick Tier 2 packages one by one, over ADB without root. Changes
+  can be undone.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-21
 category: Brand guides
 tags: [Google Pixel, Pixel, Android, Digital Wellbeing]
 oemIds: [pixel]
@@ -16,25 +16,25 @@ oemIds: [pixel]
 
 ## Is there much to remove on a Pixel?
 
-Less than on most phones. The table at the top of this page shows the split: the Pixel rule file has a short Tier 1 (Safe) list and a longer Tier 2 (Advanced) list. Tier 2 is not junk. Each entry is a Google feature that works as designed and that some people use.
+Less than on most phones. The table at the top of this page shows two rule files. The Pixel file is short and holds only what a Pixel has: Pixel Tips in Tier 1 (Safe), Pixel features in Tier 2 (Advanced) and Device Health Services in Tier 3 (Extreme). The universal file, which the tool loads on every phone, holds the rules for Google's own apps, such as Google TV, Android Auto and Google Wallet, because other brands ship those apps too. Tier 2 is not junk. Each entry is a feature that works as designed and that some people use.
 
 So the plan for a Pixel is different from the plan for other brands:
 
-1. Apply Tier 1. It also covers the Tier 1 [universal rules](/oems/universal) for carrier and partner apps.
-2. Read the Tier 2 list and turn off single packages you know you do not use.
+1. Apply Tier 1. It covers Pixel Tips and the Tier 1 [universal rules](/oems/universal): some of Google's own apps, and carrier and partner apps.
+2. Read the Tier 2 rules of both files and turn off single packages you know you do not use.
 
 ## What does Tier 1 turn off on a Pixel?
 
-Google Fit, Google News, Google Podcasts, Pixel Tips, Google TV and Sound Amplifier. Each is an ordinary app that you can get back from the snapshot.
+Pixel Tips from the Pixel file, and Google Fit, Google News, Google Podcasts and Google TV from the universal file. Each is an ordinary app that you can get back from the snapshot. A carrier or partner app with a Tier 1 rule is turned off too, if the phone has one.
 
-Sound Amplifier is an accessibility tool that boosts quiet sounds through headphones. Leave it on if anyone who uses the phone needs it.
+Sound Amplifier is not part of this run. It is an accessibility tool that boosts quiet sounds through headphones, and its rule is Tier 2.
 
 ## Which Tier 2 features should you keep?
 
-Go through the [full list](#rules) at the end of this page. These need the most thought:
+Go through two lists: the [full list](#rules) at the end of this page for the Pixel file, and the [universal list](/oems/universal) for Google's own apps. These need the most thought:
 
 - **Personal Safety.** Car crash detection, safety check and emergency sharing. Keep it if you rely on any of them.
-- **Android Accessibility Suite (TalkBack) and Live Transcribe.** The screen reader and live speech-to-text. Keep them if you or anyone who uses the phone needs them.
+- **Android Accessibility Suite (TalkBack), Live Transcribe and Sound Amplifier.** The screen reader, live speech-to-text and the amplifier for quiet sounds. Keep them if you or anyone who uses the phone needs them.
 - **Google Wallet.** Contactless payment and passes from the lock screen and quick settings.
 - **Android Auto.** Projection to a car display.
 
@@ -108,6 +108,7 @@ The tool changes package state for your user only. It does not root the phone, u
 ## Where to go next
 
 - [Pixel package list](/oems/pixel): each Pixel rule with its tier.
+- [Universal package list](/oems/universal): the rules for Google's own apps and for carrier and partner apps.
 - [What the safety tiers mean](/blog/adb-debloat-safety-tiers-explained), and why Tier 2 needs a review.
 - [Wireless ADB setup](/blog/wireless-adb-debloat-setup-android-11) for Android 11 and newer.
 - [How to debloat a Samsung Galaxy phone](/blog/samsung-galaxy-debloat-guide-one-ui-6), if you also own one.

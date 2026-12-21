@@ -190,7 +190,7 @@
     {
       "package": "com.sec.android.app.billing",
       "name": "Samsung Checkout",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "In-app purchase billing platform for Galaxy Store themes and custom fonts.",
       "breaks": "Paying for apps, themes or fonts in Galaxy Store can stop working.",

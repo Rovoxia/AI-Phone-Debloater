@@ -41,8 +41,8 @@ function item(id: string, question: string, answerHtml: string): FaqItem {
   return { id, question, answerHtml, answer: toText(answerHtml) };
 }
 
-// The Tier 1 rule whose own `breaks` sentence says that update notices stop with it (OTA answer).
-const MOTOROLA_NOTICES = namedRule('com.motorola.ccc.notification', 1);
+// The Tier 2 rule whose own `breaks` sentence says that update notices stop with it (OTA answer).
+const MOTOROLA_NOTICES = namedRule('com.motorola.ccc.notification', 2);
 
 const tierSentence = TIERS.map((t) =>
   t.removable
@@ -79,7 +79,7 @@ export const FAQ: FaqItem[] = [
   item(
     'ota',
     'Will debloating affect OTA system updates?',
-    `No, with one exception. AI Phone Debloater changes package state for a user profile and never modifies the read-only system partition, so official over-the-air updates keep downloading and installing. The exception is one Tier 3 rule, the Transsion OTA updater (<code>${OTA_RULE.package}</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again. Notices are another matter: the Tier 1 rule ${MOTOROLA_NOTICES.name} switches off Motorola's own notices, which include its notifications about software updates.`,
+    `No, with one exception. AI Phone Debloater changes package state for a user profile and never modifies the read-only system partition, so official over-the-air updates keep downloading and installing. The exception is one Tier 3 rule, the Transsion OTA updater (<code>${OTA_RULE.package}</code>) on Tecno, Infinix and itel phones: disabling it stops system updates until you enable it again. Notices are another matter: the Tier 2 rule ${MOTOROLA_NOTICES.name} switches off Motorola's own notices, which include its notifications about software updates.`,
   ),
   item(
     'safety-tiers',

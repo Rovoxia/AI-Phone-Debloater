@@ -4,11 +4,11 @@ seoTitle: Motorola Debloat Guide (No Root)
 description: Turn off Moto telemetry, survey notifications, Moto Gametime and carrier setup apps over ADB, without root. Keep Moto gestures. Rules by tier, plus undo.
 answer: >-
   Run AI Phone Debloater over ADB with USB debugging on. On a Motorola phone, Tier 1 disables the Moto
-  Care telemetry services, Motorola's survey and marketing notifications, the Device Help app, Moto
-  Gametime and carrier setup apps. Peek Display is Tier 2, so it stays on unless you choose it. A
+  Care telemetry services, the Device Help app, Moto Gametime and carrier setup apps. Peek Display and
+  Motorola's survey and marketing notifications are Tier 2, so they stay on unless you choose them. A
   snapshot saved first lets you undo the changes.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-21
 category: Brand guides
 tags: [Motorola, Moto, My UX, Hello UI]
 oemIds: [motorola]
@@ -23,15 +23,13 @@ The table at the top of this page has the counts per tier. The [full list](#rule
 **Tier 1 (Safe)** covers:
 
 - **Telemetry and diagnostics.** Moto Care Telemetry and Moto Care Internal Diagnostics, which the rule file describes as collecting battery statistics, app crashes and hardware usage data and sending crash dumps to Lenovo and Motorola servers. Also Motorola Mobile Kit.
-- **Notifications.** Motorola Notifications, which sends satisfaction surveys, feedback questionnaires and product marketing.
 - **Apps and extras.** Device Help (previously Moto Help), Moto Gametime, Moto Feedback and Motorola Audio Monitor, the Moto Voice service.
 - **Carrier and partner installers.** Motorola Carrier Setup and Apps Brasil, the partner app installer on Latin America carrier models.
 
-Carrier and partner apps themselves, such as a carrier's account app or a preloaded Facebook, are in the [universal rules](/oems/universal), which the tool loads on every phone.
+Carrier and partner apps themselves, such as a carrier's account app or a preloaded Facebook, are in the [universal rules](/oems/universal), which the tool loads on every phone. So are Google's own apps.
 
 ## What will you notice after Tier 1?
 
-- **Motorola stops sending surveys and promotions** as notifications. Its notifications about software updates stop too.
 - **Moto Feedback is off.** It lets you rate your device and share feedback with Motorola.
 - **The Moto Gametime overlay no longer appears in games.** That is the panel with game shortcuts, screen capture and notification blocking.
 - **Device Help is off.** It checks the hardware status and gives you contacts for support. Keep it if you use it.
@@ -52,6 +50,8 @@ Moto's own features. Leave Tier 2 alone unless you are sure you do not use them:
 - **Moto Family Space.** The restricted space for children or guests.
 
 Tier 2 also holds Moto Signature, which is not a feature. The rule file says it appears to provide permissions to Motorola system apps. With it off, those apps may lose permissions, such as the ones for game mode launch and the audio monitor.
+
+Motorola Notifications is Tier 2 as well. It sends satisfaction surveys, feedback questionnaires and product marketing. With it off, Motorola's own notices stop, including its notifications about software updates.
 
 `--tier 1` never selects these. Tier 2 is a separate run, and you can take it one package at a time.
 

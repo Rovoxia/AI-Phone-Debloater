@@ -8,7 +8,7 @@ answer: >-
   Space. The other covers ColorOS ad feeds, the App Market and HeyTap apps. Preview Tier 1 with a dry
   run, then apply it. A snapshot undoes it.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-21
 category: Brand guides
 tags: [OnePlus, Oppo, Realme, ColorOS, OxygenOS, HeyTap]
 oemIds: [oneplus, bbk]
@@ -22,7 +22,7 @@ AI Phone Debloater reads the manufacturer name from the phone. A phone that repo
 - The OnePlus file, written for the shared OxygenOS and ColorOS base.
 - The BBK file, which holds the Oppo and Realme rules and the Vivo rules.
 
-Every phone also gets the [universal rules](/oems/universal) for carrier and partner apps. The table at the top of this page has the counts for each file.
+Every phone also gets the [universal rules](/oems/universal) for carrier and partner apps and for Google's own apps. The table at the top of this page has the counts for each file.
 
 No package appears in both files. A rule for an app that is not installed does nothing, so only part of each file applies to any one phone. The next two sections take the files one at a time.
 
@@ -33,17 +33,19 @@ If a scan reports that no rule file matches the manufacturer, or that the phone 
 Mostly services you never see. In Tier 1 (Safe):
 
 - **Logging and diagnostics:** OnePlus LogKit, OEM LogKit, OPBugreport Lite, OnePlus Diagnostics, OPlus Diagnostics (Postman Service) and the OnePlus ODM diagnostic services.
-- **Push and tracking:** OnePlus Push Service, HeyTap User Habit Analysis and HeyTap OpenID.
+- **Push and tracking:** OnePlus Push Service and HeyTap User Habit Analysis.
 - **Games:** OnePlus Games (Game Space).
-- **Promotions:** OnePlus Store, Red Cable Club and the HeyTap lock screen pictorial.
+- **Promotions:** OnePlus Store and Red Cable Club.
 
-In Tier 2 (Advanced): HeyTap Cloud, HeyTap Account (User Center), HeyTap Mobile Cloud Push Service, Zen Mode and COSA Game Acceleration. With COSA Game Acceleration off, the Games app no longer detects games and games can drop to a lower refresh rate.
+In Tier 2 (Advanced): HeyTap Cloud, HeyTap Account (User Center), HeyTap Mobile Cloud Push Service, HeyTap OpenID, the HeyTap lock screen pictorial, Zen Mode and COSA Game Acceleration. With COSA Game Acceleration off, the Games app no longer detects games and games can drop to a lower refresh rate.
 
-**What you may notice after Tier 1:** the Game Space overlay no longer appears in games, the OnePlus Store and Red Cable Club apps are off, and the rotating lock screen stories stop. The rule file says OnePlus Push Service is used mainly for marketing and system update announcements, so those announcements can stop too. The system updater itself has no removal rule.
+**What you may notice after Tier 1:** the Game Space overlay no longer appears in games, and the OnePlus Store and Red Cable Club apps are off. The rule file says OnePlus Push Service is used mainly for marketing and system update announcements, so those announcements can stop too. The system updater itself has no removal rule.
 
 Think before Tier 2. HeyTap Account is the sign-in behind HeyTap services, and HeyTap Cloud is a backup service. Leave both on if you back up to it. The rule file says HeyTap Cloud, the App Market, screencasting, PC Connect and Quick device connect can stop working without HeyTap Mobile Cloud Push Service. Leave it on if you use any of them.
 
-Cloud drive features also depend on a Tier 1 rule. The rule file says they are reported to misbehave without HeyTap OpenID. If you use them, switch `com.heytap.openid` back on after Tier 1.
+Cloud drive features also depend on HeyTap OpenID, HeyTap's advertising identifier. The rule file says they are reported to misbehave without it. If you use them, leave `com.heytap.openid` on.
+
+The HeyTap lock screen pictorial shows the rotating lock screen stories. It is Tier 2 because of its twin in the BBK file, the ColorOS Lockscreen Magazine: the Lock screen settings are reported to become unreachable once that one is off, and this package may behave the same.
 
 ## What do the Oppo and Realme rules turn off?
 
@@ -55,7 +57,7 @@ More of it is visible. In Tier 1 (Safe):
 
 In Tier 2 (Advanced): ColorOS Phone Manager, the system cleaner and storage scanner; HeyTap Theme Store; and Smart Assistant (Breeno Feed), the screen to the left of the home screen. With Smart Assistant off, swiping right from the home screen no longer opens that screen. The rule file says the Now Playing notification on the lock screen can stop working without it.
 
-In Tier 3 (Extreme): the ColorOS Lockscreen Magazine, a wallpaper carousel that shows promotional images. The rule file says the Lock screen settings are reported to become unreachable once it is off, so leave it alone unless you accept that.
+In Tier 3 (Extreme): the ColorOS Lockscreen Magazine, a wallpaper carousel that shows promotional images. The rule file says the Lock screen settings are reported to become unreachable once it is off, so leave it alone unless you accept that. Its twin in the OnePlus file, the HeyTap lock screen pictorial, is Tier 2 for the same reason.
 
 **What you may notice after Tier 1:** swiping down no longer opens the search widget, and the App Market stops prompting. Apps you installed from the App Market no longer update there, so keep it if you depend on it. Have another browser installed before you turn off HeyTap Browser.
 
