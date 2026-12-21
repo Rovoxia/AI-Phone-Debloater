@@ -499,7 +499,9 @@ class TestLauncherPython(LauncherCase):
         tool. 131 is the exit code of a command that this key ended. After another failure the new Python is used, as before."""
         stock = self.tmp / "stock"
         stock.mkdir()
-        for code, ends_with, started in ((131, 131, []), (100, 0, [self.engine_call("3.12.4", "--tier", "1", "--yes")])):
+        new_python = [self.engine_call("3.12.4", "--tier", "1", "--yes")]
+        # 100 is the exit code of apt-get for an error. 137 is a code above 128 that is not that of the key: SIGKILL ended the command.
+        for code, ends_with, started in ((131, 131, []), (100, 0, new_python), (137, 0, new_python)):
             with self.subTest(code=code):
                 self.log.unlink(missing_ok=True)
                 (self.bin / "python3").unlink(missing_ok=True)

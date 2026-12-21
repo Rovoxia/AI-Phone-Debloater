@@ -216,6 +216,10 @@ class TestWebAppCopy(unittest.TestCase):
             "if (action === 'disable' && systemApps && !systemApps.has(pkg)) item.append(' ', notSystem.cloneNode(true));",
         ):
             self.assertIn(line, source)
+        # The bridge session publishes a device list in that one place only. A second one, as in a line above the
+        # read of what the bridge can do, would show a list with what the process before it could do.
+        for once in ("listed: true", "devices: list.devices"):
+            self.assertEqual(source.count(once), 1, once)
         # The rules that these lines call are the ones of guards.ts, which web/tests/guards.test.ts runs: on the
         # cases of safety_cases.json, and the two that the table lacks (what a package name is, whether a snapshot is
         # of the open phone) on cases of its own. The client imports them as './guards', the page as '../lib/guards'.

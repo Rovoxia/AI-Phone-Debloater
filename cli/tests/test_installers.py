@@ -408,16 +408,22 @@ class TestInstallers(Download, StubBin, unittest.TestCase):
                 result = self.pipe_to_bash(offline, "--version")
                 self.assertEqual((result.returncode, self.calls()), (37, []), result.stderr)
 
+    def removal_that(self, ends):
+        """Stand-ins for rm and find: in the two lines that remove the old files they end as `ends` says, elsewhere
+        each is the real tool."""
+        find = shlex.quote(shutil.which("find"))
+        # The rm that the scripts find, started with the folders behind that of the stand-ins as its PATH: where a guard
+        # stands in front of rm, it looks there for the rm behind it. By the name that the search gives, not by the file
+        # behind a link: a multi-call program, as BusyBox, reads from the name it was started by which tool it is.
+        rm = f"PATH={shlex.quote(os.pathsep.join(map(str, self.path[1:])))} exec {shlex.quote(shutil.which('rm'))}"
+        return (("rm", f'case "$*" in "-rf "*/tools) {ends} ;; esac\n{rm} "$@"\n'),
+                ("find", f'case " $* " in *" -exec "*) {ends} ;; esac\nexec {find} "$@"\n'))
+
     def test_a_signal_that_ends_the_removal_of_the_old_files_ends_the_script(self):
         """The two lines that remove the old files may fail without harm. A command that a signal ended has not failed:
         Ctrl+\\ ends rm or find and not bash, which ignores that key. Who stops the script does not want the new files
         copied over what is left and the tool, or the bridge, started."""
-        find = shlex.quote(shutil.which("find"))
-        # The rm that the scripts find, started with the folders behind that of the stand-ins as its PATH: where a guard
-        # stands in front of rm, it looks there for the rm behind it.
-        rm = f"PATH={shlex.quote(os.pathsep.join(map(str, self.path[1:])))} exec {shlex.quote(os.path.realpath(self.bin / 'rm'))}"
-        stand_ins = (("rm", f'case "$*" in "-rf "*/tools) kill -TERM $$ ;; esac\n{rm} "$@"\n'),
-                     ("find", f'case " $* " in *" -exec "*) kill -TERM $$ ;; esac\nexec {find} "$@"\n'))
+        stand_ins = self.removal_that("kill -TERM $$")
         for name, script in self.scripts():
             for tool, body in stand_ins:
                 with self.subTest(script=name, stopped=tool):
@@ -431,6 +437,25 @@ class TestInstallers(Download, StubBin, unittest.TestCase):
                     # No VERSION file: the folder does not count as a complete copy for the next start without a network.
                     self.assertEqual((result.returncode, self.calls(), (self.installed / "VERSION").exists(), list(self.scratch.iterdir())),
                                      (128 + signal.SIGTERM, [], False, []), result.stderr)
+
+    def test_a_removal_of_the_old_files_that_fails_does_not_end_the_script(self):
+        """Only a signal is a stop. 128 is the highest exit code that names none: a removal that ends with it has
+        failed, and the sync goes on to its end, as it did with "|| true". Here both lines fail in the same start."""
+        stand_ins = self.removal_that("exit 128")
+        for name, script in self.scripts():
+            with self.subTest(script=name):
+                self.fresh(self.installed)
+                self.copy_of_another_version()
+                for tool, body in stand_ins:
+                    self.stub(tool, body)
+                # --version: with it run.sh ends with 0 when the tool has started, as bridge.sh does.
+                result = self.pipe_to_bash(script, "--version")
+                for tool, _ in stand_ins:
+                    self.unlink(tool)
+                    self.link(tool)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_installed()
+                self.assertIn("engine", [call[0] for call in self.calls()])
 
     def test_run_sh_in_a_terminal_window_opens_the_menu_on_the_terminal(self):
         code, shown = self.on_terminal([BASH], script=self.run_sh())
