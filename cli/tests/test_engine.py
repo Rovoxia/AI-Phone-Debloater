@@ -208,6 +208,16 @@ class TestUser(EngineTestCase):
         snapshot = json.loads(Path(report["snapshot"]).read_text(encoding="utf-8"))
         self.assertEqual(snapshot["user"], 10)
 
+    def test_restore_by_name_acts_on_user_0_unless_the_user_is_named_again(self):
+        # A snapshot holds its user, a name does not. The master prompt hands the command to the user (Step 5), so it says this too.
+        self.pm_lists["-d"] = (BLOAT,)
+        for user in (0, 10):
+            self.commands.clear()
+            self.assertEqual(self.make_engine(user=user).restore_packages([BLOAT])["restored"], [BLOAT])
+            self.assertEqual(self.mutating(), [f"shell pm enable --user {user} {BLOAT}"])
+        hand_over = (TEST_DIR.parents[1] / "prompt" / "master-prompt.md").read_text(encoding="utf-8").split("## Step 5: Verify and hand over")[1]
+        self.assertIn("After a run with `--user <id>`, add `--user <id>` to `--restore --package`", hand_over)
+
     def test_default_user_is_zero(self):
         self.make_engine().debloat_packages([BLOAT], action="uninstall")
         self.assertEqual(self.mutating(), [f"shell pm uninstall -k --user 0 {BLOAT}"])
@@ -1214,6 +1224,28 @@ class TestEndOfAChange(EngineTestCase):
         said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, extra], action="uninstall", auto_snapshot=False))
         self.assertEqual((report["stopped"], said[-1]), (safety.UNINSTALL_REFUSED, f"To undo the change, run the tool with: --restore --package {BLOAT}"))
 
+    def test_ctrl_c_while_the_phone_is_asked_whether_it_is_still_there_ends_the_batch_with_its_summary(self):
+        # A package got no answer, and the phone is asked whether it is still there. Ctrl+C at that question ended the run
+        # without its summary and without the way back, although the first package was changed.
+        extra = "com.example.extra"
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra)))
+        self.answers[f"pm disable-user --user 0 {NORULE}"] = (1, "", "error: closed")
+
+        def asked_after_the_first_change():
+            if self.mutating(): raise KeyboardInterrupt
+            return True, ""
+
+        def run(engine):
+            engine.connection_mgr.validate_active_device.side_effect = asked_after_the_first_change
+            return engine.debloat_packages([BLOAT, NORULE, extra], auto_snapshot=False), engine.interrupted
+        try:
+            said, (report, interrupted) = self.end(run)
+        except KeyboardInterrupt:  # it would end the test run too
+            self.fail("Ctrl+C at the question ended the run without its summary")
+        self.assertEqual((report["stopped"], report["not_attempted"], interrupted), ("Interrupted with Ctrl+C.", [extra], True))
+        self.assertEqual(said, ["Done: 1 succeeded, 1 failed, 0 protected.", f"Failed: {NORULE}",
+                                f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}"])
+
     def test_five_failed_packages_are_named_and_every_package_to_bring_back(self):
         names = [f"com.example.p{number}" for number in range(7)]
         self.pm_lists = dict.fromkeys(("", "-e", "-s"), names)
@@ -1223,6 +1255,14 @@ class TestEndOfAChange(EngineTestCase):
         self.answers["pm disable-user"] = (1, "Failure [x]", "")
         said, _report = self.end(lambda engine: engine.debloat_packages(names))
         self.assertEqual(said, ["Done: 0 succeeded, 7 failed, 0 protected.", f"Failed: {', '.join(names[:5])} and 2 more"])  # nothing changed: nothing to undo
+
+    def test_package_that_the_phone_refused_is_named_before_the_names_that_were_not_installed(self):
+        # Six names that are not installed stood in front of it, and the line names five: it was behind "and 2 more".
+        absent = [f"com.example.absent{number}" for number in range(6)]
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = (1, "Failure [x]", "")
+        said, report = self.end(lambda engine: engine.debloat_packages([*absent, BLOAT, NORULE]))
+        self.assertEqual(said[:2], ["Done: 1 succeeded, 7 failed, 0 protected.", f"Failed: {BLOAT}, {', '.join(absent[:4])} and 2 more"])
+        self.assertEqual([entry["package"] for entry in report["failed"]], [*absent, BLOAT])  # the report keeps its order
 
     def test_steps_of_the_brand_follow_a_run_in_which_no_change_worked(self):
         # A Xiaomi phone refuses every change until two switches are on. The rule file of the brand holds the steps, and the run did not show them.
@@ -1840,6 +1880,45 @@ class TestRunFiles(EngineTestCase):
         self.assertEqual((data["exit_code"], data["report"]), (1, None))
         self.assertIn("Refusing critical", data["error"])
 
+    def test_report_of_a_run_that_got_no_package_list_from_the_phone(self):
+        # The master prompt tells an agent how to read this file (Step 4, the row of this error): the row must say what is in it.
+        path, absent, empty = self.tmp / "run.json", "com.example.absent", "pm list packages failed: the phone listed no package for user 0"
+        # Empty from the start: the run ends before there is a plan, also a dry run, and the file holds no report.
+        self.pm_lists = {"-e": ()}
+        for argv in (("--tier", "1", "--yes"), ("--tier", "1", "--dry-run")):
+            self.assertEqual(self.main(*argv, "--report-json", str(path)), 1)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual((data["error"], data["report"]), (empty, None))
+        # Empty only when the snapshot is written: there is a report by then. Nothing is executed, and it still names what
+        # the plan left out before: the named package that is not installed, and the one that the phone uses as its home screen.
+        self.pm_lists = {}
+        self.answers["resolve-activity"] = (0, f"@0\n{NORULE}/.Home\n@1\nnull\n@4\n", "")
+        engine = self.make_engine()
+        write_snapshot = engine.snapshot_mgr.create
+
+        def asked_again(*args, **kwargs):
+            self.pm_lists = {"": ()}
+            return write_snapshot(*args, **kwargs)
+
+        with patch.object(engine.snapshot_mgr, "create", asked_again):
+            self.assertEqual(self.main("--package", absent, "--package", BLOAT, "--package", NORULE, "--yes", "--report-json", str(path),
+                                       engine=engine), 1)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["error"], f"Safety snapshot failed, aborting before any change: {empty}")
+        report = data["report"]
+        self.assertEqual((report["executed"], report["not_attempted"], report["snapshot"]), ([], [], None))
+        self.assertEqual(report["failed"], [{"package": absent, "error": "not installed for user 0"}])
+        self.assertEqual(report["skipped_protected"], [{"package": NORULE, "reason": "In use as the phone's home screen."}])
+        self.assertEqual(self.mutating(), [])
+        self.assertEqual(list(self.backups.iterdir()), [])
+        prompt = (TEST_DIR.parents[1] / "prompt" / "master-prompt.md").read_text(encoding="utf-8")
+        row = next(line for line in prompt.splitlines() if line.startswith("| `error` ends with `pm list packages failed: the phone listed no package"))
+        self.assertIn("`report` is null, and a scan and a dry run end the same way", row)
+        self.assertIn("`error` starts with `Safety snapshot failed, aborting before any change:`", row)
+        for key in ("`executed`", "`failed`", "`skipped_protected`"):
+            self.assertIn(key, row)
+        self.assertNotIn("empty lists", row)
+
     def test_report_is_written_for_a_run_that_ends_before_there_is_an_engine(self):
         path = self.tmp / "run.json"
         with patch("sys.stderr", io.StringIO()):
@@ -2213,6 +2292,25 @@ class TestRunFiles(EngineTestCase):
             full.flush()  # what the interpreter does at its end
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["error"], "[Errno 28] No space left on device")
 
+    @unittest.skipUnless(os.name == "posix", "needs a pipe in non-blocking mode")
+    def test_lines_that_a_full_pipe_did_not_take_for_the_moment_are_kept_for_the_end_of_the_interpreter(self):
+        # Not a device that takes no byte at all: a pipe in non-blocking mode that is full now and read a moment later.
+        # With the null device in its place, the lines that the interpreter writes at its end were lost.
+        reading, writing = os.pipe()
+        os.set_blocking(writing, False)
+        filler = 0
+        try:
+            while True: filler += os.write(writing, b"x" * 4096)
+        except BlockingIOError:
+            pass
+        write_json(self.rules_dir / "motorola.json", {"manufacturer": "Motorola", "rules": []})  # no warning, which is written at once
+        with open(writing, "w", encoding="utf-8") as out, patch("sys.stdout", out):
+            self.assertEqual(self.main("--scan", engine=self.make_engine(quiet=False, manufacturer="motorola")), 1)
+            while filler > 0: filler -= len(os.read(reading, 65536))  # the reader takes what was in its way
+            out.flush()  # what the interpreter does at its end
+        with open(reading, encoding="utf-8") as kept:
+            self.assertIn("Rules loaded", kept.read())
+
     def test_run_that_ends_before_its_plan_has_no_report(self):
         self.answers["resolve-activity"] = (1, "", "error: closed")
         path = self.tmp / "run.json"
@@ -2352,6 +2450,9 @@ class TestRunFiles(EngineTestCase):
             self.assertNotIn(private, text)
         # However the tool was started (from a checkout, or installed without a cli/ folder), the way back is its own flags.
         self.assertTrue(text.endswith("## Undo\n\n`--restore` restores the newest snapshot of this phone.\n`--restore --package NAME` brings one package back.\n"))
+        # The profile of another user than 0 names that user in the restore by name: without --user it would act on user 0.
+        self.assertTrue(self.make_engine(user=10).export_for_ai(path).read_text(encoding="utf-8").endswith(
+            "`--restore --package NAME --user 10` brings one package back.\n"))
         self.pm_lists[""] = (*INSTALLED, "android")  # a second protected package
         text = self.make_engine().export_for_ai(path).read_text(encoding="utf-8")
         self.assertIn("\nNot listed: 2 protected packages, which are never changed, and the packages without a rule that are not system apps.\n", text)

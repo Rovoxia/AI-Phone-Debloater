@@ -1215,7 +1215,10 @@ class DebloatEngine:
                 said = msg if self.logger.verbose else "\n".join([line for line in msg.splitlines() if line.strip()][:2])
                 self.logger.error(f"{verb} FAILED: {pkg}: {said}")
             return ok, msg, stop
-        _outcomes, _rest, report["stopped"] = run_each(packages, reported, self._reachable)
+        try:
+            _outcomes, _rest, report["stopped"] = run_each(packages, reported, self._reachable)
+        except KeyboardInterrupt:  # not at a package: while the phone was asked whether it is still there, or at a line of the run
+            report["stopped"], self.interrupted = "Interrupted with Ctrl+C.", True
         if report["stopped"]: self.logger.error(f"Stopped: {report['stopped']} {len(report['not_attempted'])} package(s) were not attempted.")
 
     def execute_plan(self, packages, action="disable", require_confirm=True, auto_snapshot=True, packages_meta=None, failed=()):
@@ -1299,7 +1302,10 @@ class DebloatEngine:
         self.logger.info(f"Done: {len(report['executed'])} succeeded, {len(report['failed'])} failed, {len(report['skipped_protected'])} protected.")
         # Below that line, what its numbers leave open: which packages failed, what to check on the phone, and the way back.
         if report["failed"]:
-            self.logger.info(_safe(f"Failed: {first_five([entry['package'] for entry in report['failed']])}"))
+            # What failed in the batch comes first: the names that were not installed stand in front of it in the report, and
+            # five of them would leave the package that the phone refused behind "and N more".
+            names = [entry["package"] for entry in report["failed"]]
+            self.logger.info(_safe(f"Failed: {first_five(names[len(failed):] + names[:len(failed)])}"))
             # Only when no change worked: one refused package among others has another cause, and so has a batch that was stopped.
             if self.rules.setup and not (report["executed"] or report["stopped"]):
                 self.logger.info("No change worked. This brand lets adb change apps only after these steps on the phone. Check them, then run again:")
@@ -1573,7 +1579,8 @@ class DebloatEngine:
              f"without a rule{': the phone did not say which of them are system apps' if unknown else ' that are not system apps'}."), "",
             "## Undo", "",
             "`--restore` restores the newest snapshot of this phone.",
-            "`--restore --package NAME` brings one package back.",
+            # A restore by name acts on user 0 unless --user names another: the profile of another user says so, as undo_hint() does.
+            f"`--restore --package NAME{f' --user {self.adb.user}' if self.adb.user else ''}` brings one package back.",
         ]
         return self._export(path, "\n".join(lines) + "\n")
 
@@ -2113,6 +2120,8 @@ def main(argv=None):
             try:
                 with dropped_if_unread(sys.stdout):
                     if sys.stdout: sys.stdout.flush()  # None: the run was started with its output closed
+            except BlockingIOError:
+                raise  # the output takes no byte for the moment: Python tries these lines once more at its end, and they can still arrive
             except OSError:
                 to_null(sys.stdout)  # the lines are lost: Python would try them once more at its end, fail again, and exit with 120
                 raise
