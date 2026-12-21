@@ -46,10 +46,15 @@ The statuses:
                        or one of the guards below
     not_attempted      the run stopped before this package
 "stopped" is in the answer only when a run ended early. It is one sentence for the user: the phone is
-no longer reachable, it refuses to uninstall system apps, or the bridge was stopped. A stop of the
-bridge (Ctrl+C, SIGTERM) starts no further package and waits at most 35 seconds for the run to send
-its answer. A package whose command was in hand at the stop and reported no success is "failed", and
-its "output" says that the bridge was stopped during it and that it may or may not have been changed.
+no longer reachable, it refuses to uninstall system apps, or the bridge was stopped. Once the bridge
+has seen a stop (Ctrl+C, SIGTERM), a run starts no further package, and the bridge waits at most 35
+seconds for the run to send its answer. A package whose command was in hand at the stop and reported
+no success is "failed", and its "output" says that the bridge was stopped during it and that it may or
+may not have been changed. Ctrl+C in the bridge's terminal ends the adb command in hand too: after a
+command that a signal ended, the bridge waits up to one second until it has seen the stop. A stop that
+ends no adb command (a SIGTERM for the bridge alone, a Ctrl+C between two adb commands) can be seen up
+to half a second late, and a package that a run starts in that time is carried out and gets a result
+of its own.
 Before a disable or an uninstall, mode "apply" asks the phone:
     disable, uninstall   which apps are its home screen, keyboard, phone app and SMS app now: they
                          are skipped
@@ -403,6 +408,12 @@ def run_adb(args: list[str], adb_path: str, serial: str | None = None,
         raise AdbNotFoundError(f"command failed: {_command_text(cmd, args)}: {exc}") from exc
     except ValueError as exc:  # a NUL byte in an argument, for one
         raise AdbError(f"command could not be run: {exc}") from None
+    if proc.returncode < 0 or proc.returncode == 0xC000013A:
+        # A signal ended the command (on Windows, where this was not run: the exit code after Ctrl+C). Ctrl+C in the
+        # bridge's terminal ends the adb command in hand at once, and the stop flag can follow up to half a second
+        # later: only the main thread sets it, and it can sleep to the end of its poll in serve_forever first. With this
+        # wait no caller goes on before it can see the flag. Without a stop, such a command costs the whole second.
+        _STOP.wait(1.0)
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
@@ -664,7 +675,12 @@ def run_batch(packages: list[str], command: str, adb_path: str, serial: str,
         _log(f"{label} {'ok' if ok else 'failed'}: {pkg}{'' if ok else ': ' + output}")
         return ok, output, stop
 
-    _outcomes, _rest, stopped = run_each(packages, logged, lambda: device_reachable(adb_path, serial))
+    def reachable() -> tuple[bool, str]:
+        answer = device_reachable(adb_path, serial)
+        # Ctrl+C ends this question too, and its answer then reads as a lost phone. The stop wins: the next step names it.
+        return (True, "") if _STOP.is_set() else answer
+
+    _outcomes, _rest, stopped = run_each(packages, logged, reachable)
     results += [{"package": pkg, "status": "not_attempted", "output": "Not attempted: the run stopped."} for pkg in packages[len(results):]]
     if stopped:
         _log(f"{label} stopped: {stopped}")
@@ -1605,6 +1621,9 @@ def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list
     stop_event = threading.Event()
 
     def handle_signal(sig_num: int, _frame: Any) -> None:
+        # Python calls this in the main thread, which can sleep to the end of its poll in serve_forever first, so the
+        # flag can be set up to half a second after the signal. run_adb waits for it after a command that a signal
+        # ended. A stop that ends no adb command is seen that late, and a run can start packages until then.
         if not stop_event.is_set():
             stop_event.set()
             _STOP.set()  # held /devices requests answer now, and a run starts no further package

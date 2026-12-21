@@ -385,6 +385,18 @@ class TestRunAdbAndValidation(unittest.TestCase):
         self.assertIs(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
         self.assertNotIn("shell", run.call_args.kwargs)
 
+    def test_command_that_a_signal_ended_waits_for_the_stop_flag(self):
+        """Ctrl+C ends the adb command at once; the stop flag can follow up to half a second later (one poll of serve_forever)."""
+        stop = mock.Mock(wait=mock.Mock(return_value=True))
+        for code, waits in ((-2, 1), (-15, 1), (0xC000013A, 1), (0, 0), (1, 0), (255, 0), (4294967295, 0)):
+            stop.wait.reset_mock()
+            done = SimpleNamespace(returncode=code, stdout="", stderr="")
+            with mock.patch.object(bridge_server, "_STOP", stop), mock.patch.object(bridge_server.subprocess, "run", return_value=done):
+                self.assertEqual(bridge_server.run_adb(["shell", "getprop", "ro.product.model"], "adb-test", serial="S1"), (code, "", ""))
+            self.assertEqual(stop.wait.call_count, waits, code)  # a command that ended by itself does not wait
+            if waits:
+                self.assertGreaterEqual(stop.wait.call_args.args[0], 0.5)  # serve_forever looks every 0.5 s
+
     def test_pairing_code_never_in_an_error(self):
         """A timed-out or unstartable `adb pair` reports the command without the code."""
         args = ["pair", "192.168.1.20:37123", "654321"]
@@ -569,6 +581,8 @@ class TestStartBridge(unittest.TestCase):
         self.addCleanup(setattr, bridge_server, "BRIDGE_TOKEN", token)
         self.addCleanup(bridge_server._STOP.clear)
         self.addCleanup(bridge_server._ADB_READY.set)
+        # An assertion that fails while the run below holds the lock must not leave it held for the tests after this one.
+        self.addCleanup(lambda: bridge_server._APPLY_LOCK.locked() and bridge_server._APPLY_LOCK.release())
         waiting = "Waiting for the run in progress to end: it starts no further package (at most {} seconds)..."
         # The limit covers the one command of a package, so that the answer of the run can still go out.
         self.assertGreater(bridge_server.APPLY_STOP_WAIT, inspect.signature(bridge_server.run_adb).parameters["timeout"].default)
@@ -1537,6 +1551,17 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             self.assertEqual(self._apply("disable", packages[:1], tmp), {
                 "success": True, "mode": "apply", "action": "disable",
                 "results": [{"package": "com.sys.one", "status": "success", "output": "Success"}]})
+
+    def test_stop_during_the_question_whether_the_phone_is_still_there(self):
+        """Ctrl+C ends that adb command too. The phone is not lost then: the bridge was stopped."""
+        self.addCleanup(bridge_server._STOP.clear)
+        self._phone(change=lambda cmd: (1, "", "Failure [not installed for 0]"))
+        self.adb.devices = lambda args: bridge_server._STOP.set() or (-2, "", "")  # asked after the first failure
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("disable", ["com.sys.one", "com.sys.two"], tmp)
+        self.assertEqual([(r["status"], r["output"]) for r in data["results"]],
+                         [("failed", "Failure [not installed for 0]"), ("not_attempted", "Not attempted: the run stopped.")])
+        self.assertEqual(data["stopped"], "The bridge was stopped.")
 
     def test_run_that_gets_its_turn_after_the_stop_changes_nothing(self):
         """The stop came during the questions to the phone or the snapshot, or while the request waited for the run before it."""
