@@ -4,6 +4,7 @@ AI-Phone-Debloater — Tests for the rule validation script and the web dataset 
 
 import io
 import json
+import logging
 import re
 import sys
 import tempfile
@@ -257,14 +258,19 @@ class TestDatasetGenerator(unittest.TestCase):
         left = ["README.md: the pattern Rules-(\\d+)%20Packages matches 0 times, not once"]
         with tempfile.TemporaryDirectory() as tmp, patch.object(generate_rules_dataset, "DATASET_PATH", str(Path(tmp, "rules-dataset.json"))), \
                 patch.object(generate_rules_dataset, "write_docs", return_value=left) as write_docs, \
+                patch.object(logging.getLogger(), "handlers", []) as handlers, \
                 patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()) as err:
             self.assertEqual(generate_rules_dataset.main([]), 0)
             write_docs.assert_not_called()
             # A place that was left as it is fails the run, so that nobody takes the documents for written.
             self.assertEqual(generate_rules_dataset.main(["--docs"]), 1)
+            # main() hands write_docs() every rule, once. The lengths are compared: two lists of rules would bury the failure message.
+            self.assertEqual([len(call.args[0]) for call in write_docs.call_args_list], [len(generate_rules_dataset.load_rules()[0])])
             self.assertEqual(err.getvalue().splitlines()[0], left[0])
             write_docs.return_value = []
             self.assertEqual(generate_rules_dataset.main(["--docs"]), 0)
+            # A handler that main() puts on the root logger stays there and takes the logged warnings of the later tests off stderr.
+            self.assertEqual(handlers, [])
 
 
 COUNT_DOCS = ("README.md", "web/public/llms.txt", "web/public/llms-full.txt", "web/public/pricing.md")

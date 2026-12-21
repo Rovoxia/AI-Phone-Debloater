@@ -457,7 +457,11 @@ jobs:
                       continue
                   links += 1
                   # A relative path starts at the folder of the page, also for a page x.html that the host serves as /x.
-                  target = served(urljoin('/' + path.relative_to(dist).as_posix(), url.path)) if url.path else path
+                  try:
+                      target = served(urljoin('/' + path.relative_to(dist).as_posix(), url.path)) if url.path else path
+                  except ValueError as problem:  # urljoin() takes what follows // in a path for a host: https://<site>//[x
+                      errors.append(f'{here}The link "{link}" is no valid address: {problem}.')
+                      continue
                   anchor = unquote(url.fragment)
                   if target is None:
                       errors.append(f'{here}The link "{link}" leads to no file in web/dist.')
