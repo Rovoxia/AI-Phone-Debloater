@@ -5,6 +5,7 @@ AI-Phone-Debloater — Engine tests (no device: adb is mocked; the connection la
 
 import csv
 import ctypes
+import errno
 import io
 import json
 import os
@@ -67,9 +68,11 @@ class EngineTestCase(unittest.TestCase):
         # and a window of 100 columns, which is what the picker takes when there is no terminal.
         # Nor the developer's own phone ($ANDROID_SERIAL) or the snapshots lying beside the checkout (cli/backups).
         # Errors and, for a quiet engine, warnings go to stderr: kept off the test output. A test that reads them patches it again.
+        # A question that a test does not answer ends at once, as it does in CI, where there is no keyboard: at a developer's
+        # terminal the test would wait for a key, behind a prompt that the -b switch of the test command hides.
         environment = {"AI_PHONE_DEBLOATER_PICKER": "line", "ANDROID_SERIAL": "", "COLUMNS": "100"}
         for p in (patch.dict(os.environ, environment), patch.object(eng, "USE_COLOR", False), patch.object(eng, "LOCAL_BACKUPS_DIR", self.tmp / "none"),
-                  patch("sys.stderr", io.StringIO())):
+                  patch("sys.stderr", io.StringIO()), patch("builtins.input", side_effect=EOFError)):
             p.start()
             self.addCleanup(p.stop)
         for target in ("ConnectionManager", "ConnectionUI"):
@@ -251,6 +254,26 @@ class TestSnapshots(EngineTestCase):
         self.write_snapshot("snapshot_Other_20260102_000000.json", "2026-01-02T00:00:00",
                             device={"model": "OtherPhone", "serial": "SERIAL2"})
         self.assertEqual(self.make_engine().restore()["snapshot"], mine)
+
+    def test_restore_without_value_says_how_many_older_snapshots_of_this_phone_it_did_not_touch(self):
+        # It undoes the last run only. After a Tier 1 run and a Tier 2 run, the packages of the first one stayed off without a word.
+        def last_line(call, **kwargs):
+            engine = self.make_engine(quiet=False, **kwargs)
+            with patch("sys.stdout", io.StringIO()) as out:
+                call(engine)
+            return out.getvalue().splitlines()[-1]
+        summary = "Restore: 1 restored, 0 failed, 0 skipped."
+        newest = self.write_snapshot("snapshot_TestPhone_20260103_000000.json", "2026-01-03T00:00:00")
+        self.write_snapshot("snapshot_Other_20260104_000000.json", "2026-01-04T00:00:00", device={"model": "OtherPhone", "serial": "SERIAL2"})
+        self.assertEqual(last_line(lambda engine: engine.restore()), summary)  # the one snapshot of this phone: nothing is passed over
+        for day in (1, 2):
+            self.write_snapshot(f"snapshot_TestPhone_2026010{day}_000000.json", f"2026-01-0{day}T00:00:00")
+        older = "This phone has 2 older snapshot(s), which this restore did not touch: --list-snapshots names them."
+        self.assertEqual(last_line(lambda engine: engine.restore()), older)
+        self.assertEqual(last_line(lambda engine: engine.restore(), dry_run=True), older)  # a dry run says what the restore will say
+        # A snapshot that the user named was chosen from that list, and a restore by name takes none.
+        for call in (lambda engine: engine.restore(newest), lambda engine: engine.restore_packages([BLOAT])):
+            self.assertEqual(last_line(call), summary)
 
     def test_restore_puts_a_package_back_for_the_user_of_the_snapshot(self):
         path = self.write_snapshot("snapshot_TestPhone_20260101_000000.json", "2026-01-01T00:00:00", user=10)
@@ -794,6 +817,11 @@ class TestFlagsThatRunAlone(EngineTestCase):
         # The two of them: pairing is the one that would have run.
         self.assertIn("error: --qr-pair cannot be combined with --switch-transport\n", self.usage_error("--switch-transport", "usb", "--qr-pair"))
 
+    def test_port_without_the_bridge_is_wrong_usage(self):
+        # It was dropped without a word: "--port 6000 --scan" made its scan, as if no port had been given.
+        for argv in (("--port", "6000", "--scan"), ("--port", "6000")):  # beside an action, and beside the menu
+            self.assertIn("error: --port requires --bridge\n", self.usage_error(*argv))
+
     def test_address_beside_the_switch_is_no_other_action(self):
         # --wireless names the phone that the switch connects to.
         engine = self.make_engine()
@@ -877,6 +905,25 @@ class TestGuards(EngineTestCase):
                 with self.assertRaises(eng.AdbError) as ctx:
                     adb.pm_list_packages()
                 self.assertEqual(str(ctx.exception), f"pm list packages failed: {listed}")
+        # A list that every phone has packages in is asked for as `needed`: empty, it is no list. The reason names the user
+        # it was asked for, so that a mistyped --user shows.
+        with patch.object(eng, "run_cmd", return_value=(0, "", "")), self.assertRaises(eng.AdbError) as ctx:
+            adb.pm_list_packages(user=10, needed=True)
+        self.assertEqual(str(ctx.exception), "pm list packages failed: the phone listed no package for user 10")
+
+    def test_phone_that_lists_no_package_is_not_read_as_a_phone_without_packages(self):
+        # It was "None found" with exit code 0. With no enabled package listed, every package counted as disabled and a tier
+        # run had nothing to do; with no installed one, the restore checklist offered every package of the phone as uninstalled.
+        empty = "pm list packages failed: the phone listed no package for user 10"
+        for flag, calls in (("", (lambda engine: engine.scan(report="none"), lambda engine: engine.restorable_packages())),
+                            ("-e", (lambda engine: engine.scan(report="none"), lambda engine: engine.debloat_tier(1)))):
+            self.pm_lists = {flag: ()}
+            for call in calls:
+                with self.assertRaises(eng.AdbError) as ctx:
+                    call(self.make_engine(user=10))
+                self.assertEqual(str(ctx.exception), empty)
+            self.assertEqual(self.main("--scan"), 1)
+        self.assertEqual(self.mutating(), [])
 
     def test_package_that_is_already_disabled_stays_out_of_a_disable_plan(self):
         # It needs no change. In the plan it would stop the whole run, because no snapshot is written for a package that is not enabled.
@@ -932,16 +979,19 @@ class TestGuards(EngineTestCase):
         engine = self.make_engine()
         results = engine.scan(report="none")  # lists BLOAT as installed and enabled
         # Then the snapshot asks again. An answer that is empty or cut short would record BLOAT as absent or as
-        # disabled before the change, and a restore would skip it.
-        for flag, answer in (("", ()), ("-e", (NORULE,))):  # the list of all packages, the list of the enabled ones
+        # disabled before the change, and a restore would skip it, or put it back without enabling it.
+        empty, cut = "pm list packages failed: the phone listed no package for user 0", f"the phone's package lists no longer match the plan ({BLOAT})"
+        # The list of all packages, the list of the enabled ones. An uninstall is refused for an empty one too: its snapshot
+        # recorded every package as disabled.
+        for flag, answer, action, why in (("", (), "disable", empty), ("-e", (), "disable", empty), ("-e", (), "uninstall", empty),
+                                          ("", (NORULE,), "disable", cut), ("-e", (NORULE,), "disable", cut)):
             self.pm_lists = {flag: answer}
             with self.assertRaises(eng.DebloatError) as ctx:
-                engine.execute_plan([BLOAT], packages_meta=results)
-            self.assertEqual(str(ctx.exception), "Safety snapshot failed, aborting before any change: "
-                                                 f"the phone's package lists no longer match the plan ({BLOAT})")
+                engine.execute_plan([BLOAT], action=action, packages_meta=results)
+            self.assertEqual(str(ctx.exception), f"Safety snapshot failed, aborting before any change: {why}")
         self.assertEqual(self.mutating(), [])
         self.assertEqual(list(self.backups.iterdir()), [])
-        # An uninstall also takes a package that is disabled: there the list of the enabled ones proves nothing.
+        # An uninstall also takes a package that is disabled: there a list of the enabled ones that does not name it proves nothing.
         report = engine.execute_plan([BLOAT], action="uninstall", packages_meta=results)
         self.assertEqual(report["executed"], [{"package": BLOAT, "status": "success"}])
 
@@ -1059,9 +1109,110 @@ class TestGuards(EngineTestCase):
             engine.debloat_tier(1)
         self.assertIn(f"  - {BLOAT} (Example Bloat)\n      You lose the example.\n", out.getvalue())
 
+    NOT_SYSTEM = "Not system apps (you or the phone's setup installed them); leave one out with --exclude NAME:"
+
+    def test_plan_lists_the_apps_that_are_no_system_apps_last_under_a_line_of_their_own(self):
+        # A rule matches a package by its name: a tier run also takes an app that the user installed, and the plan did not say so.
+        self.pm_lists["-s"] = (NORULE, CRITICAL)  # BLOAT is not a system app
+        engine = self.make_engine(dry_run=True, quiet=False)
+        with patch("sys.stdout", io.StringIO()) as out:
+            report = engine.debloat_packages([BLOAT, NORULE])
+        self.assertIn(f"\nTarget Packages for disable:\n  - {NORULE}\n{self.NOT_SYSTEM}\n  - {BLOAT} (Example Bloat)\n      You lose the example.\n", out.getvalue())
+        self.assertEqual(report["planned"], [NORULE, BLOAT])  # the run takes the packages in the order of the plan
+        for call in (lambda: engine.debloat_tier(1), lambda: engine.pick_packages(action="disable")):  # every kind of plan says it
+            with patch("builtins.input", side_effect=["1", ""]), patch("sys.stdout", io.StringIO()) as out:  # read by the checklist only
+                call()
+            self.assertIn(f"\nTarget Packages for disable:\n{self.NOT_SYSTEM}\n  - {BLOAT} (Example Bloat)\n", out.getvalue())
+        with patch("sys.stdout", io.StringIO()) as out:
+            self.make_engine(dry_run=True).debloat_tier(1)  # --quiet with --yes: no plan, so no such line either
+        self.assertEqual(out.getvalue(), "")
+        self.pm_lists["-s"] = INSTALLED
+        with patch("sys.stdout", io.StringIO()) as out:
+            report = engine.debloat_packages([BLOAT, NORULE])
+        self.assertNotIn("Not system apps", out.getvalue())
+        self.assertEqual(report["planned"], [BLOAT, NORULE])
+
+    def test_phone_that_names_no_system_app_gets_one_warning_and_no_package_is_called_not_a_system_app(self):
+        # An empty list is no answer. Read as a list, it called every package "not a system app": in the checklist, and
+        # with a line for them in the plan every package of every plan would stand under it.
+        self.pm_lists["-s"] = ()
+        engine = self.make_engine(dry_run=True, quiet=False)
+        for call in (lambda: engine.debloat_tier(1), lambda: engine.pick_packages(action="disable")):
+            with patch("builtins.input", side_effect=["1", ""]), patch("sys.stdout", io.StringIO()) as out:
+                report = call()
+            self.assertEqual(report["planned"], [BLOAT])
+            self.assertEqual([line for line in out.getvalue().splitlines() if "system app" in line.lower()],
+                             ["  [WARN] The phone did not say which apps are system apps: a plan cannot show which apps are not, and an uninstall is refused."])
+        self.assertEqual({row["system"] for row in engine.last_scan}, {None})
+
     def test_snapshot_records_the_action(self):
         report = self.make_engine().debloat_packages([BLOAT], action="uninstall")
         self.assertEqual(json.loads(Path(report["snapshot"]).read_text(encoding="utf-8"))["action"], "uninstall")
+
+
+class TestEndOfAChange(EngineTestCase):
+    """What a change says from its "Done:" line on: the packages that failed, the steps that a brand asks for, and the way back."""
+
+    def end(self, call, **kwargs):
+        """(the lines a run prints from "Done:" on, its report). `call` gets the engine and starts the run."""
+        engine = self.make_engine(quiet=False, **kwargs)
+        with patch("sys.stdout", io.StringIO()) as out:
+            report = call(engine)
+        return out.getvalue()[out.getvalue().index("Done: "):].splitlines(), report
+
+    def test_failed_packages_are_named_and_the_way_back_is_the_last_line(self):
+        # The run ended with "Done: 1 succeeded, 1 failed": which package failed stood somewhere above, and the flags that undo the run nowhere.
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = (1, "Failure [x]", "")
+        said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE]))
+        self.assertEqual(said, ["Done: 1 succeeded, 1 failed, 0 protected.", f"Failed: {BLOAT}",
+                                f"To undo the change, run the tool with: --restore {Path(report['snapshot']).name}"])
+        # A run without a snapshot leaves no file that names what it changed: the line does.
+        said, _report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE], auto_snapshot=False))
+        self.assertEqual(said[1:], [f"Failed: {BLOAT}", f"To undo the change, run the tool with: --restore --package {NORULE}"])
+        with patch("sys.stdout", io.StringIO()) as out:
+            self.make_engine().debloat_packages([BLOAT, NORULE])  # --quiet: none of these lines
+        self.assertEqual(out.getvalue(), "")
+
+    def test_five_failed_packages_are_named_and_every_package_to_bring_back(self):
+        names = [f"com.example.p{number}" for number in range(7)]
+        self.pm_lists = dict.fromkeys(("", "-e", "-s"), names)
+        said, _report = self.end(lambda engine: engine.debloat_packages(names, auto_snapshot=False))
+        self.assertEqual(said, ["Done: 7 succeeded, 0 failed, 0 protected.",  # all seven: the line is what the user types to get them back
+                                f"To undo the change, run the tool with: --restore {' '.join(f'--package {name}' for name in names)}"])
+        self.answers["pm disable-user"] = (1, "Failure [x]", "")
+        said, _report = self.end(lambda engine: engine.debloat_packages(names))
+        self.assertEqual(said, ["Done: 0 succeeded, 7 failed, 0 protected.", f"Failed: {', '.join(names[:5])} and 2 more"])  # nothing changed: nothing to undo
+
+    def test_steps_of_the_brand_follow_a_run_in_which_no_change_worked(self):
+        # A Xiaomi phone refuses every change until two switches are on. The rule file of the brand holds the steps, and the run did not show them.
+        write_json(self.rules_dir / "xiaomi.json", {"manufacturer": "Xiaomi", "setup": ["Turn on Install via USB.", "Turn on USB debugging\x1b[2J."],
+                                                    "rules": [{"package": NORULE, "tier": 1, "category": "adware"}]})
+        steps = ["No change worked. This brand lets adb change apps only after these steps on the phone. Check them, then run again:",
+                 "  - Turn on Install via USB.", "  - Turn on USB debugging?[2J."]  # what a file says cannot drive the terminal
+        self.answers["pm disable-user"] = (1, "Failure [x]", "")
+        said, _report = self.end(lambda engine: engine.debloat_tier(1), manufacturer="xiaomi")
+        self.assertEqual(said, ["Done: 0 succeeded, 2 failed, 0 protected.", f"Failed: {BLOAT}, {NORULE}", *steps])
+        said, _report = self.end(lambda engine: engine.debloat_tier(1), manufacturer="samsung")  # the steps of another brand are not this phone's
+        self.assertEqual(said, ["Done: 0 succeeded, 1 failed, 0 protected.", f"Failed: {BLOAT}"])
+        # One package that is refused among others has another cause, and so has a batch that was stopped.
+        for answers in ({f"pm disable-user --user 0 {BLOAT}": (1, "Failure [x]", "")}, {"pm disable-user": KeyboardInterrupt()}):
+            self.answers = answers
+            said, report = self.end(lambda engine: engine.debloat_tier(1), manufacturer="xiaomi")
+            self.assertTrue(report["failed"])
+            self.assertNotIn(steps[0], said)
+
+    def test_refused_change_prints_two_lines_of_what_the_phone_said(self):
+        # Android answers with an exception and its stack trace: a dozen lines for each package pushed the summary out of view.
+        trace = ("Exception occurred while executing 'disable-user':\n\njava.lang.SecurityException: Shell cannot change component state\n"
+                 "\tat com.android.server.pm.PackageManagerService.setEnabledSetting(PackageManagerService.java:1)\n\tat android.os.Binder.execTransact(Binder.java:2)")
+        first_two = "Exception occurred while executing 'disable-user':\njava.lang.SecurityException: Shell cannot change component state"
+        self.answers["pm disable-user"] = (255, "", trace + "\n")
+        for verbose, shown in ((False, first_two), (True, trace.replace("\t", "?"))):  # --verbose prints all of it
+            engine = self.make_engine(quiet=False, verbose=verbose)
+            with patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()) as err:
+                report = engine.debloat_packages([BLOAT])
+            self.assertEqual(err.getvalue(), f"  [ERR] disable FAILED: {BLOAT}: {shown}\n")
+            self.assertEqual(report["failed"], [{"package": BLOAT, "error": trace}])  # the report holds all of it
 
 
 class TestPhoneIdentity(EngineTestCase):
@@ -1325,26 +1476,54 @@ class TestRuleFiles(EngineTestCase):
         for file, word in words:
             self.assertIn(file, self.loaded(word), word)
 
+    def rules_of(self, reported, **kwargs):
+        """The engine of a phone that reports this manufacturer, with its rules loaded, and the lines that it printed."""
+        engine = self.make_engine(quiet=False, **kwargs)
+        engine.device.manufacturer = reported
+        with patch("sys.stdout", io.StringIO()) as out:
+            engine.load_rules()
+        return engine, out.getvalue().splitlines()
+
+    LOADED = "  [OK] Rules loaded (2 file(s), universal rules only)"
+
     def test_phone_that_names_no_manufacturer_gets_the_universal_rules_only(self):
         # It got the rules of every brand: the less the tool knew about the phone, the more packages it was ready to change.
         write_json(self.rules_dir / "motorola.json", {"manufacturer": "Motorola", "rules": [{"package": NORULE, "tier": 3, "category": "carrier"}]})
         for reported in ("", "unknown"):
-            engine = self.make_engine(quiet=False)
-            engine.device.manufacturer = reported
-            with patch("sys.stdout", io.StringIO()) as out:
-                engine.load_rules()
+            engine, lines = self.rules_of(reported)
             self.assertEqual([Path(f).name for f in engine.rules.loaded_files], ["critical-do-not-touch.json", "universal-safe-to-remove.json"])
-            self.assertEqual([line for line in out.getvalue().splitlines() if "[WARN]" in line],
-                             [("  [WARN] The phone did not report its manufacturer: only the universal rules are loaded. "
-                               "Pass --manufacturer NAME (for example samsung) to load the rules of its brand.")])
+            self.assertEqual(lines, [("  [WARN] The phone did not report its manufacturer: only the universal rules are loaded. "
+                                      "Pass --manufacturer BRAND (for example samsung) to load the rules of its brand."), self.LOADED])
         for kwargs, reported in (({"manufacturer": "motorola"}, ""), ({}, "Motorola")):  # the flag the warning names, or a phone that says its brand
-            engine = self.make_engine(quiet=False, **kwargs)
-            engine.device.manufacturer = reported
-            with patch("sys.stdout", io.StringIO()) as out:
-                engine.load_rules()
+            engine, lines = self.rules_of(reported, **kwargs)
             self.assertEqual(engine.rules.classify(NORULE)[0], 3)
-            self.assertNotIn("[WARN]", out.getvalue())
+            self.assertEqual(lines, [f"  [OK] Rules loaded (3 file(s), OEM: {reported or 'motorola'})"])  # the brand as it was typed or reported
         self.assertEqual(self.loaded(None), ["motorola.json"])  # the rule set by itself still loads every file when no brand is asked for
+
+    def test_brand_without_a_rule_file_is_not_named_as_loaded_and_a_typed_name_gets_the_words_that_load_a_file(self):
+        # The line under the warning said "OEM: nokia", as if rules of that brand were loaded, and "--manufacturer samsng" got no list.
+        warning = "  [WARN] No OEM rule file matches manufacturer '{}'; using universal rules only."
+        self.assertEqual(self.rules_of("", manufacturer="motorla")[1], [warning.format("motorla"), self.LOADED])  # no brand file: no word to offer
+        write_json(self.rules_dir / "oneplus-oxygenos.json", {"manufacturer": "OnePlus", "applies_to": ["oneplus", "oppo", 7], "rules": []})
+        write_json(self.rules_dir / "bbk-vivo.json", {"manufacturer": "BBK (Vivo)", "applies_to": ["vivo"], "rules": []})
+        write_json(self.rules_dir / "motorola-myui.json", {"manufacturer": "Motorola", "rules": []})
+        # A name that the phone reported: the list would be noise in every run on a phone of that brand.
+        self.assertEqual(self.rules_of("Nothing")[1], [warning.format("Nothing"), self.LOADED])
+        # A typed name may be mistyped. The words are those of the files: the brands in "applies_to" or in "manufacturer", and
+        # the other names of those brands. Not "bbk", which loads no file, nor "redmi" and "poco", whose brand has no file
+        # here, nor "myui", a word of a file name.
+        self.assertEqual(self.rules_of("Motorola", manufacturer="motorla")[1],
+                         [warning.format("motorla") + " Brands with a rule file: iqoo, motorola, oneplus, oppo, vivo.", self.LOADED])
+        # The brand is named when a file of it is loaded, also in a folder without the universal file, where the two files are
+        # the protected list and the brand's. It is the phone's own word: no character of it drives the terminal.
+        (self.rules_dir / "universal-safe-to-remove.json").unlink()
+        self.assertEqual(self.rules_of("Motorola \x1b[2J")[1], ["  [OK] Rules loaded (2 file(s), OEM: Motorola ?[2J)"])
+        # The checked-in files: every word that is offered loads a file, and the other names of the brands are among them.
+        self.rules_dir = CLI_SRC.parent / "rules"
+        words = self.rules_of("", manufacturer="samsng")[1][0].partition(" Brands with a rule file: ")[2].rstrip(".").split(", ")
+        self.assertLessEqual({"samsung", "xiaomi", "redmi", "poco", "iqoo"}, set(words))
+        for word in words:
+            self.assertTrue(self.loaded(word), word)
 
     def test_applies_to_decides_which_brands_load_a_file(self):
         rule = {"rules": [{"package": "com.example.oem", "tier": 1, "category": "carrier"}]}
@@ -1363,6 +1542,21 @@ class TestRuleFiles(EngineTestCase):
         rules.load(self.rules_dir, manufacturer="samsung")
         self.assertEqual(rules.categories, {"adware", "telemetry", "carrier"})
         self.assertEqual(rules.safe[BLOAT]["breaks"], "You lose the example.")
+
+    def test_setup_steps_are_kept_only_of_a_brand_file_that_matched(self):
+        rule = {"rules": [{"package": "com.example.oem", "tier": 1, "category": "carrier"}]}
+        write_json(self.rules_dir / "xiaomi.json", {"manufacturer": "Xiaomi", "setup": ["Turn on Install via USB.", 7, "Turn on USB debugging."], **rule})
+        write_json(self.rules_dir / "motorola.json", {"manufacturer": "Motorola", "setup": "Not a list of steps.", **rule})
+        rules = eng.RuleSet(eng.Logger(quiet=True))
+        # None loads every file, for a caller that asks for no brand: the steps of one brand are not those of the phone at hand.
+        for manufacturer, steps in (("Xiaomi", ["Turn on Install via USB.", "Turn on USB debugging."]), ("samsung", []), ("motorola", []), ("", []), (None, [])):
+            rules.load(self.rules_dir, manufacturer=manufacturer)
+            self.assertEqual(rules.setup, steps, manufacturer)
+        self.rules_dir = CLI_SRC.parent / "rules"  # the checked-in files: a phone of the brand that has steps gets them, whatever it calls itself
+        steps = json.loads((self.rules_dir / "xiaomi-miui-hyperos.json").read_text(encoding="utf-8"))["setup"]
+        for manufacturer in ("Xiaomi", "Redmi", "POCO"):
+            rules.load(self.rules_dir, manufacturer=manufacturer)
+            self.assertEqual(rules.setup, steps, manufacturer)
 
 
 class TestRestoreFlags(EngineTestCase):
@@ -1412,6 +1606,45 @@ class TestRestoreFlags(EngineTestCase):
         self.assertNotIn("[OK]", out.getvalue())
         self.assertIn("Restore (dry run, nothing changed): 1 planned, 0 failed, 0 skipped.", out.getvalue())
         self.assertEqual(self.mutating(), [])
+
+    def restored(self, call, **kwargs):
+        """The lines a restore prints from its summary on. `call` gets the engine and starts the restore."""
+        engine = self.make_engine(quiet=False, **kwargs)
+        with patch("sys.stdout", io.StringIO()) as out:
+            call(engine)
+        return out.getvalue()[out.getvalue().index("Restore"):].splitlines()
+
+    def test_restore_says_which_packages_were_on_already_and_which_it_did_not_enable(self):
+        # "5 restored" also counted the packages that were on before the restore, and the one that it put back without enabling it.
+        gone, off = "com.example.gone", "com.example.off"  # neither is installed for the user
+        path = self.snapshot([{"name": BLOAT, "enabled": True}, {"name": NORULE, "enabled": True}, {"name": gone, "enabled": True},
+                              {"name": off, "enabled": False}, {"name": CRITICAL, "enabled": False}], user=10)
+        self.pm_lists["-d"] = (NORULE,)  # BLOAT and CRITICAL are on
+        self.assertEqual(self.restored(lambda engine: engine.restore(path)), [
+            "Restore: 5 restored, 0 failed, 0 skipped.", "2 of them were on already.", "1 was disabled before this snapshot: put back, not enabled."])
+        # The two lists are read once, for the user of the snapshot: it was one question to the phone for each package.
+        self.assertEqual([line for line in self.commands if "pm list packages" in line], ["shell pm list packages --user 10", "shell pm list packages -d --user 10"])
+        self.assertEqual(self.mutating(), [f"shell pm enable --user 10 {BLOAT}", f"shell pm enable --user 10 {NORULE}",
+                                           f"shell cmd package install-existing --user 10 {gone}", f"shell pm enable --user 10 {gone}",
+                                           f"shell cmd package install-existing --user 10 {off}"])
+        # A restore by name enables every package: it has none that it leaves disabled.
+        self.assertEqual(self.restored(lambda engine: engine.restore_packages([BLOAT, NORULE])),
+                         ["Restore: 2 restored, 0 failed, 0 skipped.", "1 of them was on already."])
+        # A dry run asks the phone nothing: its lines say what each package would get.
+        self.commands.clear()
+        self.assertEqual(self.restored(lambda engine: engine.restore(path), dry_run=True)[-1], "Restore (dry run, nothing changed): 5 planned, 0 failed, 0 skipped.")
+        self.assertEqual(self.commands, [])
+
+    def test_restore_goes_on_as_before_without_the_two_package_lists(self):
+        # They are read to ask less and to say more. A restore is the way back: a list that the phone does not give never ends it.
+        path = self.snapshot([{"name": BLOAT, "enabled": True}, {"name": NORULE, "enabled": False}])
+        said = ["Restore: 2 restored, 0 failed, 0 skipped.", "1 was disabled before this snapshot: put back, not enabled."]  # that much the snapshot says
+        self.pm_lists[""] = ()  # an answer that lists nothing: each package is asked for by name, and none is found
+        self.assertEqual(self.restored(lambda engine: engine.restore(path)), said)
+        with patch.object(eng, "run_cmd", side_effect=lambda cmd, **kwargs: (1, "", "error: closed") if "list" in cmd else self.fake_run_cmd(cmd, **kwargs)):
+            self.assertEqual(self.restored(lambda engine: engine.restore(path)), said)  # a read that fails
+        self.assertEqual(self.mutating(), [f"shell cmd package install-existing --user 0 {BLOAT}", f"shell pm enable --user 0 {BLOAT}",
+                                           f"shell cmd package install-existing --user 0 {NORULE}"] * 2)
 
     def test_web_app_snapshot_is_found_for_its_phone_and_restored(self):
         # The file as the web app writes it: names only, the phone at the top level, no "created_at" and no "device".
@@ -1762,6 +1995,21 @@ class TestRunFiles(EngineTestCase):
             self.assertIn(f"error: {flag} needs a value", err.getvalue())
         self.assertEqual(self.commands, [])
 
+    def test_one_file_for_two_output_flags_is_wrong_usage(self):
+        # Each write replaced the one before it: the run said "Exported" for a file that then held another export, or the report.
+        out = str(self.tmp / "out.json")
+        flags = ("--report-json", "--export-json", "--export-csv", "--export-ai")
+        for i, first in enumerate(flags):
+            for second in flags[i + 1:]:  # in either order on the command line
+                self.assertIn(f"error: {first} and {second} name the same file\n", self.usage_error("--scan", second, out, first, out))
+        # One file under two names: a relative path, and the old name of --export-json.
+        other = os.path.join(self.tmp, "sub", "..", "out.json")
+        self.assertIn("error: --export-json and --export-csv name the same file\n", self.usage_error("--scan", "--export", out, "--export-csv", other))
+        self.assertIn("error: --report-json and --export-ai name the same file\n", self.usage_error("--scan", "--report-json", "x.md", "--export-ai", "./x.md"))
+        # A flag without a path gets a file of its own in the tool's folder, so those never name the same file.
+        self.assertEqual(self.main("--scan", "--export-json", "--export-csv", "--export-ai", "--report-json", out), 0)
+        self.assertEqual(sorted(path.suffix for path in self.backups.iterdir()), [".csv", ".json", ".md"])
+
     def test_report_survives_a_run_that_is_cut_short_after_a_change(self):
         extra = "com.example.extra"
         self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra)))
@@ -1785,23 +2033,122 @@ class TestRunFiles(EngineTestCase):
             self.assertTrue(Path(report["snapshot"]).is_file())
             path.unlink()
 
-    def test_change_is_filed_before_it_is_said(self):
-        # A closed output pipe ends the run at the next line it prints. The change just made must be in the report by then.
-        engine = self.make_engine()
+    @staticmethod
+    def unwritable(error, start=""):
+        """An output that takes no more: the line that starts with `start`, and every write after it, fails with `error`."""
+        stream = io.StringIO()
+        write, failing = stream.write, []
 
-        def ok(message):
-            if message.startswith("disable"): raise BrokenPipeError(32, "Broken pipe")
-        engine.logger.ok = ok
-        with self.assertRaises(BrokenPipeError):
+        def fail_or_write(text):
+            if failing or text.startswith(start):
+                failing.append(text)
+                raise error
+            return write(text)
+        stream.write = fail_or_write
+        return stream
+
+    def unread(self, buffering=1):
+        """An output that nobody reads any more (`| head`, a pager that was quit): the writing end of a pipe whose reading
+        end is closed. It is written line by line, as stderr is, or (-1) kept back by Python, as a stdout that is no
+        terminal is."""
+        reading, writing = os.pipe()
+        os.close(reading)
+        return self.enterContext(open(writing, "w", buffering=buffering, encoding="utf-8"))
+
+    def test_change_is_filed_before_it_is_said(self):
+        # A line that cannot be written ends the run there, unless it is only that its reader has left. Here the disk
+        # behind the output is full. The change just made must be in the report by then.
+        full = OSError(errno.ENOSPC, "No space left on device")
+        engine = self.make_engine(quiet=False)
+        with patch("sys.stdout", self.unwritable(full, "  [OK] disable")), self.assertRaises(OSError):
             engine.debloat_packages([BLOAT, NORULE])
         self.assertEqual((engine.report["executed"], engine.report["not_attempted"]), ([{"package": BLOAT, "status": "success"}], [NORULE]))
-        # The same for a package that failed, when it is the error output that is closed.
+        # The same for a package that failed, when it is the error output that takes no more.
         self.answers["pm disable-user"] = (1, "Failure [x]", "")
         engine = self.make_engine()
-        engine.logger.error = MagicMock(side_effect=BrokenPipeError(32, "Broken pipe"))
-        with self.assertRaises(BrokenPipeError):
+        with patch("sys.stderr", self.unwritable(full, "  [ERR] disable")), self.assertRaises(OSError):
             engine.debloat_packages([BLOAT, NORULE])
         self.assertEqual((engine.report["failed"], engine.report["not_attempted"]), ([{"package": BLOAT, "error": "Failure [x]"}], [NORULE]))
+
+    def test_line_for_a_reader_who_has_left_ends_a_run_only_before_it_changes_the_phone(self):
+        # Until then the run ends, as it did: nobody has read the plan. Windows reports such a pipe as an invalid argument.
+        for left in (BrokenPipeError(errno.EPIPE, "Broken pipe"), OSError(errno.EINVAL, "Invalid argument")):
+            logger = eng.Logger(verbose=True)
+            said = (logger.header, logger.section, logger.info, logger.ok, logger.warning, logger.error, logger.verbose_log)
+            with patch("sys.stdout", self.unwritable(left)), patch("sys.stderr", self.unwritable(left)):
+                for say in said:
+                    with self.assertRaises(OSError):
+                        say("a line of the scan or of the plan")
+                logger.outlives_reader = True  # the first change of the phone
+                for say in said * 2:  # these outputs have no file descriptor to put the null device on: each write fails anew
+                    say("a line of the batch, or one after it")
+        # The dry run of a restore changes nothing: it ends at the line that nobody reads, as a scan does.
+        with patch("sys.stdout", self.unwritable(BrokenPipeError(errno.EPIPE, "Broken pipe"), "[DRY-RUN]")), self.assertRaises(BrokenPipeError):
+            self.make_engine(quiet=False, dry_run=True).restore_packages([BLOAT, NORULE])
+
+    def test_run_whose_reader_leaves_at_the_first_change_changes_every_package_and_its_report_agrees(self):
+        # `--tier 1 --yes | head`, or a pager that was quit. The run ended at its next line, in the middle of the batch: some
+        # packages were changed and the others not, and the exit code was 1 or 120, whatever the report said.
+        extra = "com.example.extra"
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra)))
+        self.answers[f"pm disable-user --user 0 {NORULE}"] = (1, "", "error: closed")  # its line goes to the error output
+        path = self.tmp / "run.json"
+        out, err = self.unread(), self.unread()
+        engine = self.make_engine(quiet=False, verbose=True)
+        disable = engine.adb.disable_user
+
+        def leave_then_disable(package, timeout=None):
+            sys.stdout, sys.stderr = out, err  # the reader of both leaves as the first change begins
+            return disable(package, timeout=timeout)  # its debug line is the first that nobody reads
+        engine.adb.disable_user = leave_then_disable
+        with patch.object(eng, "DebloatEngine", return_value=engine), patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+            code = eng.main(["--adb-path", str(self.adb_file), "--package", BLOAT, "--package", NORULE, "--package", extra, "--report-json", str(path)])
+        self.assertEqual(self.mutating(), [f"shell pm disable-user --user 0 {name}" for name in (BLOAT, NORULE, extra)])
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((code, data["exit_code"], data["error"]), (1, 1, None))  # a package failed: the run's own exit code
+        report = data["report"]
+        self.assertEqual((report["executed"], report["failed"], report["not_attempted"], report["stopped"]),
+                         ([{"package": name, "status": "success"} for name in (BLOAT, extra)], [{"package": NORULE, "error": "error: closed"}], [], None))
+        for stream in (out, err):
+            stream.close()  # nothing is left that Python could not write at its end: that made the exit code 120
+
+    def test_exit_code_is_the_runs_own_when_nobody_reads_its_last_lines(self):
+        # Python keeps the lines for a stdout that is no terminal. Written when the interpreter ended, they made the exit
+        # code of `--scan | head -3` 120. The phone has a rule file of its brand: a warning would be written at once.
+        write_json(self.rules_dir / "motorola.json", {"manufacturer": "Motorola", "rules": []})
+        kept = self.unread(buffering=-1)
+        with patch("sys.stdout", kept):
+            self.assertEqual(self.main("--scan", engine=self.make_engine(quiet=False, manufacturer="motorola")), 0)
+        kept.close()  # nothing is left for the end of the interpreter
+        # A scan that meets the closed pipe at one of its own lines still ends there, with an error.
+        with patch("sys.stdout", self.unread()):
+            self.assertEqual(self.main("--scan", engine=self.make_engine(quiet=False)), 1)
+        # The lines of main() itself go to an error output that nobody reads either: its line about an error, its line end
+        # after Ctrl+C, and, after a run that was not cut, its line about a report that could not be written. A run that was
+        # started without an error output (`2>&-`) has them in its stdout, which keeps none of them for the end of the
+        # interpreter.
+        full = OSError(errno.ENOSPC, "No space left on device")
+        for cut, code in ((eng.AdbError("the phone is gone"), 1), (KeyboardInterrupt(), 130), (None, 1)):
+            for outputs in ({"stderr": self.unread()}, {"stderr": None, "stdout": self.unread(buffering=-1)}):
+                engine = self.make_engine()
+                engine.scan = MagicMock(side_effect=cut)
+                with patch.object(eng, "DebloatEngine", return_value=engine), patch.multiple(sys, **outputs), \
+                        patch.object(eng, "write_run_report", side_effect=None if cut else full):
+                    self.assertEqual(eng.main(["--adb-path", str(self.adb_file), "--scan", "--report-json", str(self.tmp / "run.json")]), code)
+                for output in filter(None, outputs.values()):
+                    output.close()
+
+    def test_last_lines_that_cannot_be_written_fail_the_run_and_a_run_without_an_output_ends_as_before(self):
+        # Not a reader who has left: the disk behind the output is full. The run has made its scan, and the report says so too.
+        path, out = self.tmp / "run.json", io.StringIO()
+        out.flush = MagicMock(side_effect=OSError(errno.ENOSPC, "No space left on device"))
+        with patch("sys.stdout", out):
+            self.assertEqual(self.main("--scan", "--report-json", str(path)), 1)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((data["exit_code"], data["error"]), (1, "[Errno 28] No space left on device"))
+        # A run that was started with its output closed (`>&-`) has no stdout at all.
+        with patch("sys.stdout", None):
+            self.assertEqual(self.main("--scan"), 0)
 
     def test_run_that_ends_before_its_plan_has_no_report(self):
         self.answers["resolve-activity"] = (1, "", "error: closed")
@@ -2282,6 +2629,19 @@ class TestScanOutput(EngineTestCase):
             eng.Logger().warning("adb not found. Downloading")
             self.assertEqual(raw.getvalue(), b"  [WARN] adb not found. Downloading\n")
 
+    def test_no_spinner_turns_under_verbose_or_while_the_rules_load(self):
+        # A line that is written while it turns begins on the spinner's line, behind its label: every debug line did, and so
+        # did what the rule set says while it loads, such as the warning for a brand without a rule file.
+        out = io.StringIO()
+        out.isatty = lambda: True
+        with patch("sys.stdout", out):
+            for verbose in (False, True):
+                with eng.Progress(eng.Logger(verbose=verbose)) as progress:
+                    self.assertEqual(progress._thread is None, verbose)
+            with patch.object(eng, "Progress") as progress:
+                self.make_engine(quiet=False).load_rules()
+            progress.assert_not_called()
+
     SAID = "\x1b]0;title\x07\x1b[2Jerror: closed\rdone\nsecond line"  # what a phone can answer: it sets the title and clears the screen
     SHOWN = "?]0;title??[2Jerror: closed?done\nsecond line"
 
@@ -2354,6 +2714,14 @@ class TestScanOutput(EngineTestCase):
         self.assertNotIn("Safety Tier Summary", self.scan(report="none")[1])
         with self.assertRaises(eng.DebloatError):
             self.make_engine().scan(report="everything")
+
+    def test_summary_says_how_many_packages_of_a_tier_are_disabled(self):
+        # After a run the count of the tier read as before it: that its packages are off showed only in the rows.
+        self.assertIn("\n  Tier 1 (Safe Bloat):  1\n", self.scan(report="summary")[1])
+        self.pm_lists["-e"] = (NORULE,)  # BLOAT and CRITICAL are disabled
+        summary = self.scan(report="summary")[1]
+        self.assertIn("\n  Tier 1 (Safe Bloat):  1 (1 disabled)\n", summary)
+        self.assertIn("\n  Tier 4 (CRITICAL):    1 (protected)\n", summary)  # the lines of what a run never changes stay as they are
 
     LONG = "com.example.a.package.with.a.very.long.name.overlay"  # wider than the column of the ids
     WORDY = "A description that no window holds on one line: it goes on, and on, and on, and then it says what the app does."
@@ -2437,6 +2805,21 @@ class TestExport(EngineTestCase):
         self.assertEqual((by_name[CRITICAL]["tier_label"], by_name[CRITICAL]["critical"]), ("CRITICAL", "true"))
         self.assertEqual(by_name[NORULE]["tier_label"], "unknown")
 
+    def test_exports_of_a_phone_that_names_no_system_app_do_not_say_that_none_is_one(self):
+        # The scan took the empty list for an answer: "system": false in every row, and a profile that listed no system app.
+        self.pm_lists["-s"] = ()
+        engine = self.make_engine()
+        results = engine.scan(report="none")
+        packages = json.loads(engine.export_scan(results, self.tmp / "scan.json").read_text(encoding="utf-8"))["packages"]
+        self.assertEqual({row["system"] for row in packages}, {None})
+        with engine.export_scan(results, self.tmp / "scan.csv", fmt="csv").open(encoding="utf-8-sig", newline="") as fh:
+            self.assertEqual({(row["system"], row["critical"]) for row in csv.DictReader(fh)}, {("", "false"), ("", "true")})
+        profile = engine.export_for_ai(self.tmp / "profile.md", results).read_text(encoding="utf-8")
+        self.assertIn(f"| {BLOAT} | Example Bloat | 1 | enabled | unknown | adware | bloat | You lose the example. |", profile)
+        self.assertIn("\n## System apps without a rule (unknown)\n\nNo rule means unknown risk.", profile)
+        self.assertIn("\nNot listed: 1 protected package, which is never changed, and the packages without a rule: "
+                      "the phone did not say which of them are system apps.\n", profile)
+
     def test_csv_cells_cannot_start_a_formula(self):
         self.assertEqual([eng.csv_cell(v) for v in ("=1+1", "+1", "-1", "@x", "\tx", "plain", 1, None)],
                          ["'=1+1", "'+1", "'-1", "'@x", "'\tx", "plain", "1", ""])
@@ -2481,6 +2864,22 @@ class TestExport(EngineTestCase):
             with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit, msg=argv):
                 eng.build_parser().parse_args(argv)
 
+    def test_help_ends_as_it_is_written_and_names_the_two_values(self):
+        # The examples, the exit codes, the folder and the variables stand in columns: argparse would fill them into one paragraph.
+        for columns in ("80", "40"):
+            with patch.dict(os.environ, {"COLUMNS": columns}):
+                shown = eng.build_parser().format_help()
+            self.assertTrue(shown.endswith("\n\n" + eng.HELP_EPILOG + "\n"), columns)
+        # So no line of it may be wider than a window of 80 columns. The line of the folder is as long as the path of the user's home.
+        lines = eng.HELP_EPILOG.splitlines()
+        self.assertIn(f"  {eng.BACKUPS_DIR}", lines)
+        self.assertLess(max(len(line) for line in lines if line != f"  {eng.BACKUPS_DIR}"), 80)
+        self.assertIn(f"\n  {adb_tools.PATH_ENV} ", eng.HELP_EPILOG)  # the variable as the search for adb reads it
+        # The two values were named after their flags: "--wireless WIRELESS", "--manufacturer MANUFACTURER".
+        usage = " ".join(shown.split())
+        self.assertIn("[--wireless IP:PORT]", usage)
+        self.assertIn("[--manufacturer BRAND]", usage)
+
     def test_export_flags_cannot_be_combined_with_restore(self):
         with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
             eng.main(["--restore", "--export-csv"])
@@ -2496,6 +2895,12 @@ class TestMenu(EngineTestCase):
     def test_keys_are_unique_and_stable(self):
         keys = [key for _heading, items in self.make_engine()._menu() for key, _label, _handler in items]
         self.assertEqual(sorted(keys), sorted("123456789pwdsc"))
+
+    def test_question_that_a_test_does_not_answer_ends_at_once(self):
+        # setUp sees to it. Here an answer lies ready in the input: a test that read the real input would take it.
+        with patch("sys.stdin", io.StringIO("y\n")), self.assertRaises(eng.DebloatError) as ctx:
+            self.make_engine()._yes("Proceed?")
+        self.assertEqual(str(ctx.exception), "No interactive input available (stdin closed). Use command-line flags (e.g. --serial, --yes).")
 
     def test_menu_session_asks_before_a_restart_check(self):
         engine = self.make_engine()

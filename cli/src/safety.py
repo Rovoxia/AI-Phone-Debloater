@@ -128,7 +128,8 @@ def failure_text(rc: int, out: str, err: str) -> str:
     return "\n".join(part for part in (err.strip(), out.strip()) if part) or f"exit {rc}"
 
 
-def listed_packages(rc: int, out: str, err: str, valid: Callable[[str], bool], needed: bool = False) -> tuple[list[str], str | None]:
+def listed_packages(rc: int, out: str, err: str, valid: Callable[[str], bool], needed: bool = False,
+                    user: int | None = None) -> tuple[list[str], str | None]:
     """What `pm list packages` answered: (the names, None), or ([], why the answer is no list).
 
     A name is what follows "package:" on a line of stdout, when `valid`, the caller's rule for a package
@@ -138,14 +139,15 @@ def listed_packages(rc: int, out: str, err: str, valid: Callable[[str], bool], n
     No list: the command failed; or it listed no package and printed a failure word, because pm prints
     some errors with exit code 0; or, with `needed`, it listed no package at all. `needed` is for a list
     that every phone has packages in: read as a list, an empty one says that nothing is a system app, or
-    that nothing is installed.
+    that nothing is installed. `user` is the Android user the list was asked for: the reason of such an
+    empty list names it, so that a mistyped user id shows.
     """
     names = [name for line in map(str.strip, out.splitlines())
              if line.startswith("package:") and valid(name := line.removeprefix("package:").strip())]
     if rc != 0 or not (names or pm_succeeded(rc, out, err)):
         return [], f"pm list packages failed: {err.strip() or out.strip() or f'exit {rc}'}"
     if needed and not names:
-        return [], "pm list packages failed: the phone listed no package"
+        return [], f"pm list packages failed: the phone listed no package{'' if user is None else f' for user {user}'}"
     return names, None
 
 

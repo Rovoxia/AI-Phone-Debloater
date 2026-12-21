@@ -126,6 +126,8 @@ class ConnectionCase(unittest.TestCase):
             endpoint = bare.split()[1]
             self.devices = [line for line in self.devices if line.split()[0] != endpoint]
             return 0, f"disconnected {endpoint}\n", ""
+        if bare.startswith("shell pm list packages"):  # a phone has packages: the engine takes an empty list for a failed answer
+            return 0, "package:android\n", ""
         return ADB_SAYS.get(bare, (0, "", ""))
 
     def fake_probe(self, ip, port, _timeout):
