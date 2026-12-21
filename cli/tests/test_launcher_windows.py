@@ -357,7 +357,7 @@ class TestWindowsLauncher(InstalledCopy, unittest.TestCase):
         (self.install / "VERSION").unlink()
         for call in (True, False):
             with self.subTest(call=call):
-                code, output = self.run_launcher(env=self.without_python(), stdin=subprocess.DEVNULL, call=call)
+                code, output = self.run_launcher(env=self.without_python(), stdin=subprocess.PIPE, call=call)
                 shown = self.shown(code, output)
                 self.assertEqual(code, 1, shown)
                 self.assertIn("[ERROR] VERSION file not found", output, shown)

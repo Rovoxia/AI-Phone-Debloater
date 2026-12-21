@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -201,7 +202,7 @@ class TestInstallers(Download, StubBin, unittest.TestCase):
         self.assertIn("no action given and stdin is not a terminal", result.stderr)
         self.assertNotIn("/dev/tty", result.stderr)
         # The last two lines of the script itself. The launcher writes its own lines to the error stream, and this engine wrote there too.
-        self.assertTrue(result.stdout.endswith(f"{INSTALLED_IN}{START_AGAIN}\n[INFO] Launching debloater interactive engine...\n"), result.stdout)
+        self.assertTrue(result.stdout.endswith(f"{INSTALLED_IN}{START_AGAIN}\n[INFO] Launching the debloater...\n"), result.stdout)
         self.assert_installed()
         version = subprocess.run([BASH, str(self.installed / "bin" / "debloat.sh"), "--version"], env=self.env(), cwd=self.cwd,
                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
@@ -277,25 +278,44 @@ class TestInstallers(Download, StubBin, unittest.TestCase):
                 result = self.pipe_to_bash(self.script("run.sh", ARCHIVE_URL=url), "--version")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"[WARN] {problem} Starting the installed version 0.0.1 as it is, without an update.\n", result.stderr)
-                self.assertTrue(result.stdout.endswith(f"{INSTALLED_IN}{START_AGAIN}\n[INFO] Launching debloater interactive engine...\n"
+                self.assertTrue(result.stdout.endswith(f"{INSTALLED_IN}{START_AGAIN}\n[INFO] Launching the debloater...\n"
                                                        "debloat_engine.py 0.0.1\n"), result.stdout)
                 self.assertEqual(self.calls(), [["engine", "", "other", str(self.installed / "src" / "debloat_engine.py"), "--version"]])
                 self.assertEqual((self.files(self.installed), list(self.scratch.iterdir())), (before, []))
 
     def test_run_sh_without_a_complete_copy_ends_with_the_error_of_the_download(self):
         script = self.script("run.sh", ARCHIVE_URL=(self.tmp / "no-such-file.zip").as_uri())
-        for lacks in (None, "VERSION", "bin/debloat.sh"):  # None: nothing is installed
+        for lacks in (None, "VERSION", "the content of VERSION", "bin/debloat.sh"):  # None: nothing is installed
             with self.subTest(lacks=lacks):
                 self.fresh(self.installed)
                 if lacks:
                     self.copy_of_another_version()
-                    (self.installed / lacks).unlink()
+                    if lacks == "the content of VERSION":  # a sync that ended while it copied the file can leave it so
+                        (self.installed / "VERSION").write_bytes(b"")
+                    else:
+                        (self.installed / lacks).unlink()
                 before = self.files(self.installed)
                 result = self.pipe_to_bash(script, "--version")
                 # 37 is the exit code of curl for a file that it cannot read.
                 self.assertEqual((result.returncode, self.calls(), self.installed.exists(), self.files(self.installed), list(self.scratch.iterdir())),
                                  (37, [], bool(lacks), before, []), result.stderr)
                 self.assertNotIn("[WARN]", result.stderr)
+
+    def test_run_sh_does_not_start_the_installed_copy_when_the_user_stopped_the_script(self):
+        """Ctrl+\\ ends curl or unzip and not bash, which ignores that key: the script sees a command that a signal ended.
+        Ctrl+C ends the unzip of Info-ZIP with its exit code 80, not by the signal, so bash goes on with the script.
+        Neither is a failed download: who stops the script does not want the tool to start."""
+        before = self.copy_of_another_version()
+        for tool, ends, code in (("curl", "kill -TERM $$\n", 128 + signal.SIGTERM), ("unzip", "exit 80\n", 80)):
+            with self.subTest(stopped=tool):
+                self.log.unlink(missing_ok=True)
+                self.stub(tool, ends)
+                result = self.pipe_to_bash(self.run_sh(), "--version")
+                # The real tool comes back in front of the assertion: should it fail, the next case must not get this stand-in.
+                self.unlink(tool)
+                self.link(tool)
+                self.assertEqual((result.returncode, self.calls(), self.files(self.installed), list(self.scratch.iterdir())),
+                                 (code, [], before, []), result.stderr)
 
     def scripts(self):
         return (("run.sh", self.run_sh()), ("bridge.sh", self.bridge_sh(self.closed_port())))
@@ -346,6 +366,47 @@ class TestInstallers(Download, StubBin, unittest.TestCase):
                     self.assertEqual((self.installed.is_symlink(), [(real / file).is_file() and (real / file).read_text(encoding="utf-8") for file in mine],
                                       (real / "backups" / "snapshot.json").read_text(encoding="utf-8"),
                                       (real / "tools" / "platform-tools" / "adb").is_file()), (True, ["mine"] * len(mine), "{}", version == VERSION))
+
+    def test_a_sync_that_is_stopped_leaves_no_folder_that_run_sh_starts_without_a_network(self):
+        """A sync that is stopped inside its clean-up line can leave bin/ while src/ is gone. VERSION, the mark of a
+        complete copy, goes first: the next start without a network does not take that folder for a complete copy.
+        bridge.sh writes the same folder, so its sync must do the same."""
+        find = shlex.quote(shutil.which("find"))
+        offline = self.script("run.sh", ARCHIVE_URL=(self.tmp / "no-such-file.zip").as_uri())
+        for name, script in self.scripts():
+            with self.subTest(script=name):
+                self.fresh(self.installed)
+                self.copy_of_another_version()
+                # The clean-up line is the one find with -exec. This find removes src alone, then ends the script that called it.
+                self.stub("find", f'case " $* " in *" -exec "*) rm -rf "$1/src"; kill -9 "$PPID"; exit 1 ;; esac\nexec {find} "$@"\n')
+                stopped = self.pipe_to_bash(script)
+                self.stub("find", f'exec {find} "$@"\n')
+                self.assertEqual((stopped.returncode, (self.installed / "src").exists(), (self.installed / "bin" / "debloat.sh").is_file()),
+                                 (-signal.SIGKILL, False, True), stopped.stderr)
+                self.log.unlink(missing_ok=True)
+                result = self.pipe_to_bash(offline, "--version")
+                self.assertEqual((result.returncode, self.calls()), (37, []), result.stderr)
+
+    def test_a_copy_that_fails_in_a_linked_folder_leaves_no_folder_that_run_sh_starts_without_a_network(self):
+        """In an install folder that is a link the clean-up line removes nothing: there only the line that removes
+        VERSION first takes the mark of a complete copy away. Here cp empties the engine and fails, as on a full disk."""
+        real = self.tmp / "other disk"
+        offline = self.script("run.sh", ARCHIVE_URL=(self.tmp / "no-such-file.zip").as_uri())
+        for name, script in self.scripts():
+            with self.subTest(script=name):
+                self.fresh(real)
+                real.mkdir()
+                self.installed.unlink(missing_ok=True)
+                self.installed.symlink_to(real, target_is_directory=True)
+                self.copy_of_another_version()
+                self.stub("cp", 'for last; do :; done\n: > "$last/src/debloat_engine.py"\nexit 1\n')
+                failed = self.pipe_to_bash(script)
+                self.unlink("cp")
+                self.link("cp")
+                self.assertEqual((failed.returncode, (real / "src" / "debloat_engine.py").read_bytes()), (1, b""), failed.stderr)
+                self.log.unlink(missing_ok=True)
+                result = self.pipe_to_bash(offline, "--version")
+                self.assertEqual((result.returncode, self.calls()), (37, []), result.stderr)
 
     def test_run_sh_in_a_terminal_window_opens_the_menu_on_the_terminal(self):
         code, shown = self.on_terminal([BASH], script=self.run_sh())

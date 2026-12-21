@@ -447,6 +447,20 @@ class TestLauncherPython(LauncherCase):
         self.assertEqual(self.calls(), [["sudo", *update], update, ["sudo", *install], install, self.engine_call("3.12.4", "--version")])
         self.assertEqual(code, 0, shown)
 
+    def test_what_the_install_command_prints_goes_to_the_terminal_not_to_the_standard_output(self):
+        """The standard output of the launcher is that of the engine: a script that reads it must not get the lines
+        of the package manager in front, and the user must see them."""
+        stock = self.tmp / "stock"
+        stock.mkdir()
+        new = self.python("python3", "3.12.4", folder=stock)
+        move = f"{shlex.quote(shutil.which('mv'))} {shlex.quote(str(new))} {shlex.quote(str(self.bin))}"
+        self.recorder("apt-get", f'if [ "$1" = "install" ]; then echo "Setting up python3"; {move}; fi\n')
+        output = self.tmp / "standard output"
+        command = f"exec {shlex.quote(BASH)} {shlex.quote(str(self.launcher))} --version > {shlex.quote(str(output))}"
+        code, shown = self.on_terminal([BASH, "-c", command], answer=b"y\n")
+        self.assertEqual((code, output.read_text(encoding="utf-8")), (0, ""), shown)
+        self.assertIn("Setting up python3\n", shown)
+
     def test_install_command_that_fails_is_not_offered_again(self):
         self.recorder("apt-get", "exit 1\n")  # as after a wrong sudo password, or without a network
         code, shown = self.run_on_terminal("--version")

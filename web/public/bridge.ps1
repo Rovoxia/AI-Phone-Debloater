@@ -64,6 +64,10 @@ try {
 
     Write-Host "[INFO] Syncing CLI to $InstallDir (Version: $NewVersion)..." -ForegroundColor Yellow
 
+    # First the mark of a complete copy goes: a sync that is stopped from here on leaves no folder that run.ps1
+    # takes for a complete copy when it starts without a network.
+    Remove-Item -Force $InstalledVersionFile -ErrorAction SilentlyContinue
+
     if ($VersionChanged) {
         if ($InstalledVersion -ne "") {
             Write-Host "[INFO] Version update detected ($InstalledVersion -> $NewVersion). Refreshing binaries and ADB tools..." -ForegroundColor Yellow

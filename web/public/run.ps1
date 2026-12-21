@@ -42,7 +42,7 @@ try {
 
     # A download that failed or cannot be unpacked has changed nothing in the install folder. So a complete copy of an
     # earlier run is started as it is: a restore must not need the network. VERSION marks a complete copy, because a
-    # sync copies it last. Without such a copy the error ends the script as before.
+    # sync removes it first and copies it last. Without such a copy the error ends the script as before.
     try {
         Write-Host "[INFO] Fetching latest repository files..." -ForegroundColor Yellow
         $Problem = "The download failed."
@@ -79,6 +79,10 @@ try {
     $VersionChanged = ($InstalledVersion -ne $NewVersion) -or (-not (Test-Path $InstallDir))
 
     Write-Host "[INFO] Syncing CLI to $InstallDir (Version: $NewVersion)..." -ForegroundColor Yellow
+
+    # First the mark of a complete copy goes: a sync that is stopped from here on leaves no folder that the next
+    # start without a network takes for a complete copy.
+    Remove-Item -Force $InstalledVersionFile -ErrorAction SilentlyContinue
 
     # If the version changed, remove the old tools folder. The engine downloads the platform-tools again when it needs adb and finds none.
     if ($VersionChanged) {

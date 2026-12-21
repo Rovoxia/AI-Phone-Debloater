@@ -115,7 +115,9 @@ if ! find_python; then
         case "$ANSWER" in
             ""|[Yy]|[Yy][Ee][Ss])
                 # eval: the text that was shown is the text that runs. It may ask too, so its stdin is the terminal as well.
-                eval "$INSTALL" </dev/tty || echo "[WARNING] The install command failed." >&2
+                # Its standard output is the terminal too: there a question of the command shows where its answer is read,
+                # and the standard output of the launcher stays that of the engine.
+                eval "$INSTALL" </dev/tty >/dev/tty || echo "[WARNING] The install command failed." >&2
                 INSTALL=""
                 find_python || true
                 ;;

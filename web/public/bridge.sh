@@ -70,6 +70,10 @@ sync_repo() {
 
     echo "[INFO] Syncing CLI to ${INSTALL_DIR} (Version: ${new_version})..."
 
+    # First the mark of a complete copy goes: a sync that is stopped from here on leaves no folder that run.sh
+    # takes for a complete copy when it starts without a network.
+    rm -f "${installed_version_file}"
+
     if [ "${version_changed}" -eq 1 ]; then
         if [ -n "${installed_version}" ]; then
             echo "[INFO] Version update detected (${installed_version} -> ${new_version}). Refreshing binaries and ADB tools..."
@@ -147,8 +151,8 @@ main() {
     sync_repo
     # Python first: without one the launcher asks on the terminal before it installs it, or ends with an error that names
     # the command. No page is open by then: its window would cover the question, and its token would be for a bridge that
-    # never starts. With "set -e" a failure of the launcher ends this script here. The output is not hidden: after a yes
-    # it is the output of the package manager, which may ask too.
+    # never starts. With "set -e" a failure of the launcher ends this script here. The output is not hidden: its error
+    # stream says why the launcher failed, and after a yes the package manager writes its own errors there.
     bash "${INSTALL_DIR}/bin/debloat.sh" --version
     open_browser
 

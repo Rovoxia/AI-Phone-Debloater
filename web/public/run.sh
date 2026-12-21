@@ -43,7 +43,7 @@ main() {
     # The tilde is printed as it stands: so the command also works where the name of the home folder holds a blank.
     start_launcher() {
         echo "[INFO] Installed in ~/.ai-phone-debloater. Start it again, also with options: bash ~/.ai-phone-debloater/bin/debloat.sh --help"
-        echo "[INFO] Launching debloater interactive engine..."
+        echo "[INFO] Launching the debloater..."
         cleanup
         # Opened, not looked at: /dev/tty has its read and write bits also for a process without a terminal (cron, CI, ssh without -t).
         if (: </dev/tty) 2>/dev/null; then
@@ -55,12 +55,14 @@ main() {
 
     # Called when the download failed or cannot be unpacked: "$1" says which, then come the arguments of this script.
     # Nothing in the install folder has changed by then, so a complete copy of an earlier run is started as it is:
-    # a restore must not need the network. VERSION marks a complete copy, because a sync copies it last.
+    # a restore must not need the network. VERSION marks a complete copy, because a sync removes it first and copies it last.
     # Without such a copy the script ends as before, with the exit code of the command that failed.
     start_installed_copy() {
         local code=$? why="$1"
         shift
-        if [ -z "$INSTALLED_VERSION" ] || [ ! -f "$LAUNCHER" ]; then
+        # Not a failed download: a signal ended the command (a code above 128), or unzip was stopped with Ctrl+C, which
+        # it answers with its exit code 80. Then the user stopped the script, and nothing is started.
+        if [ "$code" -gt 128 ] || [ "$code" -eq 80 ] || [ -z "$INSTALLED_VERSION" ] || [ ! -f "$LAUNCHER" ]; then
             exit "$code"
         fi
         echo "[WARN] $why Starting the installed version $INSTALLED_VERSION as it is, without an update." >&2
@@ -98,6 +100,10 @@ main() {
     fi
 
     echo "[INFO] Syncing CLI to ${INSTALL_DIR} (Version: ${NEW_VERSION})..."
+
+    # First the mark of a complete copy goes: a sync that is stopped from here on leaves no folder that the next
+    # start without a network takes for a complete copy.
+    rm -f "$INSTALLED_VERSION_FILE"
 
     # If the version changed, remove the old tools folder. The engine downloads the platform-tools again when it needs adb and finds none.
     if [ "$INSTALLED_VERSION" != "$NEW_VERSION" ]; then
