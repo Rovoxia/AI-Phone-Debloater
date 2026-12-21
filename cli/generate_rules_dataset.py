@@ -213,7 +213,6 @@ def main(argv=None):
     parser.add_argument("--docs", action="store_true",
                         help="Also write the rule counts into README.md, web/public/llms.txt, web/public/llms-full.txt and web/public/pricing.md")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     rules, setup = load_rules()
     dataset = {"totalCount": len(rules), "stats": build_stats(rules), "setup": setup, "rules": rules}
     with open(DATASET_PATH, "w", encoding="utf-8", newline="\n") as fh:
@@ -230,4 +229,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # The root logger is set up here and not in main(): a handler that main() adds stays on the root logger after a
+    # test that calls main(), and the tests after it no longer find a logged warning on stderr.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     sys.exit(main())

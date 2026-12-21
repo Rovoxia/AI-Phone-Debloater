@@ -300,9 +300,21 @@ class TestDocsSwitch(unittest.TestCase):
         self.assertEqual(self.write(self.rules), ([], ""), "The documents do not hold the counts as the generator writes them. "
                                                            "Run `python cli/generate_rules_dataset.py --docs`.")
         self.assertEqual(self.changed(right), [])
-        # Twice the rules: every count but a 0 is now a wrong one, in every place.
+        # Twice the rules: every place that states a count of rules now has to state twice that count.
         self.assertEqual(self.write(self.rules * 2), ([], "".join(f"Wrote the rule counts to {doc}\n" for doc in COUNT_DOCS)))
-        self.assertIn(f"Rules-{2 * len(self.rules)}%20Packages", (self.root / "README.md").read_text(encoding="utf-8"))
+        tables, doubled = generate_rules_dataset, self.documents()
+        places = [("README.md", tables.BADGE.pattern, None), *((doc, pattern, 0 if tier_first else 1) for doc, pattern, tier_first in tables.TIER_COUNTS),
+                  *((doc, pattern, None) for doc, pattern, _counted in tables.SUMS), *((doc, pattern, 0) for doc, pattern in tables.FILE_ROWS)]
+        for doc, pattern, name in places:  # name: the group that holds the tier or the rule file, which stays as it is
+            stated, written = ([match.groups() for match in re.finditer(pattern, texts[doc].decode("utf-8"), re.MULTILINE)] for texts in (right, doubled))
+            twice = [tuple(text if group == name else re.sub(r"\d+", lambda count: str(2 * int(count.group())), text) for group, text in enumerate(found))
+                     for found in stated]
+            self.assertEqual(written, twice, f"{doc}: the place of the pattern {pattern} does not state twice each count")
+        # One rule file less: the rows of the files are left, the number of rule files is written.
+        files = sorted({rule["sourceFile"] for rule in self.rules})[1:]
+        self.write([rule for rule in self.rules if rule["sourceFile"] in files])
+        for doc, pattern in tables.FILE_TOTALS:
+            self.assertEqual(re.findall(pattern, (self.root / doc).read_text(encoding="utf-8")), [str(len(files))])
         self.write(self.rules)
         self.assertEqual(self.changed(right), [])
 
