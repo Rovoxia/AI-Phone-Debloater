@@ -7,7 +7,9 @@ import Base from '../../layouts/Base.astro';
 import Breadcrumbs from '../../components/Breadcrumbs.astro';
 import CopyButton from '../../components/CopyButton.astro';
 import Icon from '../../components/Icon.astro';
+import InstalledCommandNote from '../../components/InstalledCommandNote.astro';
 import TierBadge from '../../components/TierBadge.astro';
+import rulesData from '../../data/rules-dataset.json';
 import { RULE_STATS, tierFor } from '../../data/tiers';
 import {
   BRANDS,
@@ -100,6 +102,10 @@ const cliCommands = [
   { caption: 'Preview. Nothing is changed.', name: 'the preview command', text: `${engine} --dry-run` },
   { caption: 'Apply. A snapshot is saved first.', name: 'the apply command', text: engine },
 ];
+
+// What this brand needs switched on before adb can change packages: `setup` in the dataset, by
+// oemId, from the header of the rule file. Most brands have no such steps.
+const setupSteps = (rulesData as { setup?: Record<string, string[]> }).setup?.[brand.id] ?? [];
 
 const rawRuleFile = (file: string) =>
   `${GITHUB_REPO.replace('https://github.com/', 'https://raw.githubusercontent.com/')}/main/cli/rules/${file}`;
@@ -351,7 +357,12 @@ const brandDataset: JsonLdNode = {
                               <td>{rule.name}</td>
                               <td>{categoryLabel(rule)}</td>
                               <td data-label="Suggested action">{actionLabel(rule)}</td>
-                              <td>{rule.description}</td>
+                              <td>
+                                {rule.description}
+                                {rule.breaks && (
+                                  <span class="mt-1 block"><span class="font-medium text-ink">While it is off:</span> {rule.breaks}</span>
+                                )}
+                              </td>
                             </tr>
                           ))}
                       </tbody>
@@ -375,6 +386,21 @@ const brandDataset: JsonLdNode = {
             </div>
 
             <div class="grid gap-stack lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+              {setupSteps.length > 0 && (
+                <div class="card lg:col-span-2">
+                  <Icon name="smartphone" class="size-6 text-accent" />
+                  <h3 class="h3 mt-4">On the phone first</h3>
+                  <p class="mt-2 text-muted">
+                    These phones need more than <a class="link" href="/#adb-setup">USB debugging</a> before the tool
+                    can change packages:
+                  </p>
+                  <ol class="mt-2 list-decimal space-y-1 pl-5 text-muted">
+                    {setupSteps.map((step) => (
+                      <li>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
               <div class="card">
                 <Icon name="monitor" class="size-6 text-accent" />
                 <h3 class="h3 mt-4">In the browser</h3>
@@ -395,9 +421,10 @@ const brandDataset: JsonLdNode = {
                 <Icon name="terminal" class="size-6 text-accent" />
                 <h3 class="h3 mt-4">With the CLI</h3>
                 <p class="mt-2 text-muted">
-                  From the project folder, preview {tierFor(exampleTier).label} first, then run the same command
-                  without <code class="code">--dry-run</code>.
+                  Preview {tierFor(exampleTier).label} first, then run the same command without
+                  <code class="code">--dry-run</code>.
                 </p>
+                <InstalledCommandNote class="mt-2 text-sm text-muted" />
                 {
                   cliCommands.map((command) => (
                     <figure class="code-figure mt-stack">

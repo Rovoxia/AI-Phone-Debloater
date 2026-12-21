@@ -8,6 +8,7 @@ import { render } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import Breadcrumbs from '../../components/Breadcrumbs.astro';
 import Icon from '../../components/Icon.astro';
+import InstalledCommandNote from '../../components/InstalledCommandNote.astro';
 import TierBadge from '../../components/TierBadge.astro';
 import rulesData from '../../data/rules-dataset.json';
 import { REMOVABLE_TIERS, RULE_STATS, TIERS, TIER_BY_ID, type Tier } from '../../data/tiers';
@@ -305,6 +306,14 @@ const actionLabel = (action: string) => (action === 'uninstall' ? 'Uninstall' : 
                 </section>
               )
             }
+
+            {/* The outer box takes the measure at the size of the text below it; a callout has smaller text. */}
+            <div class="mb-stack-lg max-w-measure">
+              <div class="callout" role="note">
+                <Icon name="terminal" />
+                <InstalledCommandNote />
+              </div>
+            </div>
 
             <div class="prose">
               <Content />
