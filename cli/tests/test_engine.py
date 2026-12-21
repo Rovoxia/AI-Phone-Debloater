@@ -1249,6 +1249,32 @@ class TestEndOfAChange(EngineTestCase):
         self.assertEqual(said, ["Done: 1 succeeded, 1 failed, 0 protected.", f"Failed: {NORULE}",
                                 f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}"])
 
+    def test_ctrl_c_at_the_line_of_a_package_that_worked_names_no_other_package_in_the_way_back(self):
+        # A Ctrl+C that comes while the line of a package that worked is written (an output held with Ctrl+S) stops at no
+        # package. The last failed one is then a name that is not installed, or a package of earlier in the batch: the way
+        # back by name took it for the package at which the batch stopped, and the pasted line installed it for the user.
+        absent, extra = "com.example.absent", "com.example.extra"
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra)))
+
+        def cut_at_the_line_of_the_change(names, auto_snapshot=False):
+            engine = self.make_engine(quiet=False)
+            write = engine.logger._print
+
+            def held(text, *args, **kwargs):
+                if text.endswith(f"disable: {BLOAT}"): raise KeyboardInterrupt
+                return write(text, *args, **kwargs)
+            with patch.object(engine.logger, "_print", held), patch("sys.stdout", io.StringIO()) as out:
+                report = engine.debloat_packages(names, auto_snapshot=auto_snapshot)
+            return report, out.getvalue().splitlines()
+        report, said = cut_at_the_line_of_the_change([absent, BLOAT, extra])
+        self.assertEqual((report["stopped"], [entry["package"] for entry in report["executed"]], report["not_attempted"]),
+                         ("Interrupted with Ctrl+C.", [BLOAT], [extra]))
+        self.assertEqual(said[-3:], ["Done: 1 succeeded, 1 failed, 0 protected.", f"Failed: {absent}",
+                                     f"To undo the change, run the tool with: --restore --package {BLOAT}"])
+        # A snapshot is named in place of the packages.
+        report, said = cut_at_the_line_of_the_change([absent, BLOAT, extra], auto_snapshot=True)
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore {Path(report['snapshot']).name}")
+
     def test_five_failed_packages_are_named_and_every_package_to_bring_back(self):
         names = [f"com.example.p{number}" for number in range(7)]
         self.pm_lists = dict.fromkeys(("", "-e", "-s"), names)

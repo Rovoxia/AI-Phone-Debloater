@@ -414,17 +414,19 @@ def first_five(names) -> str:
     """At most five of the names, then how many more there are: a run can name every package of a phone, and five say enough."""
     return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
 
-def undo_hint(report, user) -> str:
+def undo_hint(report, user, last=None) -> str:
     """The sentence that says how to undo the change a run just made. It names the flags for it: the snapshot of the run
     when it wrote one, else the packages it changed, by name. A bare --restore would take the newest snapshot of an
     earlier run. Flags only, because the command in front of them differs: a checkout, an installed copy and the
     launchers each start the tool another way. The snapshot is named by its file name, which --restore finds in the
     backups folder: its path would need quotes wherever a folder name holds a space. `user` is the Android user of the
     run. A snapshot holds it. A restore by name acts on user 0 unless --user names another, so --user follows the names
-    of a run on another user."""
+    of a run on another user. `last` is the package that the batch tried last."""
     names = [entry["package"] for entry in report["executed"]]
     # The package at which the batch stopped (the phone was gone, Ctrl+C) got no answer: its change may have been made.
-    if report["stopped"] not in (None, UNINSTALL_REFUSED) and report["failed"]: names.append(report["failed"][-1]["package"])
+    # It is the one tried last, not the last failed one: after a Ctrl+C at the line of a package that worked, that is a
+    # package of earlier in the batch or a name that is not installed, and a restore would bring back what the run left alone.
+    if report["stopped"] not in (None, UNINSTALL_REFUSED) and last not in (None, *names): names.append(last)
     flags = Path(report["snapshot"]).name if report["snapshot"] else (
         " ".join(f"--package {name}" for name in names) + (f" --user {user}" if user else ""))
     return f"To undo the change, run the tool with: --restore {flags}"
@@ -1311,7 +1313,7 @@ class DebloatEngine:
                 self.logger.info("No change worked. This brand lets adb change apps only after these steps on the phone. Check them, then run again:")
                 for step in self.rules.setup: self.logger.info(_safe(f"  - {step}"))
         if report["executed"]:
-            self.logger.info(undo_hint(report, self.adb.user))
+            self.logger.info(undo_hint(report, self.adb.user, actionable[len(actionable) - len(report["not_attempted"]) - 1]))
             if not report["stopped"]: self._reboot_check(report)
         return report
 
