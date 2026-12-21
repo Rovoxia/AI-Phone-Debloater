@@ -50,11 +50,13 @@ test('package name: text of letters, digits, dots and underscores', () => {
   for (const name of ['com.a;id', 'com.a b', 'com.a\n', '$(id)', '-f', '', 'a\u00e9b']) {
     assert.equal(isPackageName(name), false, JSON.stringify(name));
   }
-  // Each ASCII character inside a name: only a letter, a digit, the dot and the underscore pass. A character
-  // that the class gained shows here, and a class of the letters of every script fails on 'a\u00e9b' above.
-  for (let code = 0; code < 128; code += 1) {
+  // Each character up to U+FFFF at the start, inside and at the end of a name: only a letter, a digit, the dot
+  // and the underscore of ASCII pass. A character that the class gained shows here, also one that the pattern
+  // takes at one end only, and a class of the letters of every script fails on 'a\u00e9b' above as well.
+  for (let code = 0; code < 0x10000; code += 1) {
     const ch = String.fromCharCode(code);
-    assert.equal(isPackageName(`a${ch}b`), /[a-zA-Z0-9._]/.test(ch), `a${JSON.stringify(ch)}b`);
+    const passes = /[a-zA-Z0-9._]/.test(ch);
+    for (const name of [`${ch}ab`, `a${ch}b`, `ab${ch}`]) assert.equal(isPackageName(name), passes, JSON.stringify(name));
   }
   // An entry of a snapshot in browser storage can be a value that is no text.
   for (const value of [['com.a'], 123, null]) assert.equal(isPackageName(value), false, JSON.stringify(value));

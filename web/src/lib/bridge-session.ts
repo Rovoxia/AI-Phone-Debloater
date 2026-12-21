@@ -325,12 +325,16 @@ export class BridgeSession {
     }
   }
 
-  /** After a bridge restart the new process may be another version: read its capabilities again. */
-  private async readHealth(run: number): Promise<void> {
+  /**
+   * After a bridge restart the new process may be another version: read its capabilities again.
+   * Throws when it does not answer, as a request of the monitor does. null: the session ended.
+   */
+  private async readHealth(run: number): Promise<BridgeHealth | null> {
     const health = await this.client.checkHealth({ signal: this.session.signal });
-    if (this.run !== run || !health.ok) return;
+    if (this.run !== run) return null;
+    if (!health.ok) throw toBridgeError(health.error ?? 'The local bridge did not report what it can do.');
     this.capabilities = new Set(health.capabilities);
-    this.set({ health });
+    return health;
   }
 
   /**
@@ -361,16 +365,21 @@ export class BridgeSession {
         });
         if (this.run !== run) return;
         first = false;
+        // Another boot id than the list before had is a new bridge process. It answered with our
+        // token, so only its capabilities need reading again; a 401 would have ended in the catch
+        // below. A bridge older than v1.4.0 reports no boot id: a list without one after a list
+        // with one, or the other way round, is another bridge too. The capabilities are published
+        // with the first list of the new process and never after it, so the page does not offer
+        // what the process before it could do. A read of them that failed is a failed round: the
+        // list is not published, the boot id is not noted, and the next list reads them again.
+        const restarted = this.state.listed && list.bootId !== boot;
+        const health = restarted ? await this.readHealth(run) : null;
+        if (this.run !== run) return;
         failures = 0;
-        // A new boot id is a new bridge process. It answered with our token, so only its
-        // capabilities need reading again; a 401 would have ended in the catch below.
-        const restarted = boot !== null && list.bootId !== null && list.bootId !== boot;
         const news = !longPoll || restarted || list.revision !== since;
         since = list.revision;
         boot = list.bootId;
-        this.set({ devices: list.devices, listed: true, link: 'ok', error: null });
-        if (restarted) await this.readHealth(run);
-        if (this.run !== run) return;
+        this.set({ ...(health ? { health } : {}), devices: list.devices, listed: true, link: 'ok', error: null });
         if (!this.capabilities.has('devices.wait') || since === null || boot === null) {
           await sleep(SHORT_POLL_MS, tick.signal);
         } else if (longPoll && Date.now() - started < 1000) {
