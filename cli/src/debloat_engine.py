@@ -414,19 +414,24 @@ def first_five(names) -> str:
     """At most five of the names, then how many more there are: a run can name every package of a phone, and five say enough."""
     return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
 
-def undo_hint(report, user, last=None) -> str:
+def undo_hint(report, user, last=None, unanswered=()) -> str:
     """The sentence that says how to undo the change a run just made. It names the flags for it: the snapshot of the run
     when it wrote one, else the packages it changed, by name. A bare --restore would take the newest snapshot of an
     earlier run. Flags only, because the command in front of them differs: a checkout, an installed copy and the
     launchers each start the tool another way. The snapshot is named by its file name, which --restore finds in the
     backups folder: its path would need quotes wherever a folder name holds a space. `user` is the Android user of the
     run. A snapshot holds it. A restore by name acts on user 0 unless --user names another, so --user follows the names
-    of a run on another user. `last` is the package that the batch tried last."""
+    of a run on another user. `last` is the package that the batch tried last, and `unanswered` holds the packages of
+    the batch whose command got no answer in time."""
     names = [entry["package"] for entry in report["executed"]]
-    # The package at which the batch stopped (the phone was gone, Ctrl+C) got no answer: its change may have been made.
-    # It is the one tried last, not the last failed one: after a Ctrl+C at the line of a package that worked, that is a
-    # package of earlier in the batch or a name that is not installed, and a restore would bring back what the run left alone.
-    if report["stopped"] not in (None, UNINSTALL_REFUSED) and last not in (None, *names): names.append(last)
+    # A package whose command got no answer in time may have been changed all the same: the phone can still carry the
+    # command out. So may the package at which the batch stopped (the phone was gone, Ctrl+C). That one is named
+    # whatever came back for it, also a refusal of the phone just before the stop: the tool does not tell that from an
+    # answer that was lost. It is the package tried last, not the last failed one: after a Ctrl+C at the line of a
+    # package that worked, the last failed one is a package of earlier in the batch or a name that is not installed,
+    # and a restore would bring back what the run left alone.
+    if report["stopped"] not in (None, UNINSTALL_REFUSED) and last is not None: unanswered = [*unanswered, last]
+    names += [name for name in dict.fromkeys(unanswered) if name not in names]
     flags = Path(report["snapshot"]).name if report["snapshot"] else (
         " ".join(f"--package {name}" for name in names) + (f" --user {user}" if user else ""))
     return f"To undo the change, run the tool with: --restore {flags}"
@@ -1171,11 +1176,14 @@ class DebloatEngine:
         self.report_device = self.device.to_dict() if self._connected else None  # None: connect() names the phone
         return self.report
 
-    def _pm(self, change, pkg):
-        """One package-manager change. (ok, message)."""
+    def _pm(self, change, pkg, unanswered):
+        """One package-manager change. (ok, message). A package whose command got no answer in time joins `unanswered`:
+        it is filed as failed, and the phone may have changed it all the same."""
         try:
             rc, out, err = change(pkg, self.timeout)
         except AdbError as exc:
+            # Only the time-out: a command that did not start (no adb, an error of the system) reached no phone.
+            if isinstance(exc.__cause__, subprocess.TimeoutExpired): unanswered.append(pkg)
             return False, str(exc)
         return pm_succeeded(rc, out, err, pkg), failure_text(rc, out, err)
 
@@ -1292,7 +1300,8 @@ class DebloatEngine:
         else:
             self.logger.warning("No backup snapshot (--no-backup); restore will need the package names.")
         change = self.adb.uninstall_user if action == "uninstall" else self.adb.disable_user
-        self._run_each(report, actionable, lambda pkg: self._pm(change, pkg), action,
+        unanswered = []  # the packages whose command got no answer in time: undo_hint() names them
+        self._run_each(report, actionable, lambda pkg: self._pm(change, pkg, unanswered), action,
                        lambda pkg: report["executed"].append({"package": pkg, "status": "success"}))
         # The phone said no to the very first change, so nothing was changed: the snapshot of this run can undo
         # nothing, and "--restore" would take it for the newest one. Not when the phone is gone or a package
@@ -1313,8 +1322,8 @@ class DebloatEngine:
                 self.logger.info("No change worked. This brand lets adb change apps only after these steps on the phone. Check them, then run again:")
                 for step in self.rules.setup: self.logger.info(_safe(f"  - {step}"))
         if report["executed"]:
-            self.logger.info(undo_hint(report, self.adb.user, actionable[len(actionable) - len(report["not_attempted"]) - 1]))
-            if not report["stopped"]: self._reboot_check(report)
+            self.logger.info(undo_hint(report, self.adb.user, actionable[len(actionable) - len(report["not_attempted"]) - 1], unanswered))
+            if not report["stopped"]: self._reboot_check(report, unanswered)
         return report
 
     @staticmethod
@@ -1326,8 +1335,9 @@ class DebloatEngine:
             time.sleep(REBOOT_POLL)
         return True
 
-    def _reboot_check(self, report):
-        """After a change: restart the phone while the cable is in and wait until it has started. Not tested on a phone."""
+    def _reboot_check(self, report, unanswered=()):
+        """After a change: restart the phone while the cable is in and wait until it has started. Not tested on a phone.
+        `unanswered` is what undo_hint() takes under that name."""
         if not self.reboot_check: return
         if TransportType.from_serial(self.device.serial) is not TransportType.USB:
             self.logger.warning("Restart check skipped: it needs a USB connection, because a Wi-Fi connection does not come back by itself.")
@@ -1350,7 +1360,7 @@ class DebloatEngine:
             self.logger.ok("The phone has restarted.")
         else:
             self.logger.error("The phone did not restart and finish starting in time. Wait for it, then check that it works. "
-                              'If the phone shows "Allow USB debugging?", it has started: accept the prompt. ' + undo_hint(report, self.adb.user))
+                              'If the phone shows "Allow USB debugging?", it has started: accept the prompt. ' + undo_hint(report, self.adb.user, unanswered=unanswered))
 
     def debloat_tier(self, tier, action="disable", **kwargs):
         if tier not in (1, 2, 3): raise DebloatError(f"Invalid tier: {tier}")

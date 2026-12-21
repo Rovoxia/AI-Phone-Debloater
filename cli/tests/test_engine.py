@@ -41,6 +41,18 @@ def write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+def adb_error(text, cause):
+    """An error as run_cmd() raises it: from the error of the command, which says whether the command had started."""
+    error = eng.AdbError(text)
+    error.__cause__ = cause
+    return error
+
+
+def no_answer_in_time(command="adb shell pm disable-user"):
+    """The error of a command that was started and did not end in time."""
+    return adb_error(f"command timed out after 30s: {command}", eng.subprocess.TimeoutExpired(command.split(), 30))
+
+
 class EngineTestCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -774,6 +786,7 @@ class TestRunCmd(unittest.TestCase):
             with patch.object(eng.subprocess, "run", side_effect=raised), self.assertRaises(eng.AdbError) as ctx:
                 eng.run_cmd(["adb", "devices", "-l"], timeout=2.5)
             self.assertEqual(str(ctx.exception), said)
+            self.assertIs(ctx.exception.__cause__, raised)  # a change reads it: only a command that did not end in time may have reached the phone
 
 
 class TestBridgeFlag(unittest.TestCase):
@@ -1227,6 +1240,66 @@ class TestEndOfAChange(EngineTestCase):
         said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, extra], action="uninstall", auto_snapshot=False))
         self.assertEqual((report["stopped"], said[-1]), (safety.UNINSTALL_REFUSED, f"To undo the change, run the tool with: --restore --package {BLOAT}"))
 
+    def test_way_back_by_name_counts_the_package_at_which_a_batch_was_cut_off_in_the_plan(self):
+        # The plan is not the list of names that the run was given: a name that the run leaves alone (an app in use) is
+        # not in it, and an app that is no system app stands at its end. Counted in the names, the package at which the
+        # batch was cut off is another one: the app in use, or a package that the run has changed already.
+        extra, keyboard = "com.example.extra", "com.example.keyboard"
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra, keyboard)))
+        self.answers[f"pm disable-user --user 0 {NORULE}"] = KeyboardInterrupt()
+        said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, keyboard, extra], auto_snapshot=False))
+        self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [extra]))
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}")
+        self.pm_lists["-s"] = (NORULE, CRITICAL, extra)  # BLOAT is not a system app: named first, changed last
+        self.answers = {f"pm disable-user --user 0 {extra}": KeyboardInterrupt()}
+        said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, extra], auto_snapshot=False))
+        self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [BLOAT]))
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {NORULE} --package {extra}")
+
+    def test_way_back_by_name_holds_a_package_whose_command_got_no_answer(self):
+        # adb gave no answer for a package in time, and the phone is still there: the package is filed as failed and the
+        # batch goes on. The phone may have changed it all the same, because a busy phone carries the command out late.
+        # The names left it out: pasted, the line brought the other packages back and left this one switched off.
+        extra, no_answer = "com.example.extra", no_answer_in_time()
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra)))
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = no_answer
+        said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, extra], auto_snapshot=False))
+        self.assertEqual((report["stopped"], report["failed"]), (None, [{"package": BLOAT, "error": str(no_answer)}]))
+        self.assertEqual(said, ["Done: 2 succeeded, 1 failed, 0 protected.", f"Failed: {BLOAT}",
+                                f"To undo the change, run the tool with: --restore --package {NORULE} --package {extra} --package {BLOAT}"])
+        # A command that did not start reached no phone: its package was not changed, and it stays out.
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = adb_error("command failed: adb shell pm disable-user: denied", PermissionError("denied"))
+        said, _report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, extra], auto_snapshot=False))
+        self.assertEqual(said[1:], [f"Failed: {BLOAT}", f"To undo the change, run the tool with: --restore --package {NORULE} --package {extra}"])
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = no_answer
+
+        # So after a Ctrl+C at the line of a later package that worked: the batch stopped at no package, and this one is named still.
+        def cut_at_the_line_of_the_next_package(engine):
+            say = engine.logger.ok
+
+            def held(text):
+                if text == f"disable: {NORULE}": raise KeyboardInterrupt
+                return say(text)
+            with patch.object(engine.logger, "ok", held):
+                return engine.debloat_packages([BLOAT, NORULE, extra], auto_snapshot=False)
+        said, report = self.end(cut_at_the_line_of_the_next_package)
+        self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [extra]))
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {NORULE} --package {BLOAT}")
+        # The package at which the batch stopped is named once, also when its command got no answer.
+        self.answers = {f"pm disable-user --user 0 {NORULE}": no_answer}
+        self.commands.clear()
+
+        def asked_after_the_second_command():
+            if self.mutating()[1:]: raise KeyboardInterrupt
+            return True, ""
+
+        def cut_at_the_question(engine):
+            engine.connection_mgr.validate_active_device.side_effect = asked_after_the_second_command
+            return engine.debloat_packages([BLOAT, NORULE, extra], auto_snapshot=False)
+        said, report = self.end(cut_at_the_question)
+        self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [extra]))
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}")
+
     def test_ctrl_c_while_the_phone_is_asked_whether_it_is_still_there_ends_the_batch_with_its_summary(self):
         # A package got no answer, and the phone is asked whether it is still there. Ctrl+C at that question ended the run
         # without its summary and without the way back, although the first package was changed.
@@ -1439,6 +1512,17 @@ class TestPhoneIdentity(EngineTestCase):
         self.assertEqual(report["stopped"], "The phone is no longer reachable (Device validation failed: Target device SERIAL1 was disconnected from ADB.).")
         self.assertEqual((report["failed"], report["not_attempted"]), ([{"package": BLOAT, "error": "adb: device 'SERIAL1' not found"}], [NORULE]))
         self.assertTrue(Path(report["snapshot"]).is_file())  # the package in flight may have changed: there may be something to undo
+
+    def test_way_back_by_name_holds_the_package_at_which_the_phone_was_lost(self):
+        # Without a snapshot the names are the way back, and the package in flight may have changed: they hold it too.
+        extra = "com.example.extra"
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra)))
+        self.at[f"pm disable-user --user 0 {NORULE}"] = {"state": None}  # taken off the cable as the second change is sent
+        with patch("sys.stdout", io.StringIO()) as out:
+            report = self.make_engine(quiet=False, assume_yes=True).debloat_packages([BLOAT, NORULE, extra], auto_snapshot=False)
+        self.assertEqual((report["stopped"], report["not_attempted"]),
+                         ("The phone is no longer reachable (Device validation failed: Target device SERIAL1 was disconnected from ADB.).", [extra]))
+        self.assertEqual(out.getvalue().splitlines()[-1], f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}")
 
     def test_adb_that_fails_when_asked_for_the_phone_counts_as_a_phone_that_is_gone(self):
         failed = "adb devices -l failed (rc=1): adb: cannot connect to daemon"
@@ -2579,6 +2663,11 @@ class TestRebootCheck(EngineTestCase):
         with patch.object(eng, "REBOOT_UP_WAIT", 0):  # after a run on another user, this line names that user as the line under the summary does
             _engine, _report, err = self.run_check([(0, "1", ""), (1, "", "")], packages=packages, auto_snapshot=False, user=10)
         self.assertTrue(err.endswith(f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE} --user 10\n"), err)
+        # A package whose command got no answer may have been changed: this line names it as the line under the summary does.
+        self.answers[f"pm disable-user --user 0 {BLOAT}"] = no_answer_in_time()
+        with patch.object(eng, "REBOOT_UP_WAIT", 0):
+            _engine, _report, err = self.run_check([(0, "1", ""), (1, "", "")], packages=packages, auto_snapshot=False)
+        self.assertTrue(err.endswith(f"To undo the change, run the tool with: --restore --package {NORULE} --package {BLOAT}\n"), err)
 
     def test_way_back_can_be_typed_as_it_is_printed(self):
         # The path of the snapshot would need quotes as soon as a folder name holds a space, and a home folder on Windows often does.
