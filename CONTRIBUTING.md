@@ -22,7 +22,7 @@ OEM-specific bloat lists live in `cli/rules/`. Each file is a JSON rule set desc
 2. **Add or update a rule file** in `cli/rules/` named `<vendor>-<skin>.json` (lowercase, hyphenated), e.g. `cli/rules/motorola.json` or `cli/rules/sony-xperia.json`.
 3. **Follow the rule JSON schema** below. Every package entry must include `package`, `tier`, `category` and a descriptive `description`. A Tier 2 or Tier 3 entry must also say in `breaks` what the user loses.
 4. **Never include blacklisted/critical packages.** Cross-check against `cli/rules/critical-do-not-touch.json` and the Tier-4 table in [SAFETY_GUIDELINES.md](SAFETY_GUIDELINES.md). The CI validation test rejects any rule that references a critical package.
-5. **Provide evidence.** In your pull request, list the OEM, device models, and Android versions you verified the package on. A new rule also needs proof that its package exists: the output of `adb shell pm path <package>` from a phone, or a link to the package's page in an app store. The rule request form asks for it too. If you attach a package list, attach the system apps only:
+5. **Provide evidence.** In your pull request, list the OEM, device models, and Android versions you verified the package on. A new rule also needs proof that its package exists: the line that `adb shell pm list packages -f -u --user 0 <package>` prints for the package on a phone, or a link to the package's page in an app store. The rule request form asks for it too. If you attach a package list, attach the system apps only:
    ```bash
    adb shell pm list packages -s --user 0 > scan.txt
    ```

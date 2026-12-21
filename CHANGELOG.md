@@ -161,7 +161,7 @@ What a script, or an AI agent that drives the tool, can notice after an update f
 - CI: a pull request to `main` that changes `VERSION` fails while `## [Unreleased]` in `CHANGELOG.md` still lists an entry, because the release notes of the version would not hold that entry
 - CI: a step fails when a built page holds an id twice, or an internal link that leads to no file of the site or to an id that its page does not have
 - CI: on Windows the unit tests run `run.ps1` with Windows PowerShell against an archive that the test serves, into a folder of the test: an install over an older version, a download that fails, one that cannot be unpacked, and an installed copy without its `VERSION` file, with an empty one or without its launcher. No other step of CI runs the script
-- CI: the rule request form asks for proof that the package exists: the output of `adb shell pm path <package id>`, or a link to its page in an app store
+- CI: the rule request form asks for proof that the package exists: the line that `adb shell pm list packages -f -u --user 0 <package id>` prints for it, or a link to its page in an app store
 
 ### Changed
 
@@ -249,7 +249,7 @@ What a script, or an AI agent that drives the tool, can notice after an update f
 - Docs: `CONTRIBUTING.md` names `python cli/generate_rules_dataset.py --docs` as the way to write the rule counts into the documents. It says when the script leaves a place as it is and exits with code 1, and that it adds no row for a new rule file
 - Docs: `CONTRIBUTING.md` gives the Python version of each CI job, which is no longer 3.11 everywhere, and says what CI checks beyond the local commands: the unit tests run `run.ps1` on the Windows leg, and the `web-test` job fails for an id that a built page holds twice and for a broken internal link
 - Docs: "Changelog and releases" in `CONTRIBUTING.md` describes the two checks that only a pull request to `main` gets: a change under `cli/src`, `cli/rules` or `cli/bin` needs a new `VERSION`, and a pull request that changes `VERSION` must leave no entry under `## [Unreleased]`
-- Docs: `CONTRIBUTING.md` asks for proof that the package of a new rule exists: the output of `adb shell pm path <package>` or a link to the package's page in an app store. Its rule schema says where else the fields `breaks` and `setup` are shown: `breaks` in the rule lists of the site, `setup` on the brand page and, after a disable or an uninstall in which every change failed, in the CLI
+- Docs: `CONTRIBUTING.md` asks for proof that the package of a new rule exists: the line that `adb shell pm list packages -f -u --user 0 <package>` prints for it, or a link to the package's page in an app store. Its rule schema says where else the fields `breaks` and `setup` are shown: `breaks` in the rule lists of the site, `setup` on the brand page and, after a disable or an uninstall in which every change failed, in the CLI
 - Docs: README, `CONTRIBUTING.md` and `llms-full.txt` no longer define Tier 1 with "duplicate OEM cloud apps": the cloud and payment apps of phone makers that were Tier 1 are Tier 2 now (see Rules)
 
 ### Removed

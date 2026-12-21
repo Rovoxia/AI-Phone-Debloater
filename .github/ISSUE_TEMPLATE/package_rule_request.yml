@@ -40,8 +40,8 @@ body:
     id: proof
     attributes:
       label: Proof that the package exists
-      description: The output of `adb shell pm path <package id>` on the phone above, or a link to the package's page in an app store.
-      placeholder: "package:/product/app/ExampleBloat/ExampleBloat.apk"
+      description: The line that `adb shell pm list packages -f -u --user 0 <package id>` prints for the package on the phone above (`-u` also lists a package that you uninstalled), or a link to the package's page in an app store.
+      placeholder: "package:/product/app/ExampleBloat/ExampleBloat.apk=com.example.bloat"
     validations:
       required: true
   - type: input

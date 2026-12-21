@@ -114,7 +114,7 @@ jobs:
           main_version=$(git show HEAD^1:VERSION)
           if [ -n "$changed" ] && [ "$(cat VERSION)" = "$main_version" ]; then
             echo "$changed"
-            echo "::error::The files above differ from main, and VERSION is $main_version as on main. The one-click commands install main, so a change of these files needs a new version: edit VERSION and run 'python cli/sync_version.py'."
+            echo "::error::The files above differ from main, and VERSION is $main_version as on main. The one-click commands install main, so a change of these files needs a new version: edit VERSION and run 'python cli/sync_version.py'. A pull request that is no release belongs on QA: change its base branch, then push again or close and reopen it, so that the checks run again."
             exit 1
           fi
 
@@ -446,7 +446,11 @@ jobs:
                       errors.append(f'{here}The id "{name}" is on this page {count} times.'
                                     f' A link to #{name} reaches only the first one.')
               for link in page.links:
-                  url = urlsplit(link)
+                  try:
+                      url = urlsplit(link)
+                  except ValueError as problem:
+                      errors.append(f'{here}The link "{link}" is no valid address: {problem}.')
+                      continue
                   if (url.scheme, url.hostname) == SITE:
                       url = url._replace(scheme='', netloc='', path=url.path or '/')
                   if url.scheme or url.netloc:  # another site, mailto:, tel:, javascript:, data:
