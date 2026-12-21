@@ -26,7 +26,7 @@ The table at the top of this page has the counts per tier. The [full list](#rule
 - **Apps and extras.** Device Help (previously Moto Help), Moto Gametime, Moto Feedback and Motorola Audio Monitor, the Moto Voice service.
 - **Carrier and partner installers.** Motorola Carrier Setup and Apps Brasil, the partner app installer on Latin America carrier models.
 
-Carrier and partner apps themselves, such as a carrier's account app or a preloaded Facebook, are in the [universal rules](/oems/universal), which the tool loads on every phone. So are Google's own apps.
+Carrier and partner apps themselves, such as a carrier's account app or a preloaded Facebook, are in the [universal rules](/oems/universal), which the tool loads on every phone. So are some of Google's own apps.
 
 ## What will you notice after Tier 1?
 

@@ -1,7 +1,7 @@
 {
   "manufacturer": "Universal (All OEMs)",
   "version": "1.0.0",
-  "description": "Cross-brand bloatware present on multiple OEM devices, including Meta/Facebook preloads, Microsoft preloads, Netflix, Amazon, Google's own apps, diagnostic loggers, telemetry trackers, and carrier bloatware.",
+  "description": "Cross-brand bloatware present on multiple OEM devices, including Meta/Facebook preloads, Microsoft preloads, Netflix, Amazon, some of Google's own apps, diagnostic loggers, telemetry trackers, and carrier bloatware.",
   "rule": "universal-safe-to-remove",
   "rules": [
     {

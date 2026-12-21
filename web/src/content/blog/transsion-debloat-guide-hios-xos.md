@@ -7,7 +7,7 @@ answer: >-
   disables the Transsion ad framework, the lock screen magazine, app recommendation popups, Palm Store,
   AHA Games and telemetry. Leave Tier 3 alone: on these phones it switches off the system updater. A snapshot lets you undo the changes.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-21
 category: Brand guides
 tags: [Tecno, Infinix, itel, HiOS, XOS, Transsion]
 oemIds: [transsion]
@@ -15,7 +15,7 @@ oemIds: [transsion]
 
 ## Which phones use the Transsion rules?
 
-Tecno, Infinix and itel are brands of one company, Transsion, and AI Phone Debloater keeps their rules in one file. It reads the manufacturer name from the phone and loads that file for all three, along with the [universal rules](/oems/universal) for carrier and partner apps. The file is written for HiOS on Tecno and XOS on Infinix.
+Tecno, Infinix and itel are brands of one company, Transsion, and AI Phone Debloater keeps their rules in one file. It reads the manufacturer name from the phone and loads that file for all three, along with the [universal rules](/oems/universal) for carrier and partner apps and for some of Google's own apps. The file is written for HiOS on Tecno and XOS on Infinix.
 
 The Transsion file has rules in all three removable tiers. The table at the top of this page has the counts, and the [full list](#rules) is at the end.
 

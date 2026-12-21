@@ -31,7 +31,7 @@ Sound Amplifier is not part of this run. It is an accessibility tool that boosts
 
 ## Which Tier 2 features should you keep?
 
-Go through two lists: the [full list](#rules) at the end of this page for the Pixel file, and the [universal list](/oems/universal) for Google's own apps. These need the most thought:
+Go through two lists: the [full list](#rules) at the end of this page for the Pixel file, and the [universal list](/oems/universal) for some of Google's own apps. These need the most thought:
 
 - **Personal Safety.** Car crash detection, safety check and emergency sharing. Keep it if you rely on any of them.
 - **Android Accessibility Suite (TalkBack), Live Transcribe and Sound Amplifier.** The screen reader, live speech-to-text and the amplifier for quiet sounds. Keep them if you or anyone who uses the phone needs them.
@@ -108,7 +108,7 @@ The tool changes package state for your user only. It does not root the phone, u
 ## Where to go next
 
 - [Pixel package list](/oems/pixel): each Pixel rule with its tier.
-- [Universal package list](/oems/universal): the rules for Google's own apps and for carrier and partner apps.
+- [Universal package list](/oems/universal): the rules for some of Google's own apps and for carrier and partner apps.
 - [What the safety tiers mean](/blog/adb-debloat-safety-tiers-explained), and why Tier 2 needs a review.
 - [Wireless ADB setup](/blog/wireless-adb-debloat-setup-android-11) for Android 11 and newer.
 - [How to debloat a Samsung Galaxy phone](/blog/samsung-galaxy-debloat-guide-one-ui-6), if you also own one.

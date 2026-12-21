@@ -180,8 +180,9 @@ _LOOPBACK = r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?"
 HOST_RE = re.compile(_LOOPBACK, re.IGNORECASE)
 ALLOWED_ORIGINS: set[str] = {"https://debloater.rovoxia.com"}
 
-# Per-session token, on top of the Origin check: a local process or page that is not
-# the web app this bridge was started for cannot drive the phone. start_bridge
+# Per-session token, on top of the Origin check: a page that is not the web app this
+# bridge was started for, and a local process that does not hold the token, cannot
+# drive the phone. start_bridge
 # replaces this import-time value, so a handler is never left without a token.
 TOKEN_ENV = "AIPD_BRIDGE_TOKEN"
 TOKEN_HEADER = "X-Bridge-Token"

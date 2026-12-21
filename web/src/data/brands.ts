@@ -181,8 +181,9 @@ const COPY: Record<string, BrandCopy> = {
     name: 'Universal',
     listName: 'Universal Android',
     titleName: 'Universal Android',
-    summary: 'Apps that carriers and partners preload across brands.',
-    scope: 'It applies to any Android phone and covers apps that carriers and partners preload across brands.',
+    summary: "Apps that carriers and partners preload across brands, and some of Google's own apps.",
+    scope:
+      "It applies to any Android phone and covers apps that carriers and partners preload across brands, and some of Google's own apps.",
     shortName: 'Universal',
     metaNames: [],
     anchor: 'universal',

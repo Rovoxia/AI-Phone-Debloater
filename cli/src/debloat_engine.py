@@ -1443,8 +1443,9 @@ class DebloatEngine:
         report["skipped"] += left
         done = report["planned" if self.dry_run else "restored"]
         # The two lists of the restore's user, read once for the batch and not once per package. They are not `needed`:
-        # a restore is the way back and never ends for a list. Without them (a dry run, a read that failed, an empty
-        # answer) each package is asked for as before, and no line says which packages were on.
+        # a restore is the way back and never ends for a list. Without them (a read that failed, an empty answer) each
+        # package is asked for as before, and no line says which packages were on. A dry run reads neither list and
+        # asks the phone about no package.
         installed = disabled = None
         if not self.dry_run:
             try:
@@ -1593,8 +1594,9 @@ class DebloatEngine:
 
     def _snapshot_serials(self, snap_dev):
         """(the serial a snapshot is known by, this phone's serial of that kind). The hardware serial when the snapshot
-        has it: it is the same on a cable and over Wi-Fi. Else adb's serial: a snapshot of an older release or of the
-        web app holds no other, nor does one of a phone that names no serial number."""
+        has it: it is the same on a cable and over Wi-Fi. Else adb's serial: a snapshot of an older release holds no
+        other, nor does one of a phone that names no serial number, and SnapshotManager.load() does not read the
+        `hardwareSerial` that a snapshot of the web app can hold."""
         key = "hardware_serial" if snap_dev.get("hardware_serial") else "serial"
         return snap_dev.get(key), getattr(self.device, key)
 

@@ -208,8 +208,8 @@ const actionLabel = (action: string) => (action === 'uninstall' ? 'Uninstall' : 
                   <h2 id="summary-title" class="h3">{summaryTitle}</h2>
                   <p class="mt-2 text-sm text-muted">
                     The CLI loads every rule file that names the phone's manufacturer, plus the universal file of
-                    carrier and partner apps found on many brands. A rule does something only if its package is
-                    installed on your phone.
+                    carrier and partner apps found on many brands and of some of Google's own apps. A rule does
+                    something only if its package is installed on your phone.
                   </p>
                   <div class="table-wrap mt-stack" role="region" aria-labelledby="summary-title" tabindex="0">
                     <table class="table table-compact">
@@ -408,7 +408,7 @@ const actionLabel = (action: string) => (action === 'uninstall' ? 'Uninstall' : 
                   <li class="card">
                     <p class="h4">{universal.label}</p>
                     <p class="mt-1 text-sm text-muted">
-                      {`${plural(universal.rules.length, 'rule')} for carrier and partner apps that ship on many brands. The CLI loads them on every phone.`}
+                      {`${plural(universal.rules.length, 'rule')} for carrier and partner apps that ship on many brands, and for some of Google's own apps. The CLI loads them on every phone.`}
                     </p>
                     <a class="link mt-3 inline-flex min-h-11 items-center text-sm" href="/oems/universal">
                       Universal package list

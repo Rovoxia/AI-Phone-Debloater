@@ -28,7 +28,7 @@ Most Xiaomi rules are Tier 1 (Safe). The table at the top of this page has the c
 
 Tier 2 (Advanced) holds what some people rely on. Xiaomi Cloud is there: cloud backup, the cloud service and its system package, and Mi Cloud Sync. So are Mi Pay and the Mi Pay wallet for India. Mi Notes is in Tier 2 because some people keep their notes in it. So is Joyose, Xiaomi's performance service: with it off, its game tuning and app throttling stop, so games can run differently. Tier 3 selects nothing here: neither the Xiaomi file nor the universal file has a Tier 3 rule.
 
-The tool also loads the [universal rules](/oems/universal) for partner and carrier apps that ship on many brands, and for Google's own apps.
+The tool also loads the [universal rules](/oems/universal) for partner and carrier apps that ship on many brands, and for some of Google's own apps.
 
 ## Do you use Xiaomi Cloud or Mi Pay?
 

@@ -22,7 +22,7 @@ AI Phone Debloater reads the manufacturer name from the phone. A phone that repo
 - The OnePlus file, written for the shared OxygenOS and ColorOS base.
 - The BBK file, which holds the Oppo and Realme rules and the Vivo rules.
 
-Every phone also gets the [universal rules](/oems/universal) for carrier and partner apps and for Google's own apps. The table at the top of this page has the counts for each file.
+Every phone also gets the [universal rules](/oems/universal) for carrier and partner apps and for some of Google's own apps. The table at the top of this page has the counts for each file.
 
 No package appears in both files. A rule for an app that is not installed does nothing, so only part of each file applies to any one phone. The next two sections take the files one at a time.
 
