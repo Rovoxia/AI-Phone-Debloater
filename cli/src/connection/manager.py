@@ -233,7 +233,8 @@ class ConnectionManager:
             if not ok:
                 self._set_state(ConnectionState.ERROR)
                 # adb's words rarely say what to do next. They come first, filtered.
-                if host not in said:  # adb did not speak of the phone: it did not reach its server, or it said nothing
+                # adb reaches "localhost" by the loopback address, and names that address or none.
+                if host not in said and host != "localhost":  # adb did not speak of the phone: it did not reach its server, or it said nothing
                     hint = ""
                 elif port == 5555:  # the port of "adb tcpip", which needs no pairing, and the port of an address typed without one
                     hint = "Check the IP address and the port."

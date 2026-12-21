@@ -669,6 +669,17 @@ class TestWifiConnectAdvice(ConnectionCase):
         said = "failed to connect to '192.168.1.30:37001': Connection refused"
         self.assertEqual(self.connect("192.168.1.30:37001", (0, said + "\n", "")), f"  [ERR] Wireless connection failed: {said}. {self.CHECK_PAIRED}\n")
 
+    def test_a_host_that_adb_names_without_its_port_gets_the_advice(self):
+        # adb names a host that it cannot look up without the port: the host alone says that adb spoke of the phone.
+        said = "failed to resolve host: 'pixel.local': Name or service not known"
+        self.assertEqual(self.connect("pixel.local:41234", (0, said + "\n", "")), f"  [ERR] Wireless connection failed: {said}. {self.CHECK_PAIRED}\n")
+
+    def test_localhost_keeps_its_advice_though_adb_does_not_name_it(self):
+        # adb reaches "localhost" by the loopback address: it names 127.0.0.1 (Windows) or no address at all.
+        refused = "cannot connect to 127.0.0.1:5555: No connection could be made because the target machine actively refused it. (10061)"
+        for said in ("Connection refused", refused):
+            self.assertEqual(self.connect("localhost:5555", (0, said + "\n", "")), f"  [ERR] Wireless connection failed: {said}. {self.CHECK}.\n", said)
+
     def test_a_listed_phone_that_refuses_gets_the_advice_that_names_the_pairing(self):
         # A phone that adb's own search lists and that refuses: nobody typed this address, so the pairing is the likely cause.
         self.devices = []  # no phone attached: the connection menu opens
@@ -688,12 +699,12 @@ class TestWifiConnectAdvice(ConnectionCase):
                                  (address, said))
 
     def test_the_connection_menu_hands_over_an_address_without_a_port(self):
-        # The engine adds ":5555" for --wireless; the menu does not, so the manager decides here.
+        # The engine adds ":5555" for --wireless; the menu does not, so the manager decides here. The menu waits 15 seconds.
         self.devices = []  # no phone attached: the connection menu opens
         said = "failed to authenticate to 192.168.1.30:5555"
         for answer, line in (((0, said + "\n", ""), f"  [ERR] Wireless connection failed: {said}. {self.CHECK}.\n"),
-                             (subprocess.TimeoutExpired(["adb", "connect", "192.168.1.30:5555"], 30),
-                              "  [ERR] No answer from 192.168.1.30:5555 within ")):
+                             (subprocess.TimeoutExpired(["adb", "connect", "192.168.1.30:5555"], 15),
+                              "  [ERR] No answer from 192.168.1.30:5555 within 15 seconds. ")):
             self.answers["connect 192.168.1.30:5555"] = answer
             _code, out, _err = self.run_main(answers=["3", "1", "192.168.1.30", "0", "0"])
             self.assertIn(line, out)
