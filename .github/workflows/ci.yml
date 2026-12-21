@@ -411,7 +411,7 @@ jobs:
       - name: Check built HTML for duplicate ids and broken internal links
         run: |
           python3 - <<'PY'
-          import collections, pathlib, sys
+          import collections, os, pathlib, sys
           from html.parser import HTMLParser
           from urllib.parse import unquote, urljoin, urlsplit
 
@@ -435,7 +435,8 @@ jobs:
               """The file that the host sends for a path: the file, x.html for /x, or the index.html of a folder."""
               name = unquote(address).strip('/')  # the host redirects /x/ to /x
               files = (dist / name, dist / f'{name}.html', dist / name / 'index.html')
-              return next((file for file in files if file.is_file()), None)
+              # os.path.isfile(): file.is_file() raises OSError for a name of more than 255 bytes (seen with Python 3.11 to 3.13).
+              return next((file for file in files if os.path.isfile(file)), None)
 
           pages = {path: Page(path.read_text(encoding='utf-8')) for path in sorted(dist.rglob('*.html'))}
           errors, links = [], 0
