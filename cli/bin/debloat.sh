@@ -137,12 +137,14 @@ if [ -z "$PY" ]; then
     echo "[ERROR] Python 3.11 or newer is required. $FOUND $HOW" >&2
     exit 1
 fi
-echo "Using Python: $PY"
+# This line and the "Launching" line below go to the error stream: the standard output of the launcher is that of the
+# engine, so a script can read it.
+echo "Using Python: $PY" >&2
 
 # Started from this launcher, the engine may download adb when a command needs it and none is found. A value the user set stays: 0 forbids it.
 export AI_PHONE_DEBLOATER_FETCH_ADB="${AI_PHONE_DEBLOATER_FETCH_ADB-1}"
 
-echo "Launching AI-Phone-Debloater v$APP_VERSION..."
+echo "Launching AI-Phone-Debloater v$APP_VERSION..." >&2
 if [ "$#" -eq 0 ] && [ ! -t 0 ]; then
     if have_terminal; then
         exec "$PY" "$CLI_DIR/src/debloat_engine.py" --interactive </dev/tty

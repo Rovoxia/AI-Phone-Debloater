@@ -27,7 +27,7 @@ if ($BridgeRunning) {
     return
 }
 
-# --- Version sync (mirrors run.ps1) ---
+# --- Version sync (as in run.ps1, without its start of the installed copy when the download fails) ---
 $TempDir  = Join-Path $env:TEMP ([Guid]::NewGuid().ToString())
 $ZipFile  = Join-Path $TempDir "repo.zip"
 
@@ -49,7 +49,7 @@ try {
     $InstalledVersionFile = Join-Path $InstallDir "VERSION"
     $InstalledVersion = ""
     if (Test-Path $InstalledVersionFile) {
-        $InstalledVersion = (Get-Content $InstalledVersionFile -Raw).Trim()
+        $InstalledVersion = "$(Get-Content $InstalledVersionFile -Raw)".Trim()
     }
 
     $NewVersionFile = Join-Path $ExtractedRoot.FullName "VERSION"
@@ -101,7 +101,11 @@ try {
     # "cmd.exe /c call", with the path in quotes of its own: for a batch file that is started directly, cmd.exe
     # does not always report the exit code that the file set with "exit /b".
     $Launcher = Join-Path $InstallDir "bin\debloat.bat"
+    # What the launcher writes to the error stream is no error of this script. Where PowerShell reads that stream
+    # itself, as in the ISE, the first such line would end the script under 'Stop'.
+    $ErrorActionPreference = 'Continue'
     & cmd.exe /c call "`"$Launcher`"" --version
+    $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE -ne 0) {
         throw "The launcher ended with exit code $LASTEXITCODE. Its messages above say why. The bridge was not started."
     }
@@ -121,6 +125,8 @@ try {
     Write-Host "[INFO] Press Ctrl+C in this terminal to stop the bridge when done." -ForegroundColor DarkGray
     # Set only now, so the browser started above does not inherit it.
     $env:AIPD_BRIDGE_TOKEN = $Token
+    # As above for the version: the launcher and the bridge write to the error stream too.
+    $ErrorActionPreference = 'Continue'
     & (Join-Path $InstallDir "bin\debloat.bat") --bridge --port $BridgePort
 }
 catch {

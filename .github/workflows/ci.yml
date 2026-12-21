@@ -149,7 +149,8 @@ jobs:
       # two levels above it. This step makes such a folder from the checkout and starts its launcher there.
       # cli/tests/test_launcher_windows.py builds the same layout in a temporary folder for its own starts.
       # The input is empty: without a console the launcher asks nothing and waits for no key, also on an error path.
-      # The launcher prints a footer after the engine ends, so the version line is looked for as a whole line.
+      # The launcher writes its own lines to the error stream, so the pipe holds the output of the engine alone. The
+      # version line is looked for as a whole line.
       # "shell: bash" sets pipefail: an exit code of the launcher other than 0 fails the step through the pipe.
       - name: Smoke test the Windows launcher in the installed layout
         if: runner.os == 'Windows'

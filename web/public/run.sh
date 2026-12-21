@@ -10,6 +10,7 @@ INSTALL_DIR="$HOME/.ai-phone-debloater"
 # One function that the last line calls. Under "curl ... | bash" the script is run line by line while it arrives: a
 # download that breaks off would run the lines that came, and could end between the removal of the old install and the
 # copy of the new one. So nothing runs before the whole script is here.
+# The arguments of the script are those of the tool: "curl ... | bash -s -- --tier 1 --dry-run".
 main() {
     echo "========================================================"
     echo "  AI-Phone-Debloater Zero-Git Runner (Linux/macOS)"
@@ -31,8 +32,43 @@ main() {
     }
     trap cleanup EXIT
 
+    LAUNCHER="$INSTALL_DIR/bin/debloat.sh"
+    INSTALLED_VERSION_FILE="$INSTALL_DIR/VERSION"
+    INSTALLED_VERSION=""
+    if [ -f "$INSTALLED_VERSION_FILE" ]; then
+        INSTALLED_VERSION=$(tr -d '\r\n' < "$INSTALLED_VERSION_FILE")
+    fi
+
+    # The one place that starts the launcher, with the arguments of this script. It does not return.
+    # The tilde is printed as it stands: so the command also works where the name of the home folder holds a blank.
+    start_launcher() {
+        echo "[INFO] Installed in ~/.ai-phone-debloater. Start it again, also with options: bash ~/.ai-phone-debloater/bin/debloat.sh --help"
+        echo "[INFO] Launching debloater interactive engine..."
+        cleanup
+        # Opened, not looked at: /dev/tty has its read and write bits also for a process without a terminal (cron, CI, ssh without -t).
+        if (: </dev/tty) 2>/dev/null; then
+            exec bash "$LAUNCHER" "$@" </dev/tty
+        else
+            exec bash "$LAUNCHER" "$@"
+        fi
+    }
+
+    # Called when the download failed or cannot be unpacked: "$1" says which, then come the arguments of this script.
+    # Nothing in the install folder has changed by then, so a complete copy of an earlier run is started as it is:
+    # a restore must not need the network. VERSION marks a complete copy, because a sync copies it last.
+    # Without such a copy the script ends as before, with the exit code of the command that failed.
+    start_installed_copy() {
+        local code=$? why="$1"
+        shift
+        if [ -z "$INSTALLED_VERSION" ] || [ ! -f "$LAUNCHER" ]; then
+            exit "$code"
+        fi
+        echo "[WARN] $why Starting the installed version $INSTALLED_VERSION as it is, without an update." >&2
+        start_launcher "$@"
+    }
+
     echo "[INFO] Fetching latest repository files..."
-    curl -fsSL "$ARCHIVE_URL" -o "$ZIP_FILE"
+    curl -fsSL "$ARCHIVE_URL" -o "$ZIP_FILE" || start_installed_copy "The download failed." "$@"
 
     echo "[INFO] Extracting archive..."
     if command -v unzip &> /dev/null; then
@@ -43,7 +79,7 @@ main() {
     else
         echo "[ERROR] Cannot extract the download: neither 'unzip' nor 'python3' is installed. Install unzip and run this command again." >&2
         exit 1
-    fi
+    fi || start_installed_copy "The download could not be unpacked." "$@"
 
     EXTRACTED_ROOT=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)
     SOURCE_SUBFOLDER="${EXTRACTED_ROOT}/${SUBFOLDER}"
@@ -51,12 +87,6 @@ main() {
     if [ ! -d "$SOURCE_SUBFOLDER" ]; then
         echo "[ERROR] Subfolder '$SUBFOLDER' not found in repository archive." >&2
         exit 1
-    fi
-
-    INSTALLED_VERSION_FILE="$INSTALL_DIR/VERSION"
-    INSTALLED_VERSION=""
-    if [ -f "$INSTALLED_VERSION_FILE" ]; then
-        INSTALLED_VERSION=$(tr -d '\r\n' < "$INSTALLED_VERSION_FILE")
     fi
 
     NEW_VERSION_FILE="${EXTRACTED_ROOT}/VERSION"
@@ -92,24 +122,18 @@ main() {
         cp "$NEW_VERSION_FILE" "$INSTALL_DIR/"
     fi
 
-    LAUNCHER="$INSTALL_DIR/bin/debloat.sh"
     if [ ! -f "$LAUNCHER" ]; then
         LAUNCHER="$INSTALL_DIR/debloat.sh"
     fi
 
     if [ -f "$LAUNCHER" ]; then
-        echo "[INFO] Launching debloater interactive engine..."
-        cleanup
-        # Opened, not looked at: /dev/tty has its read and write bits also for a process without a terminal (cron, CI, ssh without -t).
-        if (: </dev/tty) 2>/dev/null; then
-            exec bash "$LAUNCHER" </dev/tty
-        else
-            exec bash "$LAUNCHER"
-        fi
+        start_launcher "$@"
     else
         echo "[ERROR] Launcher script not found at bin/debloat.sh or root." >&2
         exit 1
     fi
 }
 
-main
+# In braces: bash runs a group only when its closing brace has arrived. A last line that is cut off behind "main" would
+# else start the tool without the arguments. "exit": should main ever return, bash reads no further input as commands.
+{ main "$@"; exit; }

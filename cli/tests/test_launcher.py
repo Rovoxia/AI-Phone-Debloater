@@ -246,7 +246,7 @@ class TestLauncherPython(LauncherCase):
         for minor in newest_first:
             result = self.run_launcher("--version")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"Using Python: python3.{minor}\n", result.stdout)
+            self.assertIn(f"Using Python: python3.{minor}\n", result.stderr)
             (self.bin / f"python3.{minor}").unlink()
         self.assertEqual(self.calls(), [self.engine_call(f"3.{minor}.4", "--version") for minor in newest_first])
 
@@ -256,7 +256,8 @@ class TestLauncherPython(LauncherCase):
         self.python("python3.15", "3.15.1")
         result = self.run_launcher("--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Using Python: python3.15\n", result.stdout)
+        # The lines of the launcher itself go to the error stream. Its standard output is that of the engine: here a stub that prints nothing.
+        self.assertEqual((result.stdout, result.stderr), ("", "Using Python: python3.15\nLaunching AI-Phone-Debloater v1.2.3...\n"))
         self.assertEqual(self.calls(), [self.engine_call("3.15.1", "--version")])
 
     def test_python3_and_python_come_before_the_versioned_names(self):
