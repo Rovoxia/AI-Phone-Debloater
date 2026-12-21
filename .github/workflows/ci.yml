@@ -101,6 +101,37 @@ jobs:
           python -c "import sys; sys.path.insert(0, 'cli/src'); import debloat_engine as e; assert e.__version__ == '$VERSION_FILE', f'version mismatch: engine={e.__version__} file=$VERSION_FILE'"
           python cli/sync_version.py --check
 
+      # The one-click commands install the head of main, so there a version must name one set of files: a pull
+      # request to main that changes what users run (cli/src, cli/rules, cli/bin) must change VERSION too.
+      # The checkout holds one commit, the one that merges the pull request into main. Its first parent, HEAD^1, is
+      # the main of this run, also when the run is started again after main has moved on. This step fetches the
+      # parents, and the next step reads HEAD^1 as well.
+      - name: Check that a change of the tool comes with a new version
+        if: github.base_ref == 'main'
+        run: |
+          git fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)"
+          changed=$(git diff --name-only HEAD^1 HEAD -- cli/src cli/rules cli/bin)
+          main_version=$(git show HEAD^1:VERSION)
+          if [ -n "$changed" ] && [ "$(cat VERSION)" = "$main_version" ]; then
+            echo "$changed"
+            echo "::error::The files above differ from main, and VERSION is $main_version as on main. The one-click commands install main, so a change of these files needs a new version: edit VERSION and run 'python cli/sync_version.py'."
+            exit 1
+          fi
+
+      # A pull request to main that changes VERSION is a release, and its notes are the CHANGELOG.md section of
+      # that version. An entry that is still under "## [Unreleased]" would ship and stand in no release notes.
+      - name: Check that a release leaves no changelog entry under Unreleased
+        if: github.base_ref == 'main'
+        run: |
+          version=$(cat VERSION)
+          main_version=$(git show HEAD^1:VERSION)
+          unreleased=$(python -c "import sys; sys.path.insert(0, 'cli'); import sync_version; print(sync_version.release_notes('Unreleased'))")
+          if [ "$version" != "$main_version" ] && [ -n "$unreleased" ]; then
+            echo "$unreleased"
+            echo "::error::VERSION goes from $main_version to $version, so this pull request is a release, and CHANGELOG.md still lists the entries above under '## [Unreleased]'. Move them under '## [$version]': the release notes are that section."
+            exit 1
+          fi
+
       - name: Verify web dataset matches engine rules
         run: |
           python cli/generate_rules_dataset.py
@@ -115,7 +146,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Each system has its own Python, so a red leg can come from the system or from its Python. Windows has
+        # 3.12, which debloat.bat installs. Ubuntu and macOS have newer ones: there debloat.sh installs the Python of
+        # the package manager. The minimum, 3.11, runs in jobs "lint" and "validate". The numbers are quoted (YAML
+        # reads 3.10 as 3.1) and written out: a newer Python then comes with a commit of its own.
+        include:
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.12" }
+          - { os: macos-latest, python: "3.14" }
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -123,7 +161,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ matrix.python }}
 
       # bash on every system: it stops at the first command that fails. The default shell of the Windows
       # runner (pwsh) reports only the exit code of the last command, so a failing rule validation passed there.
@@ -367,18 +405,81 @@ jobs:
           PY
         working-directory: web
 
+      # Neither the build nor a browser reports an id that a page has twice, or a link that leads to no file or
+      # to no id: the browser goes to the first of the two ids, shows the 404 page or does not scroll to the place.
+      # Only the built HTML is read. An id that a script adds in the browser is not seen, so no link may name one.
+      - name: Check built HTML for duplicate ids and broken internal links
+        run: |
+          python3 - <<'PY'
+          import collections, pathlib, sys
+          from html.parser import HTMLParser
+          from urllib.parse import unquote, urljoin, urlsplit
+
+          # The "site" of astro.config.mjs. A link to it, such as the canonical link of a page, is checked as well.
+          SITE = ('https', 'debloater.rovoxia.com')
+          dist = pathlib.Path('dist')
+
+          class Page(HTMLParser):
+              def __init__(self, text):
+                  super().__init__()
+                  self.ids, self.links = [], []
+                  self.feed(text)
+                  self.close()
+
+              def handle_starttag(self, tag, attrs):
+                  for name, value in attrs:
+                      if value and name in ('id', 'href'):
+                          (self.ids if name == 'id' else self.links).append(value)
+
+          def served(address):
+              """The file that the host sends for a path: the file, x.html for /x, or the index.html of a folder."""
+              name = unquote(address).strip('/')  # the host redirects /x/ to /x
+              files = (dist / name, dist / f'{name}.html', dist / name / 'index.html')
+              return next((file for file in files if file.is_file()), None)
+
+          pages = {path: Page(path.read_text(encoding='utf-8')) for path in sorted(dist.rglob('*.html'))}
+          errors, links = [], 0
+          for path, page in pages.items():
+              here = f'::error file=web/{path.as_posix()}::'
+              for name, count in collections.Counter(page.ids).items():
+                  if count > 1:
+                      errors.append(f'{here}The id "{name}" is on this page {count} times.'
+                                    f' A link to #{name} reaches only the first one.')
+              for link in page.links:
+                  url = urlsplit(link)
+                  if (url.scheme, url.hostname) == SITE:
+                      url = url._replace(scheme='', netloc='', path=url.path or '/')
+                  if url.scheme or url.netloc:  # another site, mailto:, tel:, javascript:, data:
+                      continue
+                  links += 1
+                  # A relative path starts at the folder of the page, also for a page x.html that the host serves as /x.
+                  target = served(urljoin('/' + path.relative_to(dist).as_posix(), url.path)) if url.path else path
+                  anchor = unquote(url.fragment)
+                  if target is None:
+                      errors.append(f'{here}The link "{link}" leads to no file in web/dist.')
+                  elif anchor and target in pages and anchor not in pages[target].ids:
+                      errors.append(f'{here}The link "{link}" leads to a page without the id "{anchor}".')
+          if not pages:
+              errors.append('::error::No page found in web/dist; this check is not seeing the built pages.')
+          print(*errors, f'{len(pages)} page(s) and {links} internal link(s) checked, {len(errors)} error(s)', sep='\n')
+          sys.exit(1 if errors else 0)
+          PY
+        working-directory: web
+
       # Serves the built site and asks for three pages and the four installer scripts. Each must answer
       # 200, and each script must arrive byte for byte as it lies in web/public: users pipe it into a shell.
       # astro is started without npx, so that "$!" is the server itself: a kill of npx leaves the server
       # running, and the runner then ends it as an orphan process.
       # --max-time: without it curl waits without end when something accepts the connection and never
       # answers. astro takes the next port when this one is in use; preview.log then says so.
+      # --ignore-lock: without it, astro preview started from a coding agent's session detaches itself, the kill
+      # misses the server, and a later run tests the old build. A GitHub runner is not affected.
       - name: Smoke test web preview
         env:
           PREVIEW_PORT: "4321"
         run: |
           base="http://127.0.0.1:$PREVIEW_PORT"
-          node_modules/.bin/astro preview --host 127.0.0.1 --port "$PREVIEW_PORT" > preview.log 2>&1 &
+          node_modules/.bin/astro preview --host 127.0.0.1 --port "$PREVIEW_PORT" --ignore-lock > preview.log 2>&1 &
           trap "kill $! 2>/dev/null || true" EXIT
           if ! curl -s -o /dev/null --max-time 5 --retry 30 --retry-delay 1 --retry-max-time 30 --retry-connrefused "$base/"; then
             echo "::error::astro preview did not answer on $base within 30 seconds."

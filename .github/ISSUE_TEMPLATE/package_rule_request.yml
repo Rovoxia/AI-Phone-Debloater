@@ -36,6 +36,14 @@ body:
       placeholder: com.example.bloat
     validations:
       required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: Proof that the package exists
+      description: The output of `adb shell pm path <package id>` on the phone above, or a link to the package's page in an app store.
+      placeholder: "package:/product/app/ExampleBloat/ExampleBloat.apk"
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
