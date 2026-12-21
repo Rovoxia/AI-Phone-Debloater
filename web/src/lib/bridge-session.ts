@@ -326,8 +326,9 @@ export class BridgeSession {
   }
 
   /**
-   * After a bridge restart the new process may be another version: read its capabilities again.
-   * Throws when it does not answer, as a request of the monitor does. null: the session ended.
+   * The process that answers now may be another version than the one that answered /health last:
+   * read its capabilities again. Throws when it does not answer, as a request of the monitor does.
+   * null: the session ended.
    */
   private async readHealth(run: number): Promise<BridgeHealth | null> {
     const health = await this.client.checkHealth({ signal: this.session.signal });
@@ -368,15 +369,17 @@ export class BridgeSession {
         // Another boot id than the list before had is a new bridge process. It answered with our
         // token, so only its capabilities need reading again; a 401 would have ended in the catch
         // below. A bridge older than v1.4.0 reports no boot id: a list without one after a list
-        // with one, or the other way round, is another bridge too. The capabilities are published
-        // with the first list of the new process and never after it, so the page does not offer
-        // what the process before it could do. A read of them that failed is a failed round: the
-        // list is not published, the boot id is not noted, and the next list reads them again.
-        const restarted = this.state.listed && list.bootId !== boot;
-        const health = restarted ? await this.readHealth(run) : null;
+        // with one, or the other way round, is another bridge too. The first list of this monitor
+        // may be of another process as well: /health was read before it, and a hidden tab waits
+        // for any length of time in between. The capabilities are published with the first list
+        // of a process and never after it, so the page does not offer what the process before it
+        // could do. A read of them that failed is a failed round: the list is not published, the
+        // boot id is not noted, and the next list reads them again.
+        const stale = !this.state.listed || list.bootId !== boot;
+        const health = stale ? await this.readHealth(run) : null;
         if (this.run !== run) return;
         failures = 0;
-        const news = !longPoll || restarted || list.revision !== since;
+        const news = !longPoll || stale || list.revision !== since;
         since = list.revision;
         boot = list.bootId;
         this.set({ ...(health ? { health } : {}), devices: list.devices, listed: true, link: 'ok', error: null });

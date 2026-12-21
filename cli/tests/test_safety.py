@@ -153,11 +153,13 @@ class TestWebAppCopy(unittest.TestCase):
             # gets no command.
             "return transport === 'bridge' && !session.has('execute.guards')",
             # The bridge session: that answer is of the bridge process that runs now. Another boot id than the list
-            # before had, or none after one, is another process (a bridge older than v1.4.0 reports none). What it
-            # can do is read before its first list is published and published with it, and a read that failed
-            # publishes nothing. It is one string here, so that nothing is published between the two.
-            ("const restarted = this.state.listed && list.bootId !== boot; const health = restarted ? await this.readHealth(run) : null; "
-             "if (this.run !== run) return; failures = 0; const news = !longPoll || restarted || list.revision !== since; "
+            # before had, or none after one, is another process (a bridge older than v1.4.0 reports none), and so
+            # may be the process of the first list after /health was read: a hidden tab waits in between. What the
+            # process can do is read before its first list is published and published with it, and a read that
+            # failed publishes nothing. It is one string here, so that nothing is published between the two.
+            "this.set({ phase: 'ready', health, link: 'ok', error: null, listed: false }); void this.monitor(run, interactive);",
+            ("const stale = !this.state.listed || list.bootId !== boot; const health = stale ? await this.readHealth(run) : null; "
+             "if (this.run !== run) return; failures = 0; const news = !longPoll || stale || list.revision !== since; "
              "since = list.revision; boot = list.bootId; "
              "this.set({ ...(health ? { health } : {}), devices: list.devices, listed: true, link: 'ok', error: null });"),
             ("const health = await this.client.checkHealth({ signal: this.session.signal }); if (this.run !== run) return null; "
@@ -171,7 +173,13 @@ class TestWebAppCopy(unittest.TestCase):
             # while the phone is in trouble, no Tier 4 package is frozen or uninstalled, and neither a Freeze nor an
             # Uninstall changes anything when its snapshot cannot be saved. A Restore saves none: it is the way back.
             "if (!/^[a-zA-Z0-9._]+$/.test(pkg) || seen.has(pkg)) continue;",
-            "if (phoneTrouble()) { log('ERROR', 'Nothing was changed: the phone is not reachable.'); return; }",
+            # The two questions of a run are asked again after the answer to the confirmation, as its first lines:
+            # the phone's trouble, and whether the bridge that answers now applies the guards. It is one string
+            # here, so that both stay before the first line that works on the packages.
+            ("if (phoneTrouble()) { log('ERROR', 'Nothing was changed: the phone is not reachable.'); return; } "
+             "// Asked afresh as well: the bridge that answers now may be another one than at the question. "
+             "const refused = action === 'enable' ? '' : whyNoChange(); if (refused) { log('BLOCKED', `Nothing was changed. ${refused}`); return; } "
+             "const unique = [...new Set(packages)].filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));"),
             "const unique = [...new Set(packages)].filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));",
             "const blocked = unique.filter((pkg) => CRITICAL_PACKAGES.has(pkg) && action !== 'enable'); const actionable = unique.filter((pkg) => !blocked.includes(pkg));",
             "const snapshot = action === 'enable' ? null : makeSnapshot(action, actionable); if (snapshot) {",

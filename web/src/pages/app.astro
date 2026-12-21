@@ -3033,6 +3033,12 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         log('ERROR', 'Nothing was changed: the phone is not reachable.');
         return;
       }
+      // Asked afresh as well: the bridge that answers now may be another one than at the question.
+      const refused = action === 'enable' ? '' : whyNoChange();
+      if (refused) {
+        log('BLOCKED', `Nothing was changed. ${refused}`);
+        return;
+      }
       const unique = [...new Set(packages)].filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));
       if (unique.length === 0) return;
 
