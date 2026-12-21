@@ -3,8 +3,9 @@
 // and the client of the local bridge in src/lib/bridge-client.ts; webadb.ts exports the names of
 // both, and the page imports them from there. src/lib/guards.ts holds the rules of
 // cli/src/safety.py that the WebUSB client applies itself: which apps are in use, whether a pm
-// command worked and when a run must end early. The local bridge's connection state machine and
-// device monitor are in src/lib/bridge-session.ts. The script fills rows and lists by cloning the
+// command worked and when a run must end early. It also holds the rule by which the page knows
+// that a snapshot is of the open phone. The local bridge's connection state machine and device
+// monitor are in src/lib/bridge-session.ts. The script fills rows and lists by cloning the
 // <template> elements at the end of the page and writing device and rule strings with textContent
 // only.
 import Base from '../layouts/Base.astro';
@@ -701,6 +702,11 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
                 <Icon name="download" />
                 Export CSV
               </button>
+              <!-- The batch bar comes after the table, which has five tab stops in each of its rows.
+                   This button moves the keyboard focus there. -->
+              <button type="button" id="btn-to-action" class="btn btn-ghost btn-sm">
+                Go to the action for the selection
+              </button>
               <p class="hint w-full">
                 <span id="select-help">
                   Select takes the packages shown that the chosen action would change, one tier at a time: Tier 1, or
@@ -812,13 +818,18 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       </div>
       <div class="dialog-body">
         <p id="confirm-body" class="text-ink [overflow-wrap:anywhere]"></p>
-        <ul id="confirm-list" class="confirm-list" tabindex="0" aria-label="Packages in this change"></ul>
+        <ul id="confirm-list" class="name-list" tabindex="0" aria-label="Packages in this change"></ul>
         <!-- How many selected packages a Freeze or an Uninstall leaves out, and why. Empty when none. -->
         <p id="confirm-left" class="mt-3 text-ink empty:hidden"></p>
-        <p class="mt-3">
+        <!-- What the run does first and how to undo it. requestRun() shows the paragraph of the action: a
+             Restore saves no snapshot and refuses no package. -->
+        <p id="confirm-change" class="mt-3">
           A snapshot is saved in this browser first. If it cannot be saved, nothing is changed. To undo, use Restore
           on the package's row, or open Snapshots and choose Restore. Uninstall keeps the app's data
           (<code class="code">-k</code>). Tier 4 packages are refused even if they were selected.
+        </p>
+        <p id="confirm-restore" class="mt-3" hidden>
+          A Restore saves no snapshot and needs none. To undo, use Freeze or Uninstall on the package's row.
         </p>
       </div>
       <div class="dialog-foot">
@@ -866,12 +877,11 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     </div>
     <div class="dialog-body">
       <p>
-        A snapshot is saved in this browser before every change that starts from the package table. Restore puts the
-        listed packages back for user 0 and enables them again. A package that was already disabled before the
-        snapshot is put back but not enabled; if it was uninstalled since, Android can bring it back enabled. On
-        Android 7.1 or older, Restore only enables, and such a package is left as it is. Import JSON also reads the
-        snapshot files that the command-line tool and the local bridge save in
-        <code class="code">~/AiPhoneDebloater/backups/</code>.
+        A snapshot is saved in this browser before every Freeze or Uninstall. Restore puts the listed packages back
+        for user 0 and enables them again. A package that was already disabled before the snapshot is put back but
+        not enabled; if it was uninstalled since, Android can bring it back enabled. On Android 7.1 or older,
+        Restore only enables, and such a package is left as it is. Import JSON also reads the snapshot files that
+        the command-line tool and the local bridge save in <code class="code">~/AiPhoneDebloater/backups/</code>.
       </p>
       <div class="mt-3 flex flex-wrap items-center gap-3">
         <label class="file-btn btn btn-secondary btn-sm">
@@ -902,14 +912,15 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         </button>
         <p class="mt-1 text-sm font-medium text-ink" data-slot="name"></p>
         <p class="mt-1 max-w-measure text-sm font-normal text-muted" data-slot="desc"></p>
-        <!-- Removed by the script unless the package failed in the last run: see `failed`. -->
+        <!-- Removed by the script unless the package failed or was skipped in the last run: see `failed`. -->
         <p class="mt-1 line-clamp-3 max-w-measure text-sm font-medium text-danger [overflow-wrap:anywhere]" data-slot="failed"></p>
       </th>
       <td role="cell" class="c-tier" data-slot="tier"></td>
       <td role="cell" class="c-cat">
         <span class="cat-text" data-slot="category"></span>
         <span class="badge" data-slot="brand"></span>
-        <!-- Removed by the script unless the package is not a system app: see `systemApps`. -->
+        <!-- Removed by the script unless the package is not a system app: see `systemApps`. The
+             confirmation of a Freeze shows a copy of it on such a package: see requestRun(). -->
         <span class="badge badge-info" data-slot="not-system">Not a system app</span>
       </td>
       <td role="cell" class="c-status"><span class="badge" data-slot="status"></span></td>
@@ -948,6 +959,12 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     <li class="rounded-box border border-line bg-subtle p-4">
       <p class="h4" data-slot="title"></p>
       <p class="pkg mt-1 text-faint" data-slot="meta"></p>
+      <!-- What a Restore of the snapshot acts on. The script writes the names, and opens the list again
+           when it draws the card again. -->
+      <details class="mt-1" data-slot="packages">
+        <summary class="w-fit cursor-pointer py-1 text-ink">Package names</summary>
+        <ul class="name-list" tabindex="0" aria-label="Packages of this snapshot" data-slot="names"></ul>
+      </details>
       <div class="mt-3 flex flex-wrap gap-2">
         <button type="button" class="btn btn-primary btn-sm" data-slot="restore" aria-describedby="snap-off">Restore</button>
         <button type="button" class="btn btn-secondary btn-sm" data-slot="download">Download JSON</button>
@@ -957,7 +974,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
   </template>
 
   <template id="tpl-snapshot-empty">
-    <li class="py-6 text-center">No snapshots yet. One is saved before every change that starts from the package table.</li>
+    <li class="py-6 text-center">No snapshots yet. One is saved before every Freeze or Uninstall.</li>
   </template>
 
   <!-- One device of the bridge's list. The model and serial come from the phone through adb: the
@@ -1039,6 +1056,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       splitHostPort,
       type BridgeSnapshot,
     } from '../lib/bridge-session';
+    import { ownSnapshot } from '../lib/guards';
     import rulesData from '../data/rules-dataset.json';
 
     type Action = 'disable' | 'uninstall' | 'enable';
@@ -1048,6 +1066,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     const VERB: Record<Action, string> = { disable: 'Freeze', uninstall: 'Uninstall', enable: 'Restore' };
     // The same, for a run in progress.
     const DOING: Record<Action, string> = { disable: 'Freezing', uninstall: 'Uninstalling', enable: 'Restoring' };
+    // A number of packages in words: the table's count, the confirm dialog and the snapshot cards.
+    const packagesOf = (count: number) => (count === 1 ? '1 package' : `${count} packages`);
 
     interface RuleMeta {
       package: string;
@@ -1127,8 +1147,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // Counts the runs started from this page. Package lists that were asked for before a run began
     // are dropped once it has: they may be older than its results.
     let runs = 0;
-    // Why each package failed in the last run, shown on its row until the next run starts, the
-    // package lists are read again or the page is reloaded.
+    // Why each package failed or was skipped in the last run, shown on its row until the next run
+    // starts, the package lists are read again or the page is reloaded.
     const failed = new Map<string, string>();
     // A phone is being opened (one at a time, whichever transport started it): the WebUSB picker
     // and handshake, or the package lists of a bridge device.
@@ -1180,7 +1200,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // What renderBridge() drew and announced last, so an unchanged state is neither redrawn nor repeated.
     let listKey = '';
     let announced = '';
-    let linkLost = false;
+    // The trouble of the open bridge phone as renderBridge() saw it last: see phoneTrouble().
+    let lastTrouble = '';
     let waitTimer = 0;
     // Tooltip of every control that changes the phone while `locked` is set.
     const LOCKED_TITLE = 'Switched off until the phone is reachable again.';
@@ -1301,15 +1322,24 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       return bridgeEntry ? `${TRANSPORT_LABEL[bridgeEntry.transport]} via bridge` : 'Local bridge';
     }
 
+    // Whether a snapshot is of the open phone, and the serials that say so: ownSnapshot() of
+    // ../lib/guards has the rule. Only the bridge's device list says that a phone is an emulator.
+    function ownedBy(snap: DebloatSnapshot, open: DeviceInfo) {
+      return ownSnapshot(snap, open, bridgeEntry?.transport === 'emulator');
+    }
+
+    // When a snapshot was saved, as a time; NaN when its stamp cannot be read. makeSnapshot stores an
+    // ISO time with ":" and "." replaced by "-"; an imported file may hold a plain ISO time.
+    function savedAt(snap: DebloatSnapshot): number {
+      return Date.parse(String(snap.timestamp).replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z$/, 'T$1:$2:$3.$4Z'));
+    }
+
     // Time of the newest snapshot this browser holds for the phone. null: there are snapshots but
     // none has a readable time.
-    function lastSnapshot(serial: string): string | null {
-      const mine = getLocalSnapshots().filter((snap) => snap.serial === serial);
+    function lastSnapshot(open: DeviceInfo): string | null {
+      const mine = getLocalSnapshots().filter((snap) => ownedBy(snap, open).own);
       if (mine.length === 0) return 'None yet';
-      // makeSnapshot stores an ISO time with ":" and "." replaced by "-"; an imported file may hold a plain ISO time.
-      const times = mine
-        .map((snap) => Date.parse(String(snap.timestamp).replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z$/, 'T$1:$2:$3.$4Z')))
-        .filter((time) => !Number.isNaN(time));
+      const times = mine.map(savedAt).filter((time) => !Number.isNaN(time));
       if (times.length === 0) return null;
       return new Date(Math.max(...times)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     }
@@ -1362,7 +1392,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       bloat.forEach((value, index) => setStat(`stat-bloat-${index + 1}`, known(value)));
       setStat('stat-protected', count((row) => row.locked));
       setStat('stat-selected', selected.size);
-      setStat('stat-snapshot', lastSnapshot(device.serial));
+      setStat('stat-snapshot', lastSnapshot(device));
     }
 
     function isLocked(pkg: string, tier: number): boolean {
@@ -1526,7 +1556,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       body.replaceChildren();
       $('empty-state').hidden = list.length > 0;
       $('empty-hint').hidden = tierFilter === 'all';
-      $('visible-count').textContent = `${list.length} ${list.length === 1 ? 'package' : 'packages'} shown`;
+      $('visible-count').textContent = `${packagesOf(list.length)} shown`;
       $('page-label').textContent = list.length ? `Page ${page + 1} of ${pages}` : 'Page 0 of 0';
       ($('page-prev') as HTMLButtonElement).disabled = page === 0;
       ($('page-next') as HTMLButtonElement).disabled = page >= pages - 1;
@@ -1749,7 +1779,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     // A selected package that the phone no longer lists is deselected.
     function setLists(packages: string[], disabled: string[], installed: string[], system: string[]) {
       rows = buildRows(packages, disabled, installed);
-      // These rows are what the phone reports, so the failures of the last run leave them.
+      // These rows are what the phone reports, so the notes of the last run leave them.
       failed.clear();
       for (const pkg of [...selected]) {
         if (!rows.some((row) => row.pkg === pkg)) selected.delete(pkg);
@@ -1786,6 +1816,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       try {
         log('INFO', 'Opening the WebUSB device picker.');
         const info = await webadb.connect((maker) => {
+          // The first connection waits here until the phone is unlocked and has allowed this computer.
+          log('INFO', 'Phone chosen. If it asks "Allow USB debugging?", unlock it and tap Allow. This page continues by itself.');
           forgetBrand();
           suggestBrand(maker);
         });
@@ -2088,6 +2120,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
           model: props.model || (entry.model ? name : 'Device'),
           androidVersion: props.androidVersion || 'Unknown',
           sdkVersion: props.sdkVersion || '',
+          hardwareSerial: props.hardwareSerial,
           connectionType: 'bridge',
         };
         transport = 'bridge';
@@ -2635,10 +2668,13 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       const trouble = phoneTrouble();
       renderDeviceAlert(trouble);
 
-      const lostNow = snap.phase === 'ready' && snap.link === 'lost';
-      // Without an open phone the next state says so itself.
-      if (linkLost && !lostNow && snap.phase === 'ready' && mine) log('INFO', 'The local bridge answers again.');
-      linkLost = lostNow;
+      // The bridge is back: said once, when no trouble is left after one of the bridge's own. A phone
+      // that is away at that moment says so itself (setDeviceLost), and that line stays. Without an
+      // open phone the next state says so itself.
+      if (mine && trouble === '' && ['bridge', 'token', 'checking'].includes(lastTrouble)) {
+        log('INFO', 'The local bridge answers again. Freeze, Uninstall and Restore are switched on again.');
+      }
+      lastTrouble = mine ? trouble : '';
 
       if (session.active && !mine) setError(PHASE_ERROR[snap.phase] ?? '');
       else paintState();
@@ -2659,7 +2695,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
 
       panel.hidden = false;
-      const phase = lostNow ? 'lost' : snap.phase;
+      const phase = snap.phase === 'ready' && snap.link === 'lost' ? 'lost' : snap.phase;
       panel.dataset.phase = phase;
       const view = bridgeView(snap, mine);
       $('bridge-text').textContent = view.text;
@@ -2784,6 +2820,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         model: device?.model || 'unknown',
         manufacturer: device?.manufacturer || '',
         serial: device?.serial || '',
+        // Left out of the stored snapshot when the phone has none.
+        hardwareSerial: device?.hardwareSerial || undefined,
         action,
         mode: 'apply',
         packages,
@@ -2803,9 +2841,12 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
           if (!leaveOff.has(row.pkg)) row.disabled = false;
         }
       }
-      // A failed package says so on its row, with the reason: the results the log shows as errors.
+      // A package that failed or was skipped says so on its row, with the reason. Failed are the
+      // results that the log shows as errors. A skipped package stays selected, as a failed one
+      // does: the same selection can be run again once the reason is gone.
       for (const result of results) {
-        if (!RESULT_LEVEL[result.status]) failed.set(result.package, `Failed in the last run. ${result.output}`.trim());
+        const word = !RESULT_LEVEL[result.status] ? 'Failed' : result.status === 'skipped_protected' ? 'Skipped' : '';
+        if (word) failed.set(result.package, `${word} in the last run. ${result.output}`.trim());
       }
       renderStats();
     }
@@ -2847,7 +2888,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     async function executeOnDevice(action: Action, packages: string[], leaveOff: ReadonlySet<string> = new Set()): Promise<BatchResult> {
       if (!device || !transport) throw new Error('Not connected.');
       runs += 1;
-      // A new run: the failures of the run before it leave their rows.
+      // A new run: the notes of the run before it leave their rows.
       if (failed.size > 0) {
         failed.clear();
         renderTable();
@@ -2939,9 +2980,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     }
 
     // A run ended after the page had closed the phone it ran on. Its results are in the activity
-    // log and in its snapshot; they are not written into the list on screen, which by now may
-    // belong to another phone. When the same serial is open again its lists were read while the
-    // run was still going, so they are read once more.
+    // log and, for a Freeze or an Uninstall, in its snapshot; they are not written into the list on
+    // screen, which by now may belong to another phone. When the same serial is open again its
+    // lists were read while the run was still going, so they are read once more.
     async function reportRunElsewhere(origin: RunOrigin, verb: string, batch: BatchResult) {
       log('ERROR', `${verb} on ${origin.model} (${shortSerial(origin.serial)}) ${batch.stopped ? 'stopped' : 'finished'} after this page had closed that phone: ${tally(batch)} The list on screen was not changed by it. Open the activity log for details.`);
       if (device && transport === 'bridge' && device.serial === origin.serial) await rereadPackages();
@@ -2990,14 +3031,18 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         return;
       }
 
-      const snapshot = makeSnapshot(action, actionable);
-      if (!saveLocalSnapshot(snapshot)) {
-        const message = 'Nothing was changed. The restore snapshot could not be saved in this browser (storage is full or blocked). Delete old snapshots or allow site storage, then try again.';
-        log('ERROR', message);
-        window.alert(message);
-        return;
+      // No snapshot, no change: that holds for a Freeze and for an Uninstall. A Restore is the way
+      // back, so it must not depend on browser storage, and a snapshot of it could undo nothing.
+      const snapshot = action === 'enable' ? null : makeSnapshot(action, actionable);
+      if (snapshot) {
+        if (!saveLocalSnapshot(snapshot)) {
+          const message = 'Nothing was changed. The restore snapshot could not be saved in this browser (storage is full or blocked). Delete old snapshots or allow site storage, then try again.';
+          log('ERROR', message);
+          window.alert(message);
+          return;
+        }
+        log('INFO', `Snapshot ${snapshot.id} saved locally before ${action} of ${actionable.length} package(s).`);
       }
-      log('INFO', `Snapshot ${snapshot.id} saved locally before ${action} of ${actionable.length} package(s).`);
       busy = true;
       updateCounts();
       const origin = runOrigin();
@@ -3006,10 +3051,12 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         const batch = await executeOnDevice(action, actionable);
         const results = batch.results;
         logResults(results);
-        // The snapshot belongs to the phone the run was made on, whatever is on screen now.
-        // saveLocalSnapshot replaces the stored entry that has this snapshot's id.
-        snapshot.results = results;
-        if (!saveLocalSnapshot(snapshot)) log('ERROR', `Could not record the results in snapshot ${snapshot.id}.`);
+        if (snapshot) {
+          // The snapshot belongs to the phone the run was made on, whatever is on screen now.
+          // saveLocalSnapshot replaces the stored entry that has this snapshot's id.
+          snapshot.results = results;
+          if (!saveLocalSnapshot(snapshot)) log('ERROR', `Could not record the results in snapshot ${snapshot.id}.`);
+        }
         if (workspaceId !== origin.id) {
           await reportRunElsewhere(origin, VERB[action], batch);
           return;
@@ -3028,9 +3075,29 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       }
     }
 
+    // What a click gets that would start a run while one is in progress. The row buttons and the
+    // Restore of a snapshot stay switched on during a run: switched off, the button that started
+    // the run would lose the keyboard focus.
+    const STILL_RUNNING = 'Nothing was started: an operation is still running. Start the next one when it has finished.';
+
+    // One package of a list in a dialog: its id and, where a rule has one, the app's name. The ids
+    // come from the device, a snapshot or a file and the names from the rules: text nodes only,
+    // never markup.
+    function packageItem(pkg: string): HTMLLIElement {
+      const item = document.createElement('li');
+      const id = document.createElement('span');
+      id.className = 'pkg';
+      id.textContent = pkg;
+      item.append(id);
+      const name = ruleByPkg.get(pkg)?.name;
+      if (name) item.append(` · ${name}`);
+      return item;
+    }
+
     // Single entry point for the batch button and the per-row buttons. It only opens the confirm
     // dialog: the run itself starts from the dialog's `close` listener in wire().
     function requestRun(chosen: string[], action: Action) {
+      if (busy) log('BLOCKED', STILL_RUNNING);
       // `pending` is set while a confirmation is open, and after its answer until the dialog's
       // `close` event has come. A request in that time is dropped: it would replace the packages
       // that the answer was given for.
@@ -3053,7 +3120,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         return;
       }
       const label = action === 'disable' ? 'freeze' : action === 'uninstall' ? 'uninstall (data kept)' : 'restore';
-      const what = packages.length === 1 ? '1 package' : `${packages.length} packages`;
+      const what = packagesOf(packages.length);
       $('confirm-title').textContent = `${VERB[action]} ${what}?`;
       $('confirm-body').textContent = `This will ${label} ${what} on ${device.model || 'the device'} (serial ${device.serial}) for user 0:`;
       const ok = $('confirm-ok');
@@ -3061,20 +3128,21 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       // Freeze and uninstall take something away, so their confirm button is the danger style.
       ok.classList.toggle('btn-danger', action !== 'enable');
       ok.classList.toggle('btn-primary', action === 'enable');
-      // Package ids come from the device and names from the rules: text nodes only, never markup.
+      // The paragraph under the list: only a Freeze or an Uninstall saves a snapshot first.
+      $('confirm-change').hidden = action === 'enable';
+      $('confirm-restore').hidden = action !== 'enable';
+      // The tag of the table rows, for a Freeze: a rule is matched by the package name alone, so
+      // the list can hold an app that the user installed. An Uninstall leaves such a package out.
+      const notSystem = slot($<HTMLTemplateElement>('tpl-row').content, 'not-system');
       $('confirm-list').replaceChildren(...packages.map((pkg) => {
-        const item = document.createElement('li');
-        const id = document.createElement('span');
-        id.className = 'pkg';
-        id.textContent = pkg;
-        item.append(id);
-        const rule = ruleByPkg.get(pkg);
-        if (rule?.name) item.append(` · ${rule.name}`);
+        const item = packageItem(pkg);
+        if (action === 'disable' && systemApps && !systemApps.has(pkg)) item.append(' ', notSystem.cloneNode(true));
         // What the user loses, where the rule says so. A restore takes nothing away.
-        if (rule?.breaks && action !== 'enable') {
+        const breaks = ruleByPkg.get(pkg)?.breaks;
+        if (breaks && action !== 'enable') {
           const loss = document.createElement('p');
           loss.className = 'text-sm text-muted';
-          loss.textContent = rule.breaks;
+          loss.textContent = breaks;
           item.append(loss);
         }
         return item;
@@ -3111,8 +3179,11 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 
     function renderSnapshots() {
       const list = $('snap-list');
-      // The buttons are drawn again: the place of the one that holds the keyboard focus is noted.
-      const place = [...list.querySelectorAll('button')].findIndex((button) => button === document.activeElement);
+      // The cards are drawn again. What the user did with them is kept: the lists of names that
+      // are open, and the place of the control that holds the keyboard focus.
+      const controls = 'summary, ul, button';
+      const open = new Set([...list.querySelectorAll<HTMLElement>('details[open]')].map((names) => names.dataset.id));
+      const place = [...list.querySelectorAll(controls)].findIndex((control) => control === document.activeElement);
       list.replaceChildren();
       const snaps = getLocalSnapshots();
       if (snaps.length === 0) list.append(clone('tpl-snapshot-empty'));
@@ -3124,47 +3195,62 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         const frag = clone('tpl-snapshot');
         // Snapshot fields come from browser storage or an imported file: text and attribute values only.
         slot(frag, 'title').textContent = `${snap.manufacturer} ${snap.model}`.trim();
-        slot(frag, 'meta').textContent = `${snap.timestamp} · ${snap.mode} ${snap.action} · ${snap.packages.length} packages · ${snap.serial}`;
+        // The local time, with the seconds: they keep two snapshots of one minute apart, also in
+        // the names of the buttons. A stamp that cannot be read is shown as it is.
+        const time = savedAt(snap);
+        const when = Number.isNaN(time)
+          ? String(snap.timestamp)
+          : new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+        // In the words of the page. A snapshot of an older version can be of a dry run or of a Restore.
+        const saved = `saved before the ${snap.mode === 'dry-run' ? 'dry-run ' : ''}${VERB[snap.action] ?? snap.action} of ${packagesOf(snap.packages.length)}`;
+        slot(frag, 'meta').textContent = [when, saved, snap.serial && `serial ${snap.serial}`].filter(Boolean).join(' · ');
+
+        const names = slot<HTMLDetailsElement>(frag, 'packages');
+        names.dataset.id = snap.id;
+        names.open = open.has(snap.id);
+        slot(frag, 'names').replaceChildren(...snap.packages.map((pkg) => packageItem(String(pkg))));
 
         const restore = slot<HTMLButtonElement>(frag, 'restore');
         restore.disabled = !device || locked;
         restore.title = !device ? 'Connect a phone first.' : locked ? LOCKED_TITLE : '';
-        restore.setAttribute('aria-label', `Restore the snapshot from ${snap.timestamp}`);
+        restore.setAttribute('aria-label', `Restore the snapshot from ${when}`);
         restore.addEventListener('click', () => restoreSnapshot(snap));
 
         const download = slot(frag, 'download');
-        download.setAttribute('aria-label', `Download JSON of the snapshot from ${snap.timestamp}`);
+        download.setAttribute('aria-label', `Download JSON of the snapshot from ${when}`);
         download.addEventListener('click', () => exportSnapshotFile(snap));
 
         const remove = slot(frag, 'delete');
-        remove.setAttribute('aria-label', `Delete the snapshot from ${snap.timestamp}`);
+        remove.setAttribute('aria-label', `Delete the snapshot from ${when}`);
         remove.addEventListener('click', () => {
           // A snapshot is the user's undo, so deleting one is confirmed. A native prompt: the
           // confirm dialog is reserved for runs, whose only start is its `close` listener.
-          if (!window.confirm(`Delete the snapshot from ${snap.timestamp}? You will not be able to restore from it. The phone is not changed.`)) return;
+          if (!window.confirm(`Delete the snapshot from ${when}, ${saved}? You will not be able to restore from it. The phone is not changed.`)) return;
           deleteLocalSnapshot(snap.id);
           renderSnapshots();
           renderStats();
-          log('INFO', `Deleted the snapshot from ${snap.timestamp}.`);
+          log('INFO', `Deleted the snapshot from ${when}.`);
           // The button that had the focus is gone with its row.
           $('snaps-close').focus();
         });
 
         list.appendChild(frag);
       }
-      // The focus goes to the button in that place, or to Close when that one is gone or switched off.
+      // The focus goes to the control in that place, or to Close when that one is gone or switched off.
       if (place >= 0) {
-        const again = list.querySelectorAll('button')[place];
-        (again && !again.disabled ? again : $('snaps-close')).focus();
+        const again = list.querySelectorAll<HTMLElement>(controls)[place];
+        (again && !again.matches(':disabled') ? again : $('snaps-close')).focus();
       }
     }
 
     async function restoreSnapshot(snap: DebloatSnapshot) {
+      if (device && busy) log('BLOCKED', STILL_RUNNING);
       if (!device || busy || phoneTrouble()) return;
-      if (
-        snap.serial && snap.serial !== device.serial &&
-        !window.confirm(`This snapshot was taken on ${snap.model} (serial ${snap.serial}), not on the connected ${device.model} (serial ${device.serial}). Restore it on this device anyway?`)
-      ) return;
+      // Another phone's snapshot is restored only after a question, which shows the serials that were
+      // compared. A snapshot that names no serial gets none, as before the hardware serial counted.
+      const { own, theirs, mine } = ownedBy(snap, device);
+      const question = `This snapshot was taken on ${snap.model} (serial ${theirs}), not on the connected ${device.model} (serial ${mine}). Restore it on this device anyway?`;
+      if (!own && theirs && !window.confirm(question)) return;
       // Restoring is always allowed, Tier 4 included: only freeze and uninstall are blocked.
       // A package that was already disabled before the snapshot is put back for user 0 and not
       // enabled, as `--restore` of the command-line tool does with the same file. Android 7.1 or
@@ -3398,17 +3484,30 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
           rerender();
         });
       });
+      // The focus goes to the table and the window to the start of it, because the focus alone
+      // would centre the table in the window.
+      const toTable = () => {
+        $('pkg-table').focus({ preventScroll: true });
+        $('pkg-table').closest('.pkg-wrap')?.scrollIntoView();
+      };
       // The bloat tile counts under no other filter, so its button clears them all. It is above the
-      // table: the focus goes to the table and the window to the start of it, because the focus
-      // alone would centre a table that lies below the window.
+      // table: see toTable().
       $('btn-bloat').addEventListener('click', () => {
         resetFilters();
         renderTable();
-        $('pkg-table').focus({ preventScroll: true });
-        $('pkg-table').closest('.pkg-wrap')?.scrollIntoView();
+        toTable();
       });
-      $('page-prev').addEventListener('click', () => { page = Math.max(0, page - 1); renderTable(); });
-      $('page-next').addEventListener('click', () => { page += 1; renderTable(); });
+      // A page of the list is shown from its first row, and the next Tab press is on that row. The
+      // pressed button could not always keep the focus: on the first and on the last page it is
+      // switched off. The page number is read out; the pager shows it.
+      const turnPage = (to: number) => {
+        page = to;
+        renderTable();
+        toTable();
+        say($('page-label').textContent ?? '');
+      };
+      $('page-prev').addEventListener('click', () => turnPage(Math.max(0, page - 1)));
+      $('page-next').addEventListener('click', () => turnPage(page + 1));
 
       $('btn-select-shown').addEventListener('click', () => {
         const take = selectable(filtered());
@@ -3423,6 +3522,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         renderTable();
       });
       $('btn-export-csv').addEventListener('click', exportCsv);
+      // To the select, not to the batch button beside it, which is switched off while nothing is
+      // selected and during a run.
+      $('btn-to-action').addEventListener('click', () => $('batch-action').focus());
 
       // The action decides what "Select the N shown" takes, so the table is drawn again with it.
       $('batch-action').addEventListener('change', () => {
@@ -3524,6 +3626,7 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
             model: typeof parsed.model === 'string' ? parsed.model : 'imported',
             manufacturer: typeof parsed.manufacturer === 'string' ? parsed.manufacturer : '',
             serial: parsed.serial,
+            hardwareSerial: typeof parsed.hardwareSerial === 'string' ? parsed.hardwareSerial : undefined,
             action: parsed.action === 'uninstall' || parsed.action === 'enable' ? parsed.action : 'disable',
             mode: 'apply',
             packages: [...new Set(parsed.packages.filter((pkg) => typeof pkg === 'string'))],
@@ -3542,7 +3645,11 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       const setTerm = (open: boolean) => {
         $('term-toggle').setAttribute('aria-expanded', String(open));
         $('term-panel').hidden = !open;
-        if (open) $('term-scroll').scrollTop = $('term-scroll').scrollHeight;
+        if (!open) return;
+        $('term-scroll').scrollTop = $('term-scroll').scrollHeight;
+        // In a window so short that the dock scrolls inside itself, the panel has pushed the toggle
+        // out of view. The dock scrolls towards it as far as it can: the toggle is in view again.
+        $('dock').scrollTop = $('term-toggle').offsetTop;
       };
       $('term-toggle').addEventListener('click', () => setTerm($('term-panel').hidden));
       $('term-clear').addEventListener('click', () => {
@@ -4520,12 +4627,35 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     }
   }
 
+  /* The dock itself is always in view, so the padding goes while the focus is in it. With the
+     padding the browser takes each control of the dock for hidden and scrolls the page to bring it
+     up, which a sticky dock does not follow: the page moved at every Tab press inside the dock. */
+  :global(html:has(#dock:focus-within)) {
+    scroll-padding-bottom: 0;
+  }
+
+  /* A short window, as at a high zoom: on this page the site header scrolls away with the page
+     and leaves its room to the table. Nothing covers the top of the window then. */
+  @media (height < 30rem) {
+    :global(html:has(#dock) .site-header) {
+      position: static;
+    }
+
+    :global(html:has(#dock)) {
+      scroll-padding-top: 1rem;
+    }
+  }
+
+  /* Never taller than the window: where the open log would make it so, the dock scrolls inside
+     itself, and each of its buttons can be reached. */
   .dock {
     position: sticky;
     bottom: 0;
     z-index: 30;
+    max-height: 100dvh;
     margin-top: auto;
     padding-bottom: env(safe-area-inset-bottom);
+    overflow-y: auto;
     border-top: 1px solid var(--color-line-strong);
     background-color: var(--color-surface);
     box-shadow: 0 -8px 20px -12px rgb(15 23 42 / 0.25);
@@ -4674,7 +4804,8 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
   }
 
   /* ---- Dialogs ----------------------------------------------------------- */
-  .confirm-list {
+  /* The packages of a change in its confirmation, and those of a snapshot on its card. */
+  .name-list {
     max-height: 12rem;
     margin-top: 0.75rem;
     padding: 0.5rem 0.75rem;
@@ -4686,11 +4817,11 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
     overflow-wrap: anywhere;
   }
 
-  .confirm-list:focus-visible {
+  .name-list:focus-visible {
     outline-offset: -2px;
   }
 
-  .confirm-list :global(li + li) {
+  .name-list :global(li + li) {
     margin-top: 0.25rem;
   }
 

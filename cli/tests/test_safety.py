@@ -134,6 +134,14 @@ class TestWebAppCopy(unittest.TestCase):
             "if ((action === 'disable' || action === 'uninstall') && CRITICAL_PACKAGES.has(pkg)) {",
             "if (result.status === 'failed') stopped = stopReason(result.output, true);",
             "stopped = stopReason('', false);",
+            # WebUSB client: only pm's own lines of a package list count, a list without a package is no answer, a
+            # name that is no package name gets no command (its last check before the phone's shell), the role of
+            # each package is looked up, and no snapshot of another Android user is imported.
+            r"const packages = [...output.matchAll(/^\s*package:([a-zA-Z0-9._]+)\s*$/gm)].map((line) => line[1]);",
+            "const packages = await this.pmList('pm list packages -u --user 0'); if (packages.length === 0) throw new Error(NO_PACKAGES);",
+            "if (!isPackageName(pkg)) { results.push({ package: String(pkg), status: 'failed', output: 'invalid package name' }); continue; }",
+            "const role = inUse.get(pkg);",
+            "if (String(file.user ?? 0) !== '0') { throw new Error(",
             # Its commands. A release without install-existing gets `pm enable` alone.
             "action === 'disable' ? `pm disable-user --user 0 ${pkg}` : `pm uninstall -k --user 0 ${pkg}`",
             "if (!noInstallExisting(this.currentDevice)) steps.push(await this.run(`cmd package install-existing --user 0 ${pkg}`));",
@@ -146,6 +154,22 @@ class TestWebAppCopy(unittest.TestCase):
             "return uninstallOff() || (systemApps?.has(pkg) ? '' : NOT_SYSTEM_APP);",
             "if (action !== 'enable' || noInstallExisting(device)) {",
             "const packages = noInstallExisting(device) ? named.filter((pkg) => !before.has(pkg)) : named;",
+            # The page: only a package name becomes a row, is run or is restored from a snapshot, no run starts
+            # while the phone is in trouble, no Tier 4 package is frozen or uninstalled, and neither a Freeze nor an
+            # Uninstall changes anything when its snapshot cannot be saved. A Restore saves none: it is the way back.
+            "if (!/^[a-zA-Z0-9._]+$/.test(pkg) || seen.has(pkg)) continue;",
+            "if (phoneTrouble()) { log('ERROR', 'Nothing was changed: the phone is not reachable.'); return; }",
+            "const unique = [...new Set(packages)].filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));",
+            "const blocked = unique.filter((pkg) => CRITICAL_PACKAGES.has(pkg) && action !== 'enable'); const actionable = unique.filter((pkg) => !blocked.includes(pkg));",
+            "const snapshot = action === 'enable' ? null : makeSnapshot(action, actionable); if (snapshot) {",
+            "if (!saveLocalSnapshot(snapshot)) { const message = 'Nothing was changed.",
+            "log('ERROR', message); window.alert(message); return; }",
+            "const named = snap.packages.filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));",
+            # The page: a snapshot that the rule of guards.ts does not know as the open phone's is restored only
+            # after a question, which shows the serials that the rule compared.
+            "return ownSnapshot(snap, open, bridgeEntry?.transport === 'emulator');",
+            "const { own, theirs, mine } = ownedBy(snap, device); const question = `This snapshot was taken on ${snap.model} (serial ${theirs}), not on",
+            "the connected ${device.model} (serial ${mine}). Restore it on this device anyway?`; if (!own && theirs && !window.confirm(question)) return;",
             # The page: an answer to the confirmation is for the packages that the dialog showed. A request for a
             # run is dropped while a confirmation waits for its answer, or for the `close` event that acts on it.
             "if (busy || pending || phoneTrouble() || !device || chosen.length === 0) return;",
@@ -153,12 +177,19 @@ class TestWebAppCopy(unittest.TestCase):
             # an answer to it. That is the second click of a fast double-click on a row button. The focus goes
             # back to Cancel, so that Enter does not confirm either.
             "if (event.detail > 0 && event.timeStamp - confirmOpened < 500) { event.preventDefault(); confirmDialog.querySelector<HTMLElement>('[autofocus]')?.focus(); }",
+            # The page: the confirmation of a Freeze marks each package that is not a system app with the tag of its
+            # table row. A rule is matched by the package name alone, so the list can hold an app the user installed.
+            "if (action === 'disable' && systemApps && !systemApps.has(pkg)) item.append(' ', notSystem.cloneNode(true));",
         ):
             self.assertIn(line, source)
-        # The rules that these lines call are the ones of guards.ts, which the cases of safety_cases.json run.
-        imported = source.partition(" } from './guards';")[0].rpartition("import { ")[2].split(", ")
-        for name in ("IN_USE_SCRIPT", "parseInUse", "pmSucceeded", "stopReason"):
-            self.assertIn(name, imported)
+        # The rules that these lines call are the ones of guards.ts, which web/tests/guards.test.ts runs: on the
+        # cases of safety_cases.json, and the two that the table lacks (what a package name is, whether a snapshot is
+        # of the open phone) on cases of its own. The client imports them as './guards', the page as '../lib/guards'.
+        for module, names in (("./guards", ("IN_USE_SCRIPT", "isPackageName", "parseInUse", "pmSucceeded", "stopReason")),
+                              ("../lib/guards", ("ownSnapshot",))):
+            imported = source.partition(f" }} from '{module}';")[0].rpartition("import { ")[2].split(", ")
+            for name in names:
+                self.assertIn(name, imported)
 
 
 class TestProtectedReason(unittest.TestCase):

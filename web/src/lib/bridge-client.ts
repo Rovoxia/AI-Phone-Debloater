@@ -528,11 +528,14 @@ export class LocalBridgeClient {
     return this.listView(serial, 'system', options);
   }
 
-  /** Never throws: properties that cannot be read are left out. */
+  /**
+   * Never throws: properties that cannot be read are left out. So is `hardwareSerial` by a bridge
+   * that does not read it yet and for a phone that names no serial number.
+   */
   public async getDeviceProps(
     serial: string,
     options: BridgeRequestOptions = {}
-  ): Promise<{ manufacturer?: string; model?: string; androidVersion?: string; sdkVersion?: string }> {
+  ): Promise<{ manufacturer?: string; model?: string; androidVersion?: string; sdkVersion?: string; hardwareSerial?: string }> {
     try {
       return await this.call(`/device?serial=${encodeURIComponent(serial)}`, { timeoutMs: 8000, ...options });
     } catch {
