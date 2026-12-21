@@ -582,13 +582,13 @@ class TestConnectionTexts(ConnectionCase):
         # adb passes on what a phone or the network says. The wizard prints the answer of a pairing that failed and the
         # reason of a connection that failed; the engine prints the same two texts for --wireless.
         self.devices = []  # no phone attached: the wizard opens
-        said = "failed\x1b[2J\x07 to authenticate\r\nsecond line"
+        said = "failed\x1b[2J\x07 to connect to 192.168.1.30:41234\r\nsecond line"
         self.answers.update({"pair 192.168.1.30:37123 123456": (1, said, ""), "connect 192.168.1.30:41234": (0, said, "")})
         # Wi-Fi by hand (3): pair with a code (2). Then Wi-Fi by hand again: connect to an address (1). Then out.
         _code, out, err = self.run_main(answers=["3", "2", "192.168.1.30:37123", "123456", "3", "1", "192.168.1.30:41234", "0", "0"])
-        shown = "failed?[2J? to authenticate second line"
+        shown = "failed?[2J? to connect to 192.168.1.30:41234 second line"
         self.assertIn(f"Pairing failed: {shown}\n", out)
-        self.assertIn(f"  [ERR] Wireless connection failed: {shown}. {TestWifiConnectAdvice.WHICH_PORT}\n", out)  # the advice comes after them
+        self.assertIn(f"  [ERR] Wireless connection failed: {shown}. {TestWifiConnectAdvice.CHECK_PAIRED}\n", out)  # the advice comes after them
         self.assertNotIn("\x1b", out + err)
         self.assertNotIn("\x07", out + err)
 
@@ -643,12 +643,13 @@ class TestConnectionTexts(ConnectionCase):
 
 
 class TestWifiConnectAdvice(ConnectionCase):
-    """An address that the user named does not connect: after adb's own words, the error says what to do next."""
+    """A phone at a Wi-Fi address does not connect: after adb's own words about it, the error says what to do next."""
 
     PAIR_FIRST = ("Pair the phone with this computer first: with --qr-pair, or with the 6-digit code in the menu "
                   "(main menu: w, then 3; connection menu: 3, then 2).")
     CHECK = "Check the IP address and the port"
-    WHICH_PORT = f"{CHECK}: the port is the one on the main Wireless debugging screen, not the one in the pairing dialog."
+    CHECK_PAIRED = ("Check that the phone is paired with this computer and that the address is the one on the main "
+                    "Wireless debugging screen, not the one in the pairing dialog.")
     NO_ANSWER = ("No answer from 192.168.1.30:41234 within 30 seconds. Check the IP address and the port, that phone and computer "
                  "are on the same network, and that Wireless debugging is on.")
 
@@ -663,10 +664,21 @@ class TestWifiConnectAdvice(ConnectionCase):
         said = "failed to authenticate to 192.168.1.30:41234"
         self.assertEqual(self.connect("192.168.1.30:41234", (0, said + "\n", "")), f"  [ERR] Wireless connection failed: {said}. {self.PAIR_FIRST}\n")
 
-    def test_another_refusal_is_sent_to_the_port_of_the_wireless_debugging_screen(self):
+    def test_another_refusal_names_the_pairing_and_the_address_of_the_wireless_debugging_screen(self):
         # The port of the pairing dialog in the place of the connect port: the usual mistake, because the phone shows two.
         said = "failed to connect to '192.168.1.30:37001': Connection refused"
-        self.assertEqual(self.connect("192.168.1.30:37001", (0, said + "\n", "")), f"  [ERR] Wireless connection failed: {said}. {self.WHICH_PORT}\n")
+        self.assertEqual(self.connect("192.168.1.30:37001", (0, said + "\n", "")), f"  [ERR] Wireless connection failed: {said}. {self.CHECK_PAIRED}\n")
+
+    def test_a_listed_phone_that_refuses_gets_the_advice_that_names_the_pairing(self):
+        # A phone that adb's own search lists and that refuses: nobody typed this address, so the pairing is the likely cause.
+        self.devices = []  # no phone attached: the connection menu opens
+        listed = "List of discovered mdns services\nadb-R58M12ABCDE-abcdef\t_adb-tls-connect._tcp\t192.168.1.30:41234\n"
+        said = "failed to connect to 192.168.1.30:41234"  # adb's refusal without a reason of the network
+        line = f"  [ERR] Wireless connection failed: {said}. {self.CHECK_PAIRED}\n"
+        self.answers.update({"mdns services": (0, listed, ""), "connect 192.168.1.30:41234": (0, said + "\n", "")})
+        _code, out, _err = self.run_main(answers=["3", "3", "1", "0", "0"])  # Wi-Fi by hand, the search, the first phone
+        self.assertIn(line, out)
+        self.assertEqual(self.connect("192.168.1.30:41234", (0, said + "\n", "")), line)  # the same words of adb for a typed address
 
     def test_on_port_5555_the_pairing_is_never_named(self):
         # The port of "adb tcpip 5555", which needs no pairing. An address without a port gets it too.
@@ -674,6 +686,17 @@ class TestWifiConnectAdvice(ConnectionCase):
             for said in ("failed to authenticate to 192.168.1.30:5555", "failed to connect to '192.168.1.30:5555': Connection refused"):
                 self.assertEqual(self.connect(address, (0, said + "\n", "")), f"  [ERR] Wireless connection failed: {said}. {self.CHECK}.\n",
                                  (address, said))
+
+    def test_the_connection_menu_hands_over_an_address_without_a_port(self):
+        # The engine adds ":5555" for --wireless; the menu does not, so the manager decides here.
+        self.devices = []  # no phone attached: the connection menu opens
+        said = "failed to authenticate to 192.168.1.30:5555"
+        for answer, line in (((0, said + "\n", ""), f"  [ERR] Wireless connection failed: {said}. {self.CHECK}.\n"),
+                             (subprocess.TimeoutExpired(["adb", "connect", "192.168.1.30:5555"], 30),
+                              "  [ERR] No answer from 192.168.1.30:5555 within ")):
+            self.answers["connect 192.168.1.30:5555"] = answer
+            _code, out, _err = self.run_main(answers=["3", "1", "192.168.1.30", "0", "0"])
+            self.assertIn(line, out)
 
     def test_an_address_that_does_not_answer_is_reported_as_that_and_not_as_a_command_of_adb(self):
         no_answer = subprocess.TimeoutExpired(["adb", "connect", "192.168.1.30:41234"], 30)
@@ -684,6 +707,12 @@ class TestWifiConnectAdvice(ConnectionCase):
         with self.assertRaises(bridge_server.ConnectFailedError) as ctx:  # the bridge says the same of the same event
             bridge_server.adb_connect(str(self.adb_file), "192.168.1.30", 41234, timeout=30)
         self.assertEqual(str(ctx.exception), self.NO_ANSWER)
+
+    def test_an_adb_that_did_not_reach_its_own_server_gets_no_advice_about_the_phone(self):
+        # These words of adb name no phone: adb did not reach its own server (exit code 1), and the phone was never asked.
+        said = "error: cannot connect to daemon at tcp:5037: Connection refused"
+        for address in ("192.168.1.30:41234", "192.168.1.30:5555"):
+            self.assertEqual(self.connect(address, (1, "", said + "\n")), f"  [ERR] Wireless connection failed: {said}.\n", address)
 
     def test_an_adb_that_cannot_be_started_keeps_its_own_error(self):
         err = self.connect("192.168.1.30:41234", PermissionError(13, "Permission denied"))
@@ -731,7 +760,7 @@ class TestWsl(ConnectionCase):
             platform.release.return_value = kernel
             for argv in (("--scan",), ("--diagnostics",)):
                 _code, out, err = self.run_main(*argv, tty=False)
-                self.assertNotIn("WSL", out + err, (kernel, argv))
+                self.assertNotIn(self.WSL, out + err, (kernel, argv))
 
     def test_a_device_that_adb_lists_never_gets_the_line(self):
         # A phone on Wi-Fi works in WSL, and so does one on USB that the user passed on to it. One that waits for its
@@ -741,7 +770,7 @@ class TestWsl(ConnectionCase):
             self.devices = [device]
             for argv in (("--scan",), ("--diagnostics",)):
                 _code, out, err = self.run_main(*argv, tty=False)
-                self.assertNotIn("WSL", out + err, (device, argv))
+                self.assertNotIn(self.WSL, out + err, (device, argv))
             # For the phone on Wi-Fi the diagnostics have the entry that would hold the line: no phone on USB.
             self.assertEqual("No USB Android devices detected." in out, device == self.ON_WIFI, device)
 

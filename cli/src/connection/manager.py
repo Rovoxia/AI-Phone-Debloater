@@ -232,16 +232,18 @@ class ConnectionManager:
                 ) from None
             if not ok:
                 self._set_state(ConnectionState.ERROR)
-                # The user named this address, and adb's words rarely say what to do next. The words come first, filtered.
-                if port == 5555:  # the port of "adb tcpip", which needs no pairing, and the port of an address typed without one
+                # adb's words rarely say what to do next. They come first, filtered.
+                if host not in said:  # adb did not speak of the phone: it did not reach its server, or it said nothing
+                    hint = ""
+                elif port == 5555:  # the port of "adb tcpip", which needs no pairing, and the port of an address typed without one
                     hint = "Check the IP address and the port."
                 elif "failed to authenticate" in said:
                     hint = ("Pair the phone with this computer first: with --qr-pair, or with the 6-digit code in the menu "
                             f"({PAIRING_CODE_KEYS}).")
                 else:
-                    hint = ("Check the IP address and the port: the port is the one on the main Wireless debugging screen, "
-                            "not the one in the pairing dialog.")
-                raise ConnectionError(f"Wireless connection failed: {_sentence(said)} {hint}")
+                    hint = ("Check that the phone is paired with this computer and that the address is the one on the main "
+                            "Wireless debugging screen, not the one in the pairing dialog.")
+                raise ConnectionError(f"Wireless connection failed: {_sentence(said)} {hint}".rstrip())
 
             if progress_cb:
                 progress_cb("Verifying device authorization...")
