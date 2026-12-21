@@ -51,21 +51,29 @@ if str(SCRIPT_DIR) not in sys.path:
 try:
     # This ConnectionError is the connection layer's base exception; it shadows the builtin in this module.
     from connection import (
+        CONNECT_ADDRESS_PROMPT,
+        PAIRING_ADDRESS_PROMPT,
+        PAIRING_CODE_PROMPT,
         ConnectionError,
         ConnectionManager,
         ConnectionUI,
         TransportType,
         no_permissions_hint,
         stdin_is_terminal,
+        wsl_hint,
     )
 except ImportError:
     from .connection import (
+        CONNECT_ADDRESS_PROMPT,
+        PAIRING_ADDRESS_PROMPT,
+        PAIRING_CODE_PROMPT,
         ConnectionError,
         ConnectionManager,
         ConnectionUI,
         TransportType,
         no_permissions_hint,
         stdin_is_terminal,
+        wsl_hint,
     )
 
 try:
@@ -958,6 +966,7 @@ class DebloatEngine:
                 )
             else:
                 # 0 devices attached
+                if hint := wsl_hint(): self.logger.warning(hint)  # above the wizard, and above the error of a run without a terminal
                 if self._tty():
                     self.logger.info("No Android devices currently detected.")
                     dev = self.connection_ui.connection_wizard()
@@ -1784,10 +1793,10 @@ class DebloatEngine:
         elif sub == "2":
             self._reconnect_wireless(ask("IP:Port: ").strip())
         elif sub == "3":
-            pa = ask("Pairing IP:Port: ").strip()
-            pc = ask("Pairing Code: ").strip()
+            pa = ask(PAIRING_ADDRESS_PROMPT).strip()
+            pc = ask(PAIRING_CODE_PROMPT).strip()
             if pa and pc and self.pair_wireless(pa, pc):
-                self._reconnect_wireless(ask("Connect IP:Port: ").strip())
+                self._reconnect_wireless(ask(CONNECT_ADDRESS_PROMPT).strip())
         elif sub == "4":
             self._reconnect_wireless(self.auto_discover())
         elif sub:

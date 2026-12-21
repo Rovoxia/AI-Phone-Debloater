@@ -20,6 +20,7 @@ from .adb_client import AdbClient, no_permissions_hint
 from .discovery import LanDiscovery, MdnsDiscovery
 from .exceptions import ConnectionError
 from .models import DiagnosticItem, DiagnosticReport
+from .usb import USB_DEBUGGING_HOW, wsl_hint
 
 logger = logging.getLogger("rovoxia.connection.diagnostics")
 
@@ -209,6 +210,8 @@ class ConnectionDiagnostics:
         ]
 
         if not usb_devices:
+            # In WSL the cable is not at fault. Not said when adb lists a device at all: a phone on Wi-Fi works there.
+            wsl = "" if devices else wsl_hint()
             items.append(
                 DiagnosticItem(
                     category="usb",
@@ -216,8 +219,10 @@ class ConnectionDiagnostics:
                     status="INFO",
                     message="No USB Android devices detected.",
                     details=(
-                        "1. Ensure your phone is connected with a USB data cable (not charge-only).\n"
-                        "2. Unlock phone and enable 'USB Debugging' in Developer Options."
+                        (f"{wsl}\n" if wsl else "")
+                        + "1. Ensure your phone is connected with a USB data cable (not charge-only).\n"
+                        "2. Unlock phone and enable 'USB Debugging' in Developer Options.\n"
+                        f"   {USB_DEBUGGING_HOW}"
                         + (
                             "\n3. Verify that OEM USB drivers (Google/Samsung/etc.) are installed in Windows Device Manager."
                             if platform.system() == "Windows" else ""  # only Windows needs a driver for adb

@@ -8,6 +8,7 @@ authorization state monitoring, and driver/RSA prompt diagnostics.
 from __future__ import annotations
 
 import logging
+import platform
 import time
 from collections.abc import Callable
 
@@ -22,6 +23,21 @@ from .exceptions import (
 from .models import DeviceInfo, TransportType
 
 logger = logging.getLogger("rovoxia.connection.usb")
+
+# Developer options are hidden until these taps. Said where adb lists no phone on USB, which is the first run of most users.
+USB_DEBUGGING_HOW = ("To turn USB debugging on, on most phones: Settings > About phone, tap Build number 7 times "
+                     "(Xiaomi, Redmi, POCO: MIUI version or OS version), then Developer options > USB debugging.")
+
+
+def wsl_hint() -> str:
+    """A sentence for a run in WSL that finds no device, "" on every other system.
+
+    Linux in WSL gets no USB device from Windows unless the user set that up: the cable and the phone are not at fault.
+    """
+    # Microsoft's kernels name themselves: "4.4.0-19041-Microsoft" in WSL 1, "5.15.153.1-microsoft-standard-WSL2" in WSL 2.
+    if "microsoft" in platform.release().lower():
+        return "This is WSL, which sees no USB phone: start the tool in Windows (PowerShell) instead."
+    return ""
 
 
 class UsbConnectionHandler:
@@ -134,7 +150,7 @@ class UsbConnectionHandler:
         if not usb_devices:
             raise DeviceNotFoundError(
                 "No Android devices detected via USB. Please connect your phone with a USB cable "
-                "and ensure 'USB debugging' is enabled in Developer Options."
+                f"and ensure 'USB debugging' is enabled in Developer Options. {USB_DEBUGGING_HOW}"
             )
 
         if serial:

@@ -14,6 +14,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 import zipfile
@@ -27,6 +28,9 @@ FETCH_ENV = "AI_PHONE_DEBLOATER_FETCH_ADB"
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 PLATFORM_TOOLS_URL = "https://dl.google.com/android/repository/platform-tools-latest-{}.zip"  # linux, darwin or windows
 WAYS_OUT = "Install Android platform-tools, put adb on PATH, set AI_PHONE_DEBLOATER_ADB_PATH or pass --adb-path."
+# On a Mac, the installer of python.org puts this file beside the application, for Python major.minor. Until it was run
+# once, that Python verifies no certificate, and the download fails.
+MAC_CERTIFICATES = "/Applications/Python {}.{}/Install Certificates.command"
 # The usual install folders, tried last. A short list: the search does not scan the disk. An adb found there is run
 # without a question, so each system has its own list, of folders that only the user or an administrator can fill.
 # Windows: nothing directly under C:\ (every local account may create C:\platform-tools), and none of the other
@@ -157,9 +161,17 @@ def get_adb(explicit: str | None, say: Callable[[str], object]) -> str:
     if found:
         return found
     system = platform.system().lower()
+    has_download = system in ("darwin", "windows") or (system == "linux" and platform.machine().lower() in ("x86_64", "amd64"))
     if os.environ.get(FETCH_ENV, "").strip() != "1" or system not in ("linux", "darwin", "windows"):
-        raise NoAdbError(f"adb not found. {WAYS_OUT}")
-    if system == "linux" and platform.machine().lower() not in ("x86_64", "amd64"):
+        hint = ""
+        if has_download:  # the variable alone keeps this computer from the download
+            launcher = TOOLS_DIR.parent / "bin" / ("debloat.bat" if system == "windows" else "debloat.sh")
+            if FETCH_ENV in os.environ:  # a launcher keeps the value that the user set, so it would download nothing either
+                hint = f" The download of adb is switched off ({FETCH_ENV} is not 1)."
+            elif launcher.is_file():  # a copy of src/ alone has none
+                hint = f" Or start the tool with its launcher ({launcher}), which downloads adb from dl.google.com."
+        raise NoAdbError(f"adb not found. {WAYS_OUT}{hint}")
+    if not has_download:
         raise NoAdbError("adb not found. Google ships adb for x86-64 Linux only: install adb with the package manager of your "
                          "distribution (the package is named adb or android-tools), or name one with --adb-path.")
     url = PLATFORM_TOOLS_URL.format(system)
@@ -202,7 +214,16 @@ def get_adb(explicit: str | None, say: Callable[[str], object]) -> str:
         # Whatever the network or a damaged file makes urllib, zipfile or zlib raise ends as this one line. A server
         # or the file wrote part of the text: printable characters only, on one line, and not a long one.
         reason = "".join(ch if ch.isprintable() else "?" for ch in " ".join(str(exc).split()))[:200] or type(exc).__name__
-        raise NoAdbError(f"adb not found, and the download of Android platform-tools failed: {reason}. {WAYS_OUT}") from exc
+        hint = ""
+        # Not imported at the top: a Python that was built without OpenSSL has no ssl module, and the tool starts on it
+        # all the same. An error of that module can only come up where it is loaded.
+        ssl = sys.modules.get("ssl")
+        if ssl and isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):  # urllib wraps it in a URLError
+            hint = "This Python could not verify the certificate of dl.google.com. "
+            fix = MAC_CERTIFICATES.format(*sys.version_info[:2])
+            if system == "darwin" and os.path.isfile(fix):
+                hint += f'Run "{fix}" once, then start again. '
+        raise NoAdbError(f"adb not found, and the download of Android platform-tools failed: {reason}. {hint}{WAYS_OUT}") from exc
     finally:
         if unpacked:
             shutil.rmtree(unpacked, ignore_errors=True)

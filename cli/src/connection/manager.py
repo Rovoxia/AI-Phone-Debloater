@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from .device_registry import DeviceRegistry
 from .diagnostics import ConnectionDiagnostics
 from .discovery import LanDiscovery, MdnsDiscovery, validate_endpoint
 from .exceptions import (
+    AdbServerError,
     ConnectionError,
     DeviceNotFoundError,
     DeviceOfflineError,
@@ -41,6 +43,16 @@ from .usb import UsbConnectionHandler
 from .wireless import WirelessConnectionHandler
 
 logger = logging.getLogger("rovoxia.connection.manager")
+
+# The keys that lead to the pairing with the 6-digit code. A text that names them is shown in the main menu and in the
+# menu of the connection wizard, and the keys differ: both ways are named.
+PAIRING_CODE_KEYS = "main menu: w, then 3; connection menu: 3, then 2"
+
+
+def _sentence(text: str) -> str:
+    """`text` with a full stop at its end, unless it ends a sentence already: another sentence follows it."""
+    text = text.rstrip()
+    return text if not text or text.endswith((".", "!", "?")) else f"{text}."
 
 
 class ConnectionManager:
@@ -206,10 +218,30 @@ class ConnectionManager:
             if progress_cb:
                 progress_cb(f"Connecting to wireless ADB at {address}...")
 
-            ok, msg = self.wireless.connect(address, timeout=timeout)
+            host, port = validate_endpoint(address)  # what is no address is refused here as connect() refuses it
+            try:
+                ok, said = self.wireless.connect(address, timeout=timeout)
+            except AdbServerError as exc:
+                if not isinstance(exc.__cause__, subprocess.TimeoutExpired):
+                    raise  # adb did not start: the error says so
+                # An address that drops packets makes adb wait: the usual way a wrong address fails. The bridge says the same.
+                self._set_state(ConnectionState.ERROR)
+                raise ConnectionError(
+                    f"No answer from {host}:{port} within {timeout:g} seconds. Check the IP address and the port, "
+                    "that phone and computer are on the same network, and that Wireless debugging is on."
+                ) from None
             if not ok:
                 self._set_state(ConnectionState.ERROR)
-                raise ConnectionError(f"Wireless connection failed: {msg}")
+                # The user named this address, and adb's words rarely say what to do next. The words come first, filtered.
+                if port == 5555:  # the port of "adb tcpip", which needs no pairing, and the port of an address typed without one
+                    hint = "Check the IP address and the port."
+                elif "failed to authenticate" in said:
+                    hint = ("Pair the phone with this computer first: with --qr-pair, or with the 6-digit code in the menu "
+                            f"({PAIRING_CODE_KEYS}).")
+                else:
+                    hint = ("Check the IP address and the port: the port is the one on the main Wireless debugging screen, "
+                            "not the one in the pairing dialog.")
+                raise ConnectionError(f"Wireless connection failed: {_sentence(said)} {hint}")
 
             if progress_cb:
                 progress_cb("Verifying device authorization...")
@@ -510,10 +542,7 @@ class ConnectionManager:
         note = (f"The phone {'accepts' if sure else 'may accept'} adb on TCP port 5555 until it restarts. "
                 f'"adb -s {serial} usb" or a restart of the phone ends that.')
         if isinstance(exc, Exception):
-            text = str(exc).rstrip()
-            if text and not text.endswith((".", "!", "?")):
-                text += "."
-            exc.args = (f"{text} {note}".lstrip(),)
+            exc.args = (f"{_sentence(str(exc))} {note}".lstrip(),)
         if note not in str(exc):  # Ctrl+C has no text to add to, and some errors do not show their args
             logger.warning(note)
 
