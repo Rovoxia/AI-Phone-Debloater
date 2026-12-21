@@ -2672,7 +2672,9 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
       // that is away at that moment says so itself (setDeviceLost), and that line stays. Without an
       // open phone the next state says so itself.
       if (mine && trouble === '' && ['bridge', 'token', 'checking'].includes(lastTrouble)) {
-        log('INFO', 'The local bridge answers again. Freeze, Uninstall and Restore are switched on again.');
+        // Only what this connection offers comes back: see whyNoChange() and uninstallOff().
+        const back = whyNoChange() ? 'Restore is' : uninstallOff() ? 'Freeze and Restore are' : 'Freeze, Uninstall and Restore are';
+        log('INFO', `The local bridge answers again. ${back} switched on again.`);
       }
       lastTrouble = mine ? trouble : '';
 
@@ -3652,6 +3654,15 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
         $('dock').scrollTop = $('term-toggle').offsetTop;
       };
       $('term-toggle').addEventListener('click', () => setTerm($('term-panel').hidden));
+      // Page Down and Page Up with the focus in the dock: for the press the bottom scroll padding is back
+      // (see the style rule of the dock), or one press would pass over rows that the open log covers.
+      $('dock').addEventListener('keydown', (event) => {
+        if (event.key !== 'PageDown' && event.key !== 'PageUp') return;
+        const root = document.documentElement;
+        root.classList.add('paging');
+        void getComputedStyle(root).scrollPaddingBottom; // the style is current before the browser scrolls
+        requestAnimationFrame(() => root.classList.remove('paging'));
+      });
       $('term-clear').addEventListener('click', () => {
         logs.length = 0;
         $('term-log').replaceChildren();
@@ -4629,8 +4640,10 @@ const SETUP_BRANDS = BRAND_GROUPS.filter((brand) => SETUP[brand.id]?.length);
 
   /* The dock itself is always in view, so the padding goes while the focus is in it. With the
      padding the browser takes each control of the dock for hidden and scrolls the page to bring it
-     up, which a sticky dock does not follow: the page moved at every Tab press inside the dock. */
-  :global(html:has(#dock:focus-within)) {
+     up, which a sticky dock does not follow: the page moved at every Tab press inside the dock.
+     For a press of Page Down or Page Up the padding is back (the class `paging`, set by the script
+     of the page): the browser takes the step of these keys from the window less the padding. */
+  :global(html:has(#dock:focus-within):not(.paging)) {
     scroll-padding-bottom: 0;
   }
 

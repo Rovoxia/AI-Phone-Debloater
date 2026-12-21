@@ -165,6 +165,14 @@ class TestWebAppCopy(unittest.TestCase):
             "if (!saveLocalSnapshot(snapshot)) { const message = 'Nothing was changed.",
             "log('ERROR', message); window.alert(message); return; }",
             "const named = snap.packages.filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));",
+            # WebUSB client: a snapshot counts as saved only after the browser took it, and a refused write says no.
+            "localStorage.setItem(STORAGE_KEY, JSON.stringify(updated)); return true; } catch { // Storage quota exceeded or storage blocked return false; }",
+            # The page: the run starts where the snapshot block ends. It is one string here, so that the block stays
+            # before the run. The run takes the list that the filters left, and so does the Restore of a snapshot.
+            ("log('INFO', `Snapshot ${snapshot.id} saved locally before ${action} of ${actionable.length} package(s).`); } busy = true; updateCounts(); "
+             "const origin = runOrigin(); try { for (const pkg of actionable) log('EXEC', commandFor(action, pkg), true); "
+             "const batch = await executeOnDevice(action, actionable);"),
+            "const batch = await executeOnDevice('enable', packages, before);",
             # The page: a snapshot that the rule of guards.ts does not know as the open phone's is restored only
             # after a question, which shows the serials that the rule compared.
             "return ownSnapshot(snap, open, bridgeEntry?.transport === 'emulator');",

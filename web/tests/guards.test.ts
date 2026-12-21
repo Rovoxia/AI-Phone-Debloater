@@ -47,8 +47,14 @@ for (const c of cases.stop) {
 // cli/src/safety.py, so the table does not hold it. The engine's rule is stricter: it refuses "com..a".
 test('package name: text of letters, digits, dots and underscores', () => {
   for (const name of ['com.example.app_1.Two', 'android', 'com..a']) assert.equal(isPackageName(name), true, name);
-  for (const name of ['com.a;id', 'com.a b', 'com.a\n', '$(id)', '-f', '']) {
+  for (const name of ['com.a;id', 'com.a b', 'com.a\n', '$(id)', '-f', '', 'a\u00e9b']) {
     assert.equal(isPackageName(name), false, JSON.stringify(name));
+  }
+  // Each ASCII character inside a name: only a letter, a digit, the dot and the underscore pass. A character
+  // that the class gained shows here, and a class of the letters of every script fails on 'a\u00e9b' above.
+  for (let code = 0; code < 128; code += 1) {
+    const ch = String.fromCharCode(code);
+    assert.equal(isPackageName(`a${ch}b`), /[a-zA-Z0-9._]/.test(ch), `a${JSON.stringify(ch)}b`);
   }
   // An entry of a snapshot in browser storage can be a value that is no text.
   for (const value of [['com.a'], 123, null]) assert.equal(isPackageName(value), false, JSON.stringify(value));
