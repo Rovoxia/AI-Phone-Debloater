@@ -416,13 +416,13 @@ def first_five(names) -> str:
 
 def undo_hint(report, user, last=None, unanswered=()) -> str:
     """The sentence that says how to undo the change a run just made. It names the flags for it: the snapshot of the run
-    when it wrote one, else the packages it changed, by name. A bare --restore would take the newest snapshot of an
-    earlier run. Flags only, because the command in front of them differs: a checkout, an installed copy and the
-    launchers each start the tool another way. The snapshot is named by its file name, which --restore finds in the
-    backups folder: its path would need quotes wherever a folder name holds a space. `user` is the Android user of the
-    run. A snapshot holds it. A restore by name acts on user 0 unless --user names another, so --user follows the names
-    of a run on another user. `last` is the package that the batch tried last, and `unanswered` holds the packages of
-    the batch whose command got no answer in time."""
+    when it wrote one, else the packages it changed or may have changed, by name. A bare --restore would take the newest
+    snapshot of an earlier run. Flags only, because the command in front of them differs: a checkout, an installed copy
+    and the launchers each start the tool another way. The snapshot is named by its file name, which --restore finds in
+    the backups folder: its path would need quotes wherever a folder name holds a space. `user` is the Android user of
+    the run. A snapshot holds it. A restore by name acts on user 0 unless --user names another, so --user follows the
+    names of a run on another user. `last` is the package that the batch tried last, and `unanswered` holds the packages
+    of the batch whose command got no answer in time."""
     names = [entry["package"] for entry in report["executed"]]
     # A package whose command got no answer in time may have been changed all the same: the phone can still carry the
     # command out. So may the package at which the batch stopped (the phone was gone, Ctrl+C). That one is named

@@ -1300,6 +1300,17 @@ class TestEndOfAChange(EngineTestCase):
         self.assertEqual((report["stopped"], report["not_attempted"]), ("Interrupted with Ctrl+C.", [extra]))
         self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {BLOAT} --package {NORULE}")
 
+    def test_way_back_by_name_holds_each_package_without_an_answer_when_the_phone_refuses_to_uninstall_system_apps(self):
+        # An uninstall run: two commands get no answer in time, then the phone refuses to uninstall system apps and the batch
+        # ends. The package of that refusal was not changed and stays out. Both packages without an answer are in the line.
+        extra, more, no_answer = "com.example.extra", "com.example.more", no_answer_in_time("adb shell pm uninstall")
+        self.pm_lists.update(dict.fromkeys(("", "-e", "-s"), (*INSTALLED, extra, more)))
+        self.answers = {f"pm uninstall -k --user 0 {BLOAT}": no_answer, f"pm uninstall -k --user 0 {extra}": no_answer,
+                        f"pm uninstall -k --user 0 {more}": (1, "Failure [only root can delete system app for a particular user]", "")}
+        said, report = self.end(lambda engine: engine.debloat_packages([BLOAT, NORULE, extra, more], action="uninstall", auto_snapshot=False))
+        self.assertEqual((report["stopped"], report["not_attempted"]), (safety.UNINSTALL_REFUSED, []))
+        self.assertEqual(said[-1], f"To undo the change, run the tool with: --restore --package {NORULE} --package {BLOAT} --package {extra}")
+
     def test_ctrl_c_while_the_phone_is_asked_whether_it_is_still_there_ends_the_batch_with_its_summary(self):
         # A package got no answer, and the phone is asked whether it is still there. Ctrl+C at that question ended the run
         # without its summary and without the way back, although the first package was changed.
