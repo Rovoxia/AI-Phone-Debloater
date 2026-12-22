@@ -528,10 +528,16 @@ jobs:
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp
           /tmp/gitleaks detect --source . --verbose --redact
 
-      # web/package.json holds an override that sets css-what to ^8.1.0 (added 2026-12-21). svgo 4.1.0, which astro
-      # brings in, asks for css-what ^7, and every 7.x release has the advisories GHSA-4x64-245j-54h4,
-      # GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. The build of this site loads svgo and never calls it.
-      # Remove the override when svgo asks for css-what 8.1 or newer.
+      # web/package.json holds two overrides for packages that svgo 4.1.0 asks for. astro brings svgo in, and the
+      # build of this site loads svgo and never calls it.
+      # - css-what is set to ^8.1.0 (added 2026-12-21). svgo asks for css-what ^7, and every 7.x release has the
+      #   advisories GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. Remove the override when
+      #   svgo asks for css-what 8.1 or newer.
+      # - css-select is set to ^7.0.0 (added 2026-12-22). svgo asks for css-select ^6, and 6.0.0, the only 6.x
+      #   release, asks for domutils ^3. The audit lists six advisories for domutils 4.0.2 and older:
+      #   GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp
+      #   and GHSA-67qx-9g9r-35qr. css-select 7 asks for domutils ^4.0.2, and the lockfile holds 4.1.2. Remove the
+      #   override when svgo asks for css-select 7 or newer.
       - name: Audit npm dependencies
         run: |
           cd web
