@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-## [1.5.0] - 2026-12-06
+## [1.5.0] - 2026-12-22
 
 - CLI: the engine finds adb and downloads it when it is allowed to, and the launchers ask before they install Python
 - CLI: a change run names at its end the packages that failed and the flags that undo it, a restore says what it did not do, and a plan lists the apps that are not system apps last
