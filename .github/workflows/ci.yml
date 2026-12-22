@@ -534,10 +534,17 @@ jobs:
       #   advisories GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff. Remove the override when
       #   svgo asks for css-what 8.1 or newer.
       # - css-select is set to ^7.0.0 (added 2026-12-22). svgo asks for css-select ^6, and 6.0.0, the only 6.x
-      #   release, asks for domutils ^3. The audit lists six advisories for domutils 4.0.2 and older:
+      #   release, asks for domutils ^3.2.2. The audit lists six advisories for domutils 4.0.2 and older:
       #   GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp
       #   and GHSA-67qx-9g9r-35qr. css-select 7 asks for domutils ^4.0.2, and the lockfile holds 4.1.2. Remove the
       #   override when svgo asks for css-select 7 or newer.
+      #   svgo 4.1.0 was not made for css-select 7. With 7.0.0 it gives other results than with 6.0.0 for five kinds
+      #   of selectors in the style sheet of a picture: selectors that can never match and state pseudo-classes
+      #   such as `:link` (6.0.0 has a defect there when it is loaded as an ES module, and 7.0.0 does not),
+      #   `:enabled`, `:lang()`, `:nth-child(An+B of S)`, and `:has()` with a `:not()` inside, where 7.0.0 can match
+      #   an element that it must not match. No built file differs, because the build never calls svgo. Before a
+      #   change makes the build call svgo (the optimizer of astro for SVG files), run svgo on the pictures with
+      #   and without this override and compare the results.
       - name: Audit npm dependencies
         run: |
           cd web
