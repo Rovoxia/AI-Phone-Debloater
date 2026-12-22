@@ -8,7 +8,7 @@ answer: >-
   V-Appstore, Vivo Browser and EasyShare. Preview the list with a dry run first. A snapshot saved before
   the change lets you restore the apps.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-21
 category: Brand guides
 tags: [Vivo, iQOO, FuntouchOS, OriginOS, Jovi]
 oemIds: [bbk]
@@ -44,7 +44,7 @@ Tier 3 (Extreme) is for packages whose loss reaches you even if you never open t
 
 - **Vivo iManager.** Vivo's phone manager. With it off, its tools stop working: space cleanup, security scan, data usage management, app encryption, battery management and App Clone.
 
-On top of these, the [universal rules](/oems/universal) cover partner and carrier apps that ship on many brands. The table at the top of this page has the counts.
+On top of these, the [universal rules](/oems/universal) cover partner and carrier apps that ship on many brands, and some of Google's own apps. The table at the top of this page has the counts.
 
 ## What does the tool not touch on a Vivo phone?
 

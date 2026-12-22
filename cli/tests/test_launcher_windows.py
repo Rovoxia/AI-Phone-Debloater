@@ -21,6 +21,7 @@ TIME_LIMIT = 60
 GRACE = 2
 QUESTION = "Install Python 3.12.7 now? Enter alone means no. [y/N]"
 NO_CONSOLE = "found no console to ask at"
+UNPACK_FIRST = "[INFO] If you started this launcher from inside a ZIP file, unpack the whole ZIP file first."
 ENTER = "\r"
 # Ends with exit code 0 when its standard input is a console. It is the check that DebloatEngine._tty() makes.
 IS_CONSOLE = ("import ctypes, msvcrt, sys; sys.exit(not ctypes.windll.kernel32.GetConsoleMode("
@@ -178,20 +179,20 @@ class TestWindowsLauncherText(unittest.TestCase):
         self.assertEqual(launcher_problems("\n".join(self.lines[:end] + closed + self.lines[end + 1:])), (0, [], []))
 
 
-@unittest.skipUnless(os.name == "nt", "debloat.bat is the launcher for Windows: cmd.exe runs it")
-class TestWindowsLauncher(unittest.TestCase):
-    """The launcher as run.ps1 and bridge.ps1 install it: bin, src and VERSION in one folder."""
+class InstalledCopy:
+    """For a TestCase on Windows: the tool as run.ps1 and bridge.ps1 install it (bin, src and VERSION in one folder),
+    and starts that the test ends when they do not end by themselves."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.tmp = Path(folder.name)
         # Not the launcher of the checkout: it takes a tools\python\python.exe beside bin\, and cli\tools may hold one.
-        install = self.tmp / "install"
-        shutil.copytree(CLI / "src", install / "src", ignore=shutil.ignore_patterns("__pycache__"))
-        (install / "bin").mkdir()
-        self.launcher = Path(shutil.copy(CLI / "bin" / "debloat.bat", install / "bin"))
-        (install / "VERSION").write_bytes(f"{VERSION}\n".encode("ascii"))
+        self.install = self.tmp / "install"
+        shutil.copytree(CLI / "src", self.install / "src", ignore=shutil.ignore_patterns("__pycache__"))
+        (self.install / "bin").mkdir()
+        self.launcher = Path(shutil.copy(CLI / "bin" / "debloat.bat", self.install / "bin"))
+        (self.install / "VERSION").write_bytes(f"{VERSION}\n".encode("ascii"))
         self.output = self.tmp / "output.txt"
         self.system32 = Path(os.environ["SystemRoot"]) / "System32"
         # SAFETY NET. The test "the answer y starts the install" reaches the download of the Python installer on
@@ -243,16 +244,12 @@ class TestWindowsLauncher(unittest.TestCase):
                                capture_output=True, text=True, timeout=TIME_LIMIT, check=False, creationflags=subprocess.DETACHED_PROCESS)
         self.assertEqual(typed.returncode, 0, f"the keys could not be typed at the console of the launcher: {typed.stderr}")
 
-    def run_launcher(self, *args, env, stdin=None, until=None, creationflags=0, call=True, typed=()):
-        """Starts the launcher and waits until it ends, until `until` shows in what it printed, or for the time limit.
+    def run_launcher(self, *args, env, stdin=None, until=None, creationflags=0, call=True, typed=(), errors=subprocess.STDOUT):
+        """Starts the launcher and waits for it as wait() does, which says what `until` and `typed` are and what comes back.
 
         Without `stdin` the launcher gets a console of its own, and that console is its standard input.
-        `until` gets what the launcher printed so far. After it says yes, the launcher runs on for GRACE seconds
-        before the test looks at it.
-        `typed` holds pairs of a test like `until` and a text. When the test of the first pair says yes, its text is
-        typed at the console of the launcher, and the next pair has its turn.
+        With `stdin`, `errors` is where its error stream goes: into what it printed, unless the test says otherwise.
         Without `call` the launcher is started as PowerShell, Python and a CI step start it.
-        Returns the exit code, None when the launcher still ran and was ended here, and all that it printed.
         """
         # The path in quotes of its own: it may hold a space or "&". With "call" the exit code of cmd.exe is the one that
         # the launcher set with "exit /b"; without it, it is what the last statement of the launcher returned.
@@ -265,11 +262,22 @@ class TestWindowsLauncher(unittest.TestCase):
             proc = subprocess.Popen(f'{cmd} "{command} > "{self.output}" 2>&1"', cwd=self.tmp, env=env, **own_console())
         else:
             with open(self.output, "wb") as output:
-                proc = subprocess.Popen(f'{cmd} "{command}"', cwd=self.tmp, env=env, stdin=stdin, stdout=output, stderr=subprocess.STDOUT,
+                proc = subprocess.Popen(f'{cmd} "{command}"', cwd=self.tmp, env=env, stdin=stdin, stdout=output, stderr=errors,
                                         creationflags=creationflags)
+        return self.wait(proc, until, typed)
+
+    def wait(self, proc, until=None, typed=(), limit=TIME_LIMIT):
+        """Waits until the process ends, until `until` shows in what it printed, or for `limit` seconds.
+
+        `until` gets what the process printed so far. After it says yes, the process runs on for GRACE seconds
+        before the test looks at it.
+        `typed` holds pairs of a test like `until` and a text. When the test of the first pair says yes, its text is
+        typed at the console of the process, and the next pair has its turn.
+        Returns the exit code, None when the process still ran and was ended here, and all that it printed.
+        """
         typed = list(typed)
         try:
-            deadline = time.monotonic() + TIME_LIMIT
+            deadline = time.monotonic() + limit
             while proc.poll() is None and time.monotonic() < deadline and not (until and until(self.printed())):
                 if typed and typed[0][0](self.printed()):
                     self.type_keys(proc.pid, typed.pop(0)[1])
@@ -280,11 +288,11 @@ class TestWindowsLauncher(unittest.TestCase):
         finally:
             if proc.poll() is None:
                 try:
-                    # /T: with all that the launcher started, PowerShell or Python.
+                    # /T: with all that the process started: the launcher, PowerShell or Python.
                     subprocess.run([str(self.system32 / "taskkill.exe"), "/T", "/F", "/PID", str(proc.pid)],
                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
                     proc.wait(timeout=10)
-                except (OSError, subprocess.TimeoutExpired):  # taskkill did not start or did not end, or the launcher still runs
+                except (OSError, subprocess.TimeoutExpired):  # taskkill did not start or did not end, or the process still runs
                     proc.kill()
                     proc.wait()
             if proc.stdin:
@@ -292,10 +300,15 @@ class TestWindowsLauncher(unittest.TestCase):
         return code, self.printed()
 
     @staticmethod
-    def shown(code, output):
+    def shown(code, output, what="the launcher"):
         """For the message of an assertion: the log of the test run is all that a reader has."""
         how = "still ran and was ended by the test" if code is None else f"ended with exit code {code}"
-        return f"the launcher {how}; it printed:\n{output}"
+        return f"{what} {how}; it printed:\n{output}"
+
+
+@unittest.skipUnless(os.name == "nt", "debloat.bat is the launcher for Windows: cmd.exe runs it")
+class TestWindowsLauncher(InstalledCopy, unittest.TestCase):
+    """The launcher as run.ps1 and bridge.ps1 install it: bin, src and VERSION in one folder."""
 
     def nothing_is_asked_or_installed(self, stdin, **how):
         code, output = self.run_launcher("--version", env=self.without_python(), stdin=stdin, **how)
@@ -331,6 +344,24 @@ class TestWindowsLauncher(unittest.TestCase):
         shown = self.shown(code, output)
         self.assertEqual(code, 0, shown)
         self.assertIn(f"debloat_engine.py {VERSION}", output.splitlines(), shown)
+
+    def test_the_standard_output_of_the_launcher_is_that_of_the_engine(self):
+        # The lines of the launcher itself go to the error stream, which this start drops: a script that reads the
+        # output of the launcher gets what the engine printed and nothing else.
+        code, output = self.run_launcher("--version", env=self.with_python(), stdin=subprocess.DEVNULL, errors=subprocess.DEVNULL)
+        self.assertEqual((code, output), (0, f"debloat_engine.py {VERSION}\n"))
+
+    def test_without_the_version_file_the_launcher_says_to_unpack_the_zip_file_and_waits_for_no_key(self):
+        # So it is started from inside a ZIP file: without the folders around it. Without a console nobody reads a
+        # window, and a "pause" would wait without end.
+        (self.install / "VERSION").unlink()
+        for call in (True, False):
+            with self.subTest(call=call):
+                code, output = self.run_launcher(env=self.without_python(), stdin=subprocess.PIPE, call=call)
+                shown = self.shown(code, output)
+                self.assertEqual(code, 1, shown)
+                self.assertIn("[ERROR] VERSION file not found", output, shown)
+                self.assertIn(UNPACK_FIRST, output, shown)
 
     def test_no_arguments_and_no_console_gives_the_usage_error_of_the_engine_and_no_pause(self):
         code, output = self.run_launcher(env=self.with_python(), stdin=subprocess.PIPE)
@@ -393,10 +424,29 @@ class TestWindowsLauncher(unittest.TestCase):
         self.assertIn("[ERROR] Python 3.11 or newer could not be found or installed.", output, shown)
         self.assertEqual(code, 1, shown)
 
+    def test_at_a_console_without_the_version_file_the_launcher_waits_for_a_key_and_starts_no_program_of_the_current_folder(self):
+        self.a_new_process_gets_a_console()
+        (self.install / "VERSION").unlink()
+        # On this path the current folder of the launcher is still that of the user, here the folder of the test, and
+        # the launcher starts PowerShell by its bare name. cmd.exe looks for a program in the current folder first.
+        started = self.tmp / "a program of the current folder was started"
+        (self.tmp / "powershell.bat").write_bytes(f'@type nul > "{started}"\r\n'.encode("ascii"))
+
+        def waits_for_a_key(printed):  # "pause" prints its line in the language of the computer
+            return printed.partition("in the unpacked folder.")[2].strip()
+
+        code, output = self.run_launcher(env=self.without_python(), until=waits_for_a_key)
+        shown = self.shown(code, output)
+        self.assertIn(UNPACK_FIRST, output, shown)
+        self.assertTrue(waits_for_a_key(output), shown)
+        # Nobody presses a key: the launcher waits until the test ends it, so the window of a double click stays open.
+        self.assertIsNone(code, shown)
+        self.assertFalse(started.exists(), shown)
+
     def test_at_a_console_a_start_without_arguments_waits_for_a_key_after_the_engine(self):
         self.a_new_process_gets_a_console()
         # Not the engine itself: at a console it opens the menu and waits for a choice that nobody makes.
-        (self.launcher.parent.parent / "src" / "debloat_engine.py").write_text('print("the engine ran")\n', encoding="ascii")
+        (self.install / "src" / "debloat_engine.py").write_text('print("the engine ran")\n', encoding="ascii")
 
         def after_the_engine(printed):
             return printed.partition("Debloat engine finished.")[2].strip("=\r\n ")

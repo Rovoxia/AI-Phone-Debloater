@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import stat
 import sys
 import tempfile
@@ -39,6 +40,7 @@ EXITS_WITH_1 = b"#!/bin/sh\nexit 1\n"
 NO_PROGRAM = b"\x7fELF"  # the system cannot start it
 WAYS_OUT = "Install Android platform-tools, put adb on PATH, set AI_PHONE_DEBLOATER_ADB_PATH or pass --adb-path."
 NOT_FOUND = f"[ERR] adb not found. {WAYS_OUT}"
+SWITCHED_OFF = f" The download of adb is switched off ({FETCH_ENV} is not 1)."  # follows NOT_FOUND when the variable is set to another value
 
 
 def stand_in(path: Path, content: bytes = WORKS) -> str:
@@ -470,15 +472,51 @@ class TestDownload(SearchCase):
         for value in (None, "0", "", "2", "true", "yes", "11"):
             with self.subTest(value=value):
                 os.environ.pop(FETCH_ENV, None)
+                line = NOT_FOUND
                 if value is not None:
                     os.environ[FETCH_ENV] = value
-                self.assertEqual(self.engine(), NOT_FOUND)
+                    line += SWITCHED_OFF
+                self.assertEqual(self.engine(), line)
                 self.assertEqual(self.out, "")
                 events = self.start_bridge()  # without adb the bridge starts all the same
-                self.assertEqual(events[0], NOT_FOUND.removeprefix("[ERR] "))
+                self.assertEqual(events[0], line.removeprefix("[ERR] "))
                 self.assertEqual([event for event in events if event in ("bind", "serve")], ["bind", "serve"])
                 self.assertEqual(self.bridge(), str(self.tools / "platform-tools" / "adb"))
                 self.assertFalse(self.tools.exists())
+
+    def launchers(self):
+        """The folder of the launchers beside src/, as a clone and an installed copy have it."""
+        folder = self.tmp / "install" / "bin"
+        folder.mkdir(parents=True)
+        for name in ("debloat.sh", "debloat.bat"):
+            (folder / name).write_bytes(b"")
+        return folder
+
+    def test_line_names_the_launcher_which_downloads(self):
+        del os.environ[FETCH_ENV]  # the tool was started without its launcher, which sets the variable
+        self.assertEqual(self.engine(), NOT_FOUND)  # a copy of src/ alone has no launcher
+        folder = self.launchers()
+        for system, name in (("Linux", "debloat.sh"), ("Darwin", "debloat.sh"), ("Windows", "debloat.bat")):
+            with self.subTest(system=system):
+                platform.system.return_value = system
+                line = f"{NOT_FOUND} Or start the tool with its launcher ({folder / name}), which downloads adb from dl.google.com."
+                self.assertEqual(self.engine(), line)
+                self.assertEqual(self.start_bridge()[0], line.removeprefix("[ERR] "))
+        self.assertFalse(self.tools.exists())
+
+    def test_line_names_no_launcher_that_would_download_nothing_either(self):
+        self.launchers()
+        os.environ[FETCH_ENV] = "0"  # a launcher keeps a value that the user set
+        self.assertEqual(self.engine(), NOT_FOUND + SWITCHED_OFF)
+        # No download exists for these: no launcher helps, and no variable switches anything off.
+        for system, machine in (("FreeBSD", "x86_64"), ("Linux", "aarch64")):
+            platform.system.return_value, platform.machine.return_value = system, machine
+            for value in (None, "0"):
+                with self.subTest(system=system, value=value):
+                    os.environ.pop(FETCH_ENV, None)
+                    if value is not None:
+                        os.environ[FETCH_ENV] = value
+                    self.assertEqual(self.engine(), NOT_FOUND)
 
     def test_download_is_checked_and_used(self):
         self.assertEqual(self.engine(), str(self.bundled))
@@ -661,6 +699,38 @@ class TestDownload(SearchCase):
         self.assertTrue(line.isprintable())
         self.assertLess(len(line), 500)
         self.assertEqual(os.listdir(self.tools), [])
+
+    def test_certificate_that_this_python_cannot_verify(self):
+        # What urllib raises on a Mac whose Python of python.org has no certificates yet, and on every system behind a
+        # proxy that reads TLS. Only the first has the file that repairs it.
+        self.assertEqual(adb_tools.MAC_CERTIFICATES.format(3, 13), "/Applications/Python 3.13/Install Certificates.command")
+        place = str(self.tmp / "Python {}.{}" / "Install Certificates.command")
+        fix = Path(place.format(*sys.version_info[:2]))
+        refusal = urllib.error.URLError(ssl.SSLCertVerificationError(
+            1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1020)"))
+        failed = f"[ERR] adb not found, and the download of Android platform-tools failed: {refusal}. "
+        said = "This Python could not verify the certificate of dl.google.com. "
+        with patch("urllib.request.urlopen", side_effect=refusal), patch.object(adb_tools, "MAC_CERTIFICATES", place):
+            for there in (False, True):
+                if there:
+                    fix.parent.mkdir()
+                    fix.write_bytes(b"")
+                for system in ("Darwin", "Linux", "Windows"):
+                    with self.subTest(system=system, there=there):
+                        platform.system.return_value = system
+                        how = f'Run "{fix}" once, then start again. ' if there and system == "Darwin" else ""
+                        self.assertEqual(self.engine(), failed + said + how + WAYS_OUT)
+                        self.assertRegex(self.err.strip(), r"\A\[ERR\] " + self.FAILED + r"\Z")
+                        self.assertEqual(self.start_bridge()[1], (failed + said + how + WAYS_OUT).removeprefix("[ERR] "))
+            # Another failure of TLS is not a certificate that could not be verified.
+            other = urllib.error.URLError(ssl.SSLError(1, "[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1020)"))
+            urllib.request.urlopen.side_effect = other
+            platform.system.return_value = "Darwin"
+            self.assertEqual(self.engine(), f"[ERR] adb not found, and the download of Android platform-tools failed: {other}. {WAYS_OUT}")
+
+    def test_failed_download_on_a_python_without_the_ssl_module(self):
+        with patch.dict(sys.modules, {"ssl": None}):  # as on a Python that was built without OpenSSL
+            self.assertRegex(self.engine_served(b"no zip file"), r"\A\[ERR\] " + self.FAILED + r"\Z")
 
     def test_command_that_needs_no_adb_downloads_nothing(self):
         eng.SnapshotManager.return_value.list_backups.return_value = []

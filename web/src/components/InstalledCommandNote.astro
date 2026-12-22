@@ -1,0 +1,18 @@
+---
+// The sentence for a page that shows CLI commands. The commands on the site are written for a
+// clone. After the one-command install the launcher in ~/.ai-phone-debloater takes their place;
+// it hands every argument on to the engine. One text for every page, so the pages cannot differ.
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+---
+
+<p class={className}>
+  Commands that start with <code class="code">python cli/src/debloat_engine.py</code> are for a clone of the
+  repository. After the one-command install, write
+  <code class="code">bash ~/.ai-phone-debloater/bin/debloat.sh</code> (macOS, Linux) or
+  <code class="code">{'& "$HOME\\.ai-phone-debloater\\bin\\debloat.bat"'}</code> (PowerShell) in its place. The flags are
+  the same.
+</p>

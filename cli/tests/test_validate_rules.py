@@ -4,6 +4,8 @@ AI-Phone-Debloater — Tests for the rule validation script and the web dataset 
 
 import io
 import json
+import logging
+import re
 import sys
 import tempfile
 import unittest
@@ -251,6 +253,96 @@ class TestDatasetGenerator(unittest.TestCase):
                 rules, setup = generate_rules_dataset.load_rules()
         self.assertEqual(setup, {"xiaomi": ["Turn on USB debugging (Security settings)."]})
         self.assertEqual([rule["breaks"] for rule in rules], ["Notes stop syncing.", "", ""])
+
+    def test_the_documents_are_written_only_with_the_docs_switch(self):
+        left = ["README.md: the pattern Rules-(\\d+)%20Packages matches 0 times, not once"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(generate_rules_dataset, "DATASET_PATH", str(Path(tmp, "rules-dataset.json"))), \
+                patch.object(generate_rules_dataset, "write_docs", return_value=left) as write_docs, \
+                patch.object(logging.getLogger(), "handlers", []) as handlers, \
+                patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(generate_rules_dataset.main([]), 0)
+            write_docs.assert_not_called()
+            # A place that was left as it is fails the run, so that nobody takes the documents for written.
+            self.assertEqual(generate_rules_dataset.main(["--docs"]), 1)
+            # main() hands write_docs() every rule, once. The lengths are compared: two lists of rules would bury the failure message.
+            self.assertEqual([len(call.args[0]) for call in write_docs.call_args_list], [len(generate_rules_dataset.load_rules()[0])])
+            self.assertEqual(err.getvalue().splitlines()[0], left[0])
+            write_docs.return_value = []
+            self.assertEqual(generate_rules_dataset.main(["--docs"]), 0)
+            # A handler that main() puts on the root logger stays there and takes the logged warnings of the later tests off stderr.
+            self.assertEqual(handlers, [])
+
+
+COUNT_DOCS = ("README.md", "web/public/llms.txt", "web/public/llms-full.txt", "web/public/pricing.md")
+
+
+class TestDocsSwitch(unittest.TestCase):
+    """The generator's `--docs` on a copy of the documents that quote rule counts, with the checked-in rules."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for doc in COUNT_DOCS:
+            (self.root / doc).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / doc).write_bytes((TEST_DIR.parents[1] / doc).read_bytes())
+        self.rules, _setup = generate_rules_dataset.load_rules()
+
+    def documents(self):
+        return {doc: (self.root / doc).read_bytes() for doc in COUNT_DOCS}
+
+    def changed(self, since):
+        """The documents of the copy whose bytes differ from `since`. Their names, not their texts: unittest takes
+        minutes to work out how two long texts differ."""
+        return [doc for doc, text in self.documents().items() if text != since[doc]]
+
+    def write(self, rules):
+        """(the places left as they are, the output) of a write of the counts of `rules` into the copy."""
+        with patch("sys.stdout", io.StringIO()) as out:
+            return generate_rules_dataset.write_docs(rules, self.root), out.getvalue()
+
+    def test_a_wrong_count_is_rewritten_and_a_right_document_stays_as_it_is(self):
+        right = self.documents()
+        self.assertEqual(self.write(self.rules), ([], ""), "The documents do not hold the counts as the generator writes them. "
+                                                           "Run `python cli/generate_rules_dataset.py --docs`.")
+        self.assertEqual(self.changed(right), [])
+        # Twice the rules: every place that states a count of rules now has to state twice that count.
+        self.assertEqual(self.write(self.rules * 2), ([], "".join(f"Wrote the rule counts to {doc}\n" for doc in COUNT_DOCS)))
+        tables, doubled = generate_rules_dataset, self.documents()
+        places = [("README.md", tables.BADGE.pattern, None), *((doc, pattern, 0 if tier_first else 1) for doc, pattern, tier_first in tables.TIER_COUNTS),
+                  *((doc, pattern, None) for doc, pattern, _counted in tables.SUMS), *((doc, pattern, 0) for doc, pattern in tables.FILE_ROWS)]
+        for doc, pattern, name in places:  # name: the group that holds the tier or the rule file, which stays as it is
+            stated, written = ([match.groups() for match in re.finditer(pattern, texts[doc].decode("utf-8"), re.MULTILINE)] for texts in (right, doubled))
+            twice = [tuple(text if group == name else re.sub(r"\d+", lambda count: str(2 * int(count.group())), text) for group, text in enumerate(found))
+                     for found in stated]
+            self.assertEqual(written, twice, f"{doc}: the place of the pattern {pattern} does not state twice each count")
+        # One rule file less: the rows of the files are left, the number of rule files is written.
+        files = sorted({rule["sourceFile"] for rule in self.rules})[1:]
+        self.write([rule for rule in self.rules if rule["sourceFile"] in files])
+        for doc, pattern in tables.FILE_TOTALS:
+            self.assertEqual(re.findall(pattern, (self.root / doc).read_text(encoding="utf-8")), [str(len(files))])
+        self.write(self.rules)
+        self.assertEqual(self.changed(right), [])
+
+    def test_a_place_that_does_not_state_each_count_once_is_left_as_it_is(self):
+        # A number written into a second badge, or into the row of another file, would be a wrong number in the document.
+        readme, reference = self.root / "README.md", self.root / "web/public/llms-full.txt"
+        row = generate_rules_dataset.FILE_ROWS[1][1]
+        files = sorted({rule["sourceFile"] for rule in self.rules})
+        with open(readme, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("Rules-1%20Packages\n")
+        badges = generate_rules_dataset.BADGE.findall(readme.read_text(encoding="utf-8"))
+        rows = [line for line in reference.read_text(encoding="utf-8").splitlines(keepends=True) if "`motorola.json`" not in line]
+        reference.write_text("".join(rows), encoding="utf-8", newline="\n")
+        left, _out = self.write(self.rules * 2)
+        found = ", ".join(name for name in files if name != "motorola.json")
+        self.assertEqual(left, [f"README.md: the pattern {generate_rules_dataset.BADGE.pattern} matches 2 times, not once",
+                                f"web/public/llms-full.txt: the pattern {row} matches for {found}, not once for each of {', '.join(files)}"])
+        written = readme.read_text(encoding="utf-8")
+        self.assertEqual(generate_rules_dataset.BADGE.findall(written), badges)
+        self.assertIn(f"**Total:** {2 * len(self.rules)} unique packages", written)  # the other places of the document are written
+        self.assertEqual([line for line in reference.read_text(encoding="utf-8").splitlines(keepends=True) if re.match(row, line)],
+                         [line for line in rows if re.match(row, line)])
 
 
 if __name__ == "__main__":

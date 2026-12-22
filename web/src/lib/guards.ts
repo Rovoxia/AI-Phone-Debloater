@@ -1,11 +1,14 @@
 /**
  * The rules of cli/src/safety.py that the WebUSB client (./webadb.ts) applies itself: how the phone
  * is asked which apps are in use and how its answer is read, whether a pm command worked, and when
- * a run must end early. The command-line tool and the bridge apply the Python original.
+ * a run must end early. The command-line tool and the bridge apply the Python original. The two
+ * rules at the end of the file have no original there: what a package name is, and whether a
+ * snapshot is of the open phone.
  *
- * web/tests/guards.test.ts runs this file in Node as it is, on the cases of
- * cli/tests/safety_cases.json, which the Python side answers too. So this file imports nothing and
- * holds only TypeScript that Node can strip: no enum, no namespace, no parameter property.
+ * web/tests/guards.test.ts runs this file in Node as it is: the rules of safety.py on the cases of
+ * cli/tests/safety_cases.json, which the Python side answers too, and the two others on cases of
+ * its own. So this file imports nothing and holds only TypeScript that Node can strip: no enum, no
+ * namespace, no parameter property.
  */
 
 // The apps a phone cannot be used without, asked from the phone in one shell call, so a launcher or
@@ -87,3 +90,47 @@ export function stopReason(output: string, reachable: boolean): string {
 // Neither client takes an empty package list for an answer: see WebAdbClient.listPackages(). The
 // sentence is here because both show it: the WebUSB client and the bridge's (./bridge-client.ts).
 export const NO_PACKAGES = 'The phone did not list its packages. If it was just restarted, wait until it has started.';
+
+/**
+ * Whether `name` may go into a shell command as a package name: text of letters, digits, dots and
+ * underscores, which is the bridge's rule (PACKAGE_RE in cli/src/bridge_server.py). The WebUSB
+ * client puts a name into its commands as it is, so it sends nothing for a value that fails here.
+ * A value that is no text fails: a bare RegExp test would take it as its text.
+ */
+export function isPackageName(name: unknown): name is string {
+  return typeof name === 'string' && /^[a-zA-Z0-9._]+$/.test(name);
+}
+
+/** What ownSnapshot() compares. A snapshot and the open phone both have these. */
+export interface PhoneId {
+  /** adb's name for the phone: a USB serial number, a network address or an emulator name. */
+  serial: string;
+  model: string;
+  /** The phone's own serial number as the bridge read it. Absent or '' when it read none. */
+  hardwareSerial?: string;
+}
+
+/**
+ * Whether a snapshot is of the open phone (`own`), and the two serials that decided it: `theirs`
+ * is the snapshot's and `mine` the open phone's. The question before a Restore shows them when the
+ * snapshot is not the phone's own.
+ * When both have a hardware serial, those must be equal, and the models too: a phone keeps its
+ * hardware serial on a cable and over Wi-Fi, where adb's serial is an address that the next phone
+ * can get, and phones of two models can report one serial number.
+ * In every other case adb's serials decide alone, as they did before the bridge read a hardware
+ * serial. A snapshot of an older version has none, nor has one taken over WebUSB or a phone that
+ * names no serial number. An emulator (`emulator`: the bridge lists the open phone as one) has
+ * one that other emulators of its image can share, so there it does not count.
+ * The command-line tool has a rule of its own for its snapshot files: _own_snapshot() in
+ * cli/src/debloat_engine.py.
+ */
+export function ownSnapshot(
+  snapshot: PhoneId,
+  open: PhoneId,
+  emulator: boolean
+): { own: boolean; theirs: string; mine: string } {
+  const theirs = snapshot.hardwareSerial;
+  const mine = open.hardwareSerial;
+  if (theirs && mine && !emulator) return { own: theirs === mine && snapshot.model === open.model, theirs, mine };
+  return { own: snapshot.serial === open.serial, theirs: snapshot.serial, mine: open.serial };
+}

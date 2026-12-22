@@ -14,14 +14,16 @@ Endpoints (API level 2; every route also answers under /api/...):
     GET  /packages?serial=X[&view=disabled|installed|system]
                                                   package names of user 0; "view" in the answer names
                                                   the list ("all" without a view or for an unknown one)
-    GET  /device?serial=X
+    GET  /device?serial=X                         maker, model, Android release, SDK level and, when the
+                                                  phone names its serial number, "hardwareSerial"
     GET  /mdns                                    is adb's mDNS discovery up, and what it sees
     POST /execute       {serial, mode, action, packages}
     POST /restore       {serial, packages}
     POST /reconnect     {}                        adb reconnect offline
     POST /pair/code     {host, port, code}        Wi-Fi pairing by six-digit code, then connect
     POST /connect       {host, port}              adb connect, confirmed through the device list
-    POST /pair/qr       {}                        start Wi-Fi QR pairing, returns the QR matrix
+    POST /pair/qr       {}                        start Wi-Fi QR pairing, returns the QR matrix; refused
+                                                  (pair_failed) when adb's mDNS discovery does not run
     GET  /pair/status
     POST /pair/cancel   {}
 
@@ -44,7 +46,15 @@ The statuses:
                        or one of the guards below
     not_attempted      the run stopped before this package
 "stopped" is in the answer only when a run ended early. It is one sentence for the user: the phone is
-no longer reachable, or it refuses to uninstall system apps.
+no longer reachable, it refuses to uninstall system apps, or the bridge was stopped. Once the bridge
+has seen a stop (Ctrl+C, SIGTERM), a run starts no further package, and the bridge waits at most 35
+seconds for the run to send its answer. A package whose command was in hand at the stop and reported
+no success is "failed", and its "output" says that the bridge was stopped during it and that it may or
+may not have been changed. Ctrl+C in the bridge's terminal ends the adb command in hand too: after a
+command that a signal ended, the bridge waits up to one second until it has seen the stop. A stop that
+ends no adb command (a SIGTERM for the bridge alone, a Ctrl+C between two adb commands) can be seen up
+to half a second late, and a package that a run starts in that time is carried out and gets a result
+of its own.
 Before a disable or an uninstall, mode "apply" asks the phone:
     disable, uninstall   which apps are its home screen, keyboard, phone app and SMS app now: they
                          are skipped
@@ -59,8 +69,9 @@ apps are in use, nothing changed: " (502 adb_failed). No answer about the SDK le
 dry run stays offline: it asks no question, so apply may still skip a package that a dry run planned.
 Apply then writes a snapshot of the packages' state (see BACKUPS_DIR). When that fails, or a package
 list comes back cut short, nothing is changed and the answer is 500 with one of the adb codes
-("snapshot failed, nothing changed: ..."). An enable writes none, and the snapshot of an uninstall that the
-phone refused at its first package is removed again.
+("snapshot failed, nothing changed: ..."). An enable writes none, and the snapshot of a run that changed
+nothing is removed again: the phone refused the uninstall at its first package, or the bridge was stopped
+before the first package.
 
 Every error answer is {"success": false, "error": <text>, "code": <code>} with one of:
     forbidden_host 403, origin_not_allowed 403, unsupported_media_type 415, token_required 401,
@@ -174,8 +185,9 @@ _LOOPBACK = r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?"
 HOST_RE = re.compile(_LOOPBACK, re.IGNORECASE)
 ALLOWED_ORIGINS: set[str] = {"https://debloater.rovoxia.com"}
 
-# Per-session token, on top of the Origin check: a local process or page that is not
-# the web app this bridge was started for cannot drive the phone. start_bridge
+# Per-session token, on top of the Origin check: a page that is not the web app this
+# bridge was started for, and a local process that does not hold the token, cannot
+# drive the phone. start_bridge
 # replaces this import-time value, so a handler is never left without a token.
 TOKEN_ENV = "AIPD_BRIDGE_TOKEN"
 TOKEN_HEADER = "X-Bridge-Token"
@@ -186,6 +198,9 @@ MAX_BODY_BYTES = 1024 * 1024
 
 # Serialises device mutations (snapshot + pm calls) across request threads.
 _APPLY_LOCK = threading.Lock()
+# How long a stop of the bridge waits for the run that holds the lock. The run ends after the package it is at, and
+# run_adb gives that package's command 30 seconds: the wait is longer, so that the run can still send its answer.
+APPLY_STOP_WAIT = 35.0
 
 # The one Wi-Fi QR pairing session. "manager" is set only while its thread waits for the phone.
 PAIR_TIMEOUT = 120.0  # seconds to scan the code, as in the CLI's --qr-pair
@@ -219,7 +234,7 @@ CONNECT_TIMEOUT = 35.0          # adb waits out the OS connect timeout, then 10 
 CONNECT_CONFIRM_WAIT = 6.0      # after adb connect: how long the serial may take to reach "device"
 CONNECT_CONFIRM_INTERVAL = 0.5
 
-# Set at shutdown, so a held request answers and ends instead of sleeping on.
+# Set at shutdown, so a held request answers and ends instead of sleeping on, and a run starts no further package.
 _STOP = threading.Event()
 # Clear only while start_bridge's background `adb start-server` runs. Two adb commands that
 # both find no server each try to start one, and the one that loses fails; requests that
@@ -393,6 +408,14 @@ def run_adb(args: list[str], adb_path: str, serial: str | None = None,
         raise AdbNotFoundError(f"command failed: {_command_text(cmd, args)}: {exc}") from exc
     except ValueError as exc:  # a NUL byte in an argument, for one
         raise AdbError(f"command could not be run: {exc}") from None
+    if proc.returncode < 0 or proc.returncode in (0xC000013A, 130, 143):
+        # A signal ended the command (on Windows, where this was not run: the exit code after Ctrl+C). Ctrl+C in the
+        # bridge's terminal ends the adb command in hand at once, and the stop flag can follow up to half a second
+        # later: only the main thread sets it, and it can sleep to the end of its poll in serve_forever first. With this
+        # wait no caller goes on before it can see the flag. Without a stop, such a command costs the whole second.
+        # 130 and 143: a program around adb (a script with a trap, a sandbox) that reports the end by SIGINT or SIGTERM
+        # as an exit code, 128 plus the number of the signal, as a shell does.
+        _STOP.wait(1.0)
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
@@ -593,6 +616,20 @@ def adb_device_props(adb_path: str, serial: str) -> dict[str, str]:
     return {field: getprop(adb_path, serial, key) for field, key in keys.items()}
 
 
+def hardware_serial(adb_path: str, serial: str) -> str:
+    """The phone's own serial number, "" when it names none.
+
+    By it a phone is known on a cable and over Wi-Fi alike, where `serial` is an address. The CLI reads these
+    properties in this order (connection/device_identity.py): the first that names a serial is the one that
+    the snapshots of both hold and that GET /device answers.
+    """
+    for key in ("ro.serialno", "ro.boot.serialno", "persist.adb.wifi.guid"):
+        hardware = getprop(adb_path, serial, key)
+        if hardware and hardware.lower() != "unknown":
+            return hardware
+    return ""
+
+
 def device_reachable(adb_path: str, serial: str) -> tuple[bool, str]:
     """(True, "device") while the device is attached and authorized; else (False, why).
 
@@ -607,28 +644,46 @@ def device_reachable(adb_path: str, serial: str) -> tuple[bool, str]:
     return state == "device", state or "not attached"
 
 
+BRIDGE_STOPPED = "The bridge was stopped."
+
+
 def run_batch(packages: list[str], command: str, adb_path: str, serial: str,
               label: str) -> tuple[list[dict[str, str]], str | None]:
     """Run `<command> --user 0 <pkg>` on the phone for each package. Returns the results and, when the batch ended early, why.
 
     A failure ends the batch when going on cannot work: the phone is gone, or it refuses to uninstall
-    system apps. The packages after that point are reported as "not_attempted". Their output says so
+    system apps. A stop of the bridge ends it as well: once the stop flag is set, no package is started.
+    The packages after that point are reported as "not_attempted". Their output says so
     too: a page from before that status prints the output of such a result, or "ok" when it is empty.
     """
-    def logged(pkg: str) -> tuple[bool, str, None]:
-        """One package, logged as soon as it is done. An adb error is the failure of this package, not of the request."""
+    results: list[dict[str, str]] = []
+
+    def logged(pkg: str) -> tuple[bool, str, str | None]:
+        """One package, filed and logged as soon as it is done. An adb error is the failure of this package, not of the request."""
+        if _STOP.is_set():  # not started, so not filed: it is one of the packages that were not attempted
+            return False, "", BRIDGE_STOPPED
         try:
             rc, out, err = run_adb(["shell", f"{command} --user 0 {pkg}"], adb_path, serial=serial)
             ok = pm_succeeded(rc, out, err, pkg)
             output = (out or err or "").strip() if ok else failure_text(rc, out, err)
         except RuntimeError as exc:
             ok, output = False, str(exc)
+        stop = None
+        if not ok and _STOP.is_set():
+            # Ctrl+C in a terminal ends the adb command in hand together with the bridge. What that command reports
+            # is then no answer of the phone, which may have carried the command out all the same.
+            output, stop = f"The bridge was stopped during this package ({output}). It may or may not have been changed.", BRIDGE_STOPPED
+        results.append({"package": pkg, "status": "success" if ok else "failed", "output": output})
         _log(f"{label} {'ok' if ok else 'failed'}: {pkg}{'' if ok else ': ' + output}")
-        return ok, output, None
+        return ok, output, stop
 
-    outcomes, rest, stopped = run_each(packages, logged, lambda: device_reachable(adb_path, serial))
-    results = [{"package": pkg, "status": "success" if ok else "failed", "output": output} for pkg, ok, output in outcomes]
-    results += [{"package": pkg, "status": "not_attempted", "output": "Not attempted: the run stopped."} for pkg in rest]
+    def reachable() -> tuple[bool, str]:
+        answer = device_reachable(adb_path, serial)
+        # Ctrl+C ends this question too, and its answer then reads as a lost phone. The stop wins: the next step names it.
+        return (True, "") if _STOP.is_set() else answer
+
+    _outcomes, _rest, stopped = run_each(packages, logged, reachable)
+    results += [{"package": pkg, "status": "not_attempted", "output": "Not attempted: the run stopped."} for pkg in packages[len(results):]]
     if stopped:
         _log(f"{label} stopped: {stopped}")
     return results, stopped
@@ -652,14 +707,10 @@ def take_snapshot(model: str, adb_path: str, serial: str, targeted_pkgs: list[st
         if name in pm_list(adb_path, serial, *(("-e",) if name in user0_set else ()), name=name):
             raise AdbError(f"pm list packages failed: the phone's list came back without {name}")
     device = {"serial": serial, "model": model}
-    # The phone's own serial number, when it names one: by it the CLI's --restore knows the phone on a cable and over
-    # Wi-Fi alike, where `serial` is an address. The CLI reads these properties in this order (connection/device_identity.py):
-    # the first that names a serial is the one that both write.
-    for key in ("ro.serialno", "ro.boot.serialno", "persist.adb.wifi.guid"):
-        hardware = getprop(adb_path, serial, key)
-        if hardware and hardware.lower() != "unknown":
-            device["hardware_serial"] = hardware
-            break
+    # By the phone's own serial number, when it names one, the CLI's --restore knows whose snapshot this is.
+    hardware = hardware_serial(adb_path, serial)
+    if hardware:
+        device["hardware_serial"] = hardware
     # Without rule data and without a user: the bridge has no rules, and it changes user 0 only.
     return write_snapshot(BACKUPS_DIR, device, action, targeted_pkgs, user0_set, enabled_set)
 
@@ -987,6 +1038,10 @@ def _pair_worker(manager: Any, session: Any) -> None:
 
 class BridgeHandler(BaseHTTPRequestHandler):
     server_version = "AI-Phone-DebloaterBridge/1.0"
+    # Seconds for one read or write of a connection. http.server drops a client that connects and then sends nothing,
+    # or announces a body and never sends it: without a limit each such connection holds a thread for good. It is no
+    # limit for a request: a held /devices request and a long run neither read nor write while they work.
+    timeout = 30
 
     _origin: str | None = None  # validated Origin of the current request, set by _gate
 
@@ -1164,7 +1219,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
             wait_for_adb()
             try:
                 props = adb_device_props(adb_path, serial)
-                self._send_json(200, {"serial": serial, **props})
+                hardware = hardware_serial(adb_path, serial)
+                self._send_json(200, {"serial": serial, **props, **({"hardwareSerial": hardware} if hardware else {})})
             except RuntimeError as exc:
                 self._send_failure(exc)
         elif path in ("/mdns", "/api/mdns"):
@@ -1421,10 +1477,12 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 return
 
         done, stopped = run_batch(actionable, command, adb_path, serial, action)
-        if snap and stopped == UNINSTALL_REFUSED and all(result["status"] == "not_attempted" for result in done[1:]):
-            # The phone said no to the first package, so nothing was changed. Left in place, this snapshot
-            # would be the newest one and undo nothing. Not after a lost phone, and not when a package
-            # before the refusal failed: without an answer it may have changed. The CLI has the same rule.
+        untried = [result["status"] == "not_attempted" for result in done]
+        if snap and (all(untried) or stopped == UNINSTALL_REFUSED and all(untried[1:])):
+            # The bridge was stopped before the first package, or the phone said no to it, so nothing was changed.
+            # Left in place, this snapshot would be the newest one and undo nothing. Not after a lost phone, and
+            # not when a package before the refusal failed: without an answer it may have changed. The CLI has
+            # the same rule for the refusal.
             try:
                 snap.unlink()
                 _log(f"snapshot removed, nothing was changed: {snap}")
@@ -1462,15 +1520,23 @@ class BridgeHandler(BaseHTTPRequestHandler):
         """
         with _PAIR_LOCK:
             busy = _PAIR["manager"] is not None
+        error = ""
+        status, code = 502, "pair_failed"  # unless adb itself is the reason
         if not busy:
             # The session's thread runs adb at once. Waiting happens outside _PAIR_LOCK, so
             # that /pair/status and /pair/cancel still answer; a refused start does not wait.
             wait_for_adb()
+            # The phone that scans the code announces itself over adb's mDNS discovery: without it the wait
+            # for the scan could only run out. Asked here, outside _PAIR_LOCK, because adb can take seconds.
+            try:
+                if not adb_mdns_available(discover_adb()):
+                    error = "adb reports no running mDNS service, so the QR code cannot work. Pair with the six-digit code instead."
+            except RuntimeError as exc:
+                error = str(exc)
+                status, code = failure_code(exc)
         with _PAIR_LOCK:
             running = _PAIR["manager"] is not None
-            error = ""
-            code = "pair_failed"  # unless adb itself is the reason
-            if not running:
+            if not running and not error:
                 try:
                     from connection.qr_generator import generate_qr_matrix
 
@@ -1488,7 +1554,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self._send_error(409, "busy", "a pairing session is already running; cancel it first")
         elif error:
             _log(f"QR pairing could not start: {error}")
-            self._send_error(502, code, f"QR pairing could not start: {error}")
+            self._send_error(status, code, f"QR pairing could not start: {error}")
         else:
             _log("QR pairing started: waiting for the phone to scan the code")
             self._send_json(200, {"success": True, "state": "waiting", "id": session.session_id,
@@ -1557,9 +1623,12 @@ def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list
     stop_event = threading.Event()
 
     def handle_signal(sig_num: int, _frame: Any) -> None:
+        # Python calls this in the main thread, which can sleep to the end of its poll in serve_forever first, so the
+        # flag can be set up to half a second after the signal. run_adb waits for it after a command that a signal
+        # ended. A stop that ends no adb command is seen that late, and a run can start packages until then.
         if not stop_event.is_set():
             stop_event.set()
-            _STOP.set()  # held /devices requests answer now; their threads are daemons anyway
+            _STOP.set()  # held /devices requests answer now, and a run starts no further package
             _log(f"Received signal {sig_num}, shutting down bridge server...")
             threading.Thread(target=httpd.shutdown, daemon=True).start()
 
@@ -1577,7 +1646,13 @@ def start_bridge(port: int = DEFAULT_PORT, allow_origins: tuple[str, ...] | list
         _log("KeyboardInterrupt received, stopping...")
     finally:
         _STOP.set()
+        # First, so that no new request arrives. A run that holds the lock then gets the time to end and to send its
+        # answer, which goes out on the connection of its request. When the time is up, the run ends with the process.
         httpd.server_close()
+        if _APPLY_LOCK.locked():
+            _log(f"Waiting for the run in progress to end: it starts no further package (at most {APPLY_STOP_WAIT:g} seconds)...")
+        if _APPLY_LOCK.acquire(timeout=APPLY_STOP_WAIT):
+            _APPLY_LOCK.release()
         _log("bridge server stopped")
 
 

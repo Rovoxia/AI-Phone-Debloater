@@ -14,7 +14,9 @@ if sys.version_info < (3, 11):  # noqa: UP036 - runtime guard for users on older
     sys.exit(f"[ERR] AI-Phone-Debloater needs Python 3.11 or newer (found {sys.version.split()[0]}).")
 
 import argparse
+import contextlib
 import csv
+import errno
 import io
 import itertools
 import json
@@ -49,21 +51,29 @@ if str(SCRIPT_DIR) not in sys.path:
 try:
     # This ConnectionError is the connection layer's base exception; it shadows the builtin in this module.
     from connection import (
+        CONNECT_ADDRESS_PROMPT,
+        PAIRING_ADDRESS_PROMPT,
+        PAIRING_CODE_PROMPT,
         ConnectionError,
         ConnectionManager,
         ConnectionUI,
         TransportType,
         no_permissions_hint,
         stdin_is_terminal,
+        wsl_hint,
     )
 except ImportError:
     from .connection import (
+        CONNECT_ADDRESS_PROMPT,
+        PAIRING_ADDRESS_PROMPT,
+        PAIRING_CODE_PROMPT,
         ConnectionError,
         ConnectionManager,
         ConnectionUI,
         TransportType,
         no_permissions_hint,
         stdin_is_terminal,
+        wsl_hint,
     )
 
 try:
@@ -206,14 +216,41 @@ def cyan(text: str): return _c(text, Color.CYAN)
 def bold(text: str): return _c(text, Color.BOLD)
 def dim(text: str): return _c(text, Color.DIM)
 
+def to_null(stream):
+    """Put the null device in the place of what `stream` writes to. Python still holds lines for the stream, and writes them
+    when the interpreter ends: a failure there would make the exit code 120, whatever the run did."""
+    try:
+        with open(os.devnull, "wb") as null: os.dup2(null.fileno(), stream.fileno())
+    except (OSError, ValueError):
+        pass  # a stream without a file descriptor: nothing can take its place, and its next write fails in the same way
+
+@contextlib.contextmanager
+def dropped_if_unread(stream):
+    """For a write to `stream`, or to sys.stdout when it is None: print() takes that one for a stream that the run was
+    started without (`2>&-`). When nobody reads the stream any more (`| head`, a pager that was quit), the write is dropped,
+    and so is all that is written to the stream afterwards. Any other failure of the write gets out."""
+    try:
+        yield
+    except OSError as exc:
+        # Windows reports a pipe that nobody reads as EINVAL. Python's own subprocess module takes the two for the same thing.
+        if not isinstance(exc, BrokenPipeError) and exc.errno != errno.EINVAL: raise
+        to_null(stream or sys.stdout)  # where that cannot be done, the next write fails in the same way and is dropped in the same way
+
 class Logger:
     def __init__(self, quiet=False, verbose=False):
         self.quiet = quiet
         self.verbose = verbose
+        self.outlives_reader = False  # True from the first change of the phone on (DebloatEngine._run_each)
+    def _print(self, text, stream=None, flush=False):
+        # Before a run changes the phone, a line that cannot be written ends the run, as any error does: the plan was not
+        # read. Once the run changes the phone, it goes on to its end when the reader of its output has left. A run that
+        # ended there would leave some packages changed and the others not.
+        with dropped_if_unread(stream) if self.outlives_reader else contextlib.nullcontext():
+            print(text, file=stream, flush=flush)
     def info(self, msg):
-        if not self.quiet: print(msg)
+        if not self.quiet: self._print(msg)
     def ok(self, msg):
-        if not self.quiet: print(f"  {green('[OK]')} {msg}")
+        if not self.quiet: self._print(f"  {green('[OK]')} {msg}")
     @staticmethod
     def _plain(msg):
         # A warning, an error and a debug line often hold what a phone, adb or a file said. A character that is not printable
@@ -224,15 +261,17 @@ class Logger:
         # Under --quiet it goes to stderr, like an error: a warning says that the run does less than was asked, or something else.
         # Written at once: Python keeps the lines for a stdout that is no terminal, and the warning that announces the download
         # of the platform-tools came when the download was over.
-        print(f"  {yellow('[WARN]')} {self._plain(msg)}", file=sys.stderr if self.quiet else sys.stdout, flush=True)
+        self._print(f"  {yellow('[WARN]')} {self._plain(msg)}", sys.stderr if self.quiet else sys.stdout, flush=True)
     def error(self, msg):
-        print(f"  {red('[ERR]')} {self._plain(msg)}", file=sys.stderr)
+        # Written at once. Stderr does that anyway. A run that was started without one (`2>&-`) gets the line in stdout: kept
+        # there until the interpreter ends, it could fail only then, and that makes the exit code 120.
+        self._print(f"  {red('[ERR]')} {self._plain(msg)}", sys.stderr, flush=True)
     def verbose_log(self, msg):
-        if self.verbose and not self.quiet: print(f"  {dim('[DBG]')} {self._plain(msg)}")
+        if self.verbose and not self.quiet: self._print(f"  {dim('[DBG]')} {self._plain(msg)}")
     def header(self, msg):
-        if not self.quiet: print(f"\n{blue(bold(msg))}\n  " + "-" * (len(msg) + 2))
+        if not self.quiet: self._print(f"\n{blue(bold(msg))}\n  " + "-" * (len(msg) + 2))
     def section(self, msg):
-        if not self.quiet: print(f"\n{cyan(bold(msg))}")
+        if not self.quiet: self._print(f"\n{cyan(bold(msg))}")
 
 class Progress:
     def __init__(self, logger, label="working"):
@@ -242,7 +281,8 @@ class Progress:
         self._thread = None
         self._chars = ["|", "/", "-", "\\"] if sys.platform == "win32" else ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     def __enter__(self):
-        if not self.logger.quiet and sys.stdout.isatty():
+        # Not under --verbose: its debug lines are written while the spinner turns, and each would begin on the spinner's line.
+        if not (self.logger.quiet or self.logger.verbose) and sys.stdout.isatty():
             self._stop.clear()
             self._thread = threading.Thread(target=self._spin, daemon=True)
             self._thread.start()
@@ -370,14 +410,31 @@ def write_run_report(path, exit_code, engine, error):
             "user": (report or {}).get("user", engine.adb.user) if engine else None, "report": report}
     Path(path).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
-def undo_flags(report) -> str:
-    """The flags that undo the change a run just made: its snapshot when it wrote one, else the packages it changed,
-    by name. A bare --restore would take the newest snapshot of an earlier run. Flags only, because the command
-    in front of them differs: a checkout, an installed copy and the launchers each start the tool another way.
-    The snapshot is named by its file name, which --restore finds in the backups folder: its path would need
-    quotes wherever a folder name holds a space."""
-    if report["snapshot"]: return f"--restore {Path(report['snapshot']).name}"
-    return "--restore " + " ".join(f"--package {entry['package']}" for entry in report["executed"])
+def first_five(names) -> str:
+    """At most five of the names, then how many more there are: a run can name every package of a phone, and five say enough."""
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+def undo_hint(report, user, last=None, unanswered=()) -> str:
+    """The sentence that says how to undo the change a run just made. It names the flags for it: the snapshot of the run
+    when it wrote one, else the packages it changed or may have changed, by name. A bare --restore would take the newest
+    snapshot of an earlier run. Flags only, because the command in front of them differs: a checkout, an installed copy
+    and the launchers each start the tool another way. The snapshot is named by its file name, which --restore finds in
+    the backups folder: its path would need quotes wherever a folder name holds a space. `user` is the Android user of
+    the run. A snapshot holds it. A restore by name acts on user 0 unless --user names another, so --user follows the
+    names of a run on another user. `last` is the package that the batch tried last, and `unanswered` holds the packages
+    of the batch whose command got no answer in time."""
+    names = [entry["package"] for entry in report["executed"]]
+    # A package whose command got no answer in time may have been changed all the same: the phone can still carry the
+    # command out. So may the package at which the batch stopped (the phone was gone, Ctrl+C). That one is named
+    # whatever came back for it, also a refusal of the phone just before the stop: the tool does not tell that from an
+    # answer that was lost. It is the package tried last, not the last failed one: after a Ctrl+C at the line of a
+    # package that worked, the last failed one is a package of earlier in the batch or a name that is not installed,
+    # and a restore would bring back what the run left alone.
+    if report["stopped"] not in (None, UNINSTALL_REFUSED) and last is not None: unanswered = [*unanswered, last]
+    names += [name for name in dict.fromkeys(unanswered) if name not in names]
+    flags = Path(report["snapshot"]).name if report["snapshot"] else (
+        " ".join(f"--package {name}" for name in names) + (f" --user {user}" if user else ""))
+    return f"To undo the change, run the tool with: --restore {flags}"
 
 def tier_group(tier) -> int:
     """Index into TIER_GROUPS."""
@@ -453,7 +510,9 @@ class Adb:
             return ""
         return out.strip() if rc == 0 else ""
 
-    def pm_list_packages(self, user=None, disabled=False, enabled=False, uninstalled=False, system=False, filter_text=None):
+    def pm_list_packages(self, user=None, disabled=False, enabled=False, uninstalled=False, system=False, filter_text=None, needed=False):
+        """The package names of one list. AdbError when the phone gave no list; with `needed`, also when the list is empty:
+        for a list that every phone has packages in."""
         args = ["pm", "list", "packages"]
         if disabled: args.append("-d")
         if enabled: args.append("-e")
@@ -461,7 +520,7 @@ class Adb:
         if system: args.append("-s")
         if user is not None: args += ["--user", str(int(user))]
         if filter_text: args.append(validate_package(filter_text))
-        pkgs, failed = listed_packages(*self.shell(args), is_valid_package)
+        pkgs, failed = listed_packages(*self.shell(args), is_valid_package, needed, user)
         if failed: raise AdbError(failed)
         return pkgs
 
@@ -494,7 +553,9 @@ class RuleSet:
         self.critical_entries = {}  # package -> its entry in the protected file: the name and category of a scan row
         self.safe = {}
         self.categories = set()  # of every rule file, also those another brand's phone would load
+        self.setup = []  # the steps on the phone that the brand of this phone asks for before adb can change apps
         self.loaded_files = []
+        self.brand_files = 0  # how many of them are files of a brand: with none, the phone has the universal rules only
 
     def _load_json(self, path: Path):
         if not path.is_file(): return None
@@ -549,7 +610,21 @@ class RuleSet:
         haystack = f"{path.stem} {data.get('manufacturer', '')} {data.get('name', '')}".lower()
         return re.search(rf"\b{re.escape(mfr)}\b", haystack) is not None
 
-    def load(self, rules_dir=None, manufacturer=None):
+    @classmethod
+    def _brand_words(cls, oem_files):
+        """The words that load a brand file, for the user who typed one that loads none: the brands that the files name in
+        "applies_to" or in "manufacturer", and the other names of those brands. A word of a file name (oneui, miui) loads
+        a file too, but is no brand. Each word is tried, so none is offered that loads nothing."""
+        named = set(MANUFACTURER_ALIASES)
+        for _rf, data in oem_files:
+            applies_to = data.get("applies_to")
+            named.update(word for word in (applies_to if isinstance(applies_to, list) else ()) if isinstance(word, str))
+            named.update(re.findall(r"\w+", str(data.get("manufacturer", "")).lower()))
+        return sorted(word for word in named if any(cls._matches_manufacturer(rf, data, word) for rf, data in oem_files))
+
+    def load(self, rules_dir=None, manufacturer=None, typed=False):
+        """`manufacturer`: None loads every file, a name the files of that brand, "" the file of no brand.
+        `typed`: the user named the manufacturer (--manufacturer), the phone did not report it."""
         # Reset so a second load (reconnect / other device) does not mix rule sets.
         self.__init__(self.logger)
         rules_dir = Path(rules_dir) if rules_dir else self.find_rules_dir()
@@ -574,8 +649,15 @@ class RuleSet:
         if manufacturer is not None:  # None: every file. "": no brand is known, so no brand's file (the caller says so)
             matched = [(rf, d) for rf, d in oem_files if self._matches_manufacturer(rf, d, manufacturer)]
             if manufacturer and not matched:
-                self.logger.warning(_safe(f"No OEM rule file matches manufacturer '{manufacturer}'; using universal rules only."))
+                # The first words are quoted in prompt/master-prompt.md. A name that was typed gets the words that load a
+                # file: it may be mistyped. For a name that the phone reported they would be noise.
+                words = self._brand_words(oem_files) if typed else ()
+                known = f" Brands with a rule file: {', '.join(words)}." if words else ""
+                self.logger.warning(_safe(f"No OEM rule file matches manufacturer '{manufacturer}'; using universal rules only.{known}"))
             files = [f for f in files if f[0] == univ_path or f in matched]
+            # Only of a file that matched the brand: when every file loads, the steps of one brand would be told to the phone of another.
+            self.setup = [step for _rf, d in matched if isinstance(d.get("setup"), list) for step in d["setup"] if isinstance(step, str)]
+        self.brand_files = sum(1 for rf, _data in files if rf != univ_path)
         for rf, data in files:
             self.loaded_files.append(str(rf))
             self.logger.verbose_log(f"Rules: {rf.name}")
@@ -655,9 +737,11 @@ class SnapshotManager:
 
     def create(self, device, packages_meta, adb, targeted_pkgs=None, *, action):
         """Record the pre-change state (for adb.user) of the packages about to be changed, and the change planned.
-        AdbError, and no file, when the phone's lists no longer hold a package of the plan."""
-        enabled_set = set(adb.pm_list_packages(user=adb.user, enabled=True))
-        user0_set = set(adb.pm_list_packages(user=adb.user))
+        AdbError, and no file, when one of the phone's two lists is empty or no longer holds a package of the plan."""
+        # Both are lists that no phone answers with nothing (`needed`). The check below does not look at the enabled
+        # list for an uninstall: an empty one would record every package as disabled, and a restore would not enable them.
+        enabled_set = set(adb.pm_list_packages(user=adb.user, enabled=True, needed=True))
+        user0_set = set(adb.pm_list_packages(user=adb.user, needed=True))
         meta_by_name = {}
         for pkg in packages_meta or []:
             if isinstance(pkg, dict) and pkg.get("name"): meta_by_name[pkg["name"]] = pkg
@@ -898,6 +982,7 @@ class DebloatEngine:
                 )
             else:
                 # 0 devices attached
+                if hint := wsl_hint(): self.logger.warning(hint)  # above the wizard, and above the error of a run without a terminal
                 if self._tty():
                     self.logger.info("No Android devices currently detected.")
                     dev = self.connection_ui.connection_wizard()
@@ -966,15 +1051,18 @@ class DebloatEngine:
     def load_rules(self, manufacturer=None):
         manufacturer = manufacturer or self.manufacturer_override
         mfr = manufacturer or (self.device.manufacturer if self.device.manufacturer not in ("", "unknown") else "")
-        with Progress(self.logger, "Loading OEM debloat rule databases"): self.rules.load(self.rules_dir, manufacturer=mfr)
+        # No spinner: the files are small, and what the rule set says while it loads would begin on the spinner's line.
+        self.rules.load(self.rules_dir, manufacturer=mfr, typed=bool(manufacturer))
         self._rules_loaded = True
         if not mfr:  # with no brand to go by, the rules of every brand would be in the tiers of this phone
             self.logger.warning("The phone did not report its manufacturer: only the universal rules are loaded. "
-                                "Pass --manufacturer NAME (for example samsung) to load the rules of its brand.")
+                                "Pass --manufacturer BRAND (for example samsung) to load the rules of its brand.")
         unknown = self.categories - self.rules.categories
         if unknown:
             raise DebloatError(f"Unknown --category: {', '.join(sorted(unknown))}. Known: {', '.join(sorted(self.rules.categories))}.")
-        self.logger.ok(f"Rules loaded ({len(self.rules.loaded_files)} file(s){', OEM: ' + mfr if mfr else ''})")
+        # The brand is named only when a file of it is loaded. It is the phone's own word, or the user's.
+        brand = f"OEM: {mfr}" if self.rules.brand_files else "universal rules only"
+        self.logger.ok(_safe(f"Rules loaded ({len(self.rules.loaded_files)} file(s), {brand})"))
 
     def scan(self, report="rows"):
         """Classify the packages of the current user.
@@ -987,20 +1075,27 @@ class DebloatEngine:
         self.logger.section("Scanning installed packages")
         with Progress(self.logger, "Querying package manager"):
             # Three calls in total (all, enabled, system apps; each for the user every action targets)
-            # instead of one "pm list" per package.
-            raw = sorted(set(self.adb.pm_list_packages(user=self.adb.user)))
-            enabled_set = set(self.adb.pm_list_packages(user=self.adb.user, enabled=True))
+            # instead of one "pm list" per package. The first two are `needed`: read as lists, their empty answers
+            # say that the phone has no package, or that every package is disabled. Not the third: a disable works
+            # without it, and an uninstall is refused when no row names a system app.
+            raw = sorted(set(self.adb.pm_list_packages(user=self.adb.user, needed=True)))
+            enabled_set = set(self.adb.pm_list_packages(user=self.adb.user, enabled=True, needed=True))
             system_set = set(self.adb.pm_list_packages(user=self.adb.user, system=True))
         results = []
         for name in raw:
             tier, reason, source = self.rules.classify(name)
             rule = self.rules.safe.get(name) or self.rules.critical_entries.get(name, {})  # a protected package has a name and a category too
-            results.append({"name": name, "app_name": rule.get("name", ""), "enabled": name in enabled_set, "system": name in system_set,
+            # "system" is None in every row when the phone listed no system app: that is no answer, and "False" would call
+            # every package an app that is not one.
+            results.append({"name": name, "app_name": rule.get("name", ""), "enabled": name in enabled_set,
+                            "system": name in system_set if system_set else None,
                             "tier": tier, "category": rule.get("category", ""), "reason": reason,
                             "breaks": rule.get("breaks", ""), "source": source, "critical": self.rules.is_critical(name)})
         results.sort(key=lambda p: (-p["tier"], p["name"]))
         self.last_scan = results
         if report != "none": self._print_scan(results, rows=report == "rows")
+        if not system_set:
+            self.logger.warning("The phone did not say which apps are system apps: a plan cannot show which apps are not, and an uninstall is refused.")
         for name in sorted(self.excluded.difference(raw)):  # a mistyped name would protect nothing without a word
             self.logger.warning(f"--exclude {name}: not on this phone, nothing to leave alone")
         return results
@@ -1009,10 +1104,13 @@ class DebloatEngine:
         if self.logger.quiet: return
         counts = {1: 0, 2: 0, 3: 0, 4: 0, 0: 0}
         for p in results: counts[p["tier"]] = counts.get(p["tier"], 0) + 1
+        # How many of a tier are off already, whoever switched them off: after a run the count of the tier alone reads as before it.
+        disabled = {tier: sum(1 for p in results if p["tier"] == tier and not p["enabled"]) for tier in (1, 2, 3)}
         self.logger.section("Safety Tier Summary")
         summary = ((1, "Tier 1 (Safe Bloat):", green, ""), (2, "Tier 2 (Advanced):", yellow, ""), (3, "Tier 3 (Extreme):", magenta, ""),
                    (4, "Tier 4 (CRITICAL):", red, " (protected)"), (0, "Unknown:", dim, ""))
         for tier, label, paint, suffix in summary:
+            if disabled.get(tier): suffix = f" ({disabled[tier]} disabled)"
             print(f"  {paint(f'{label:<21}')} {counts.get(tier, 0)}{suffix}")  # pad before colouring: ANSI codes break width formatting
         if not rows: return
         # Protected and uncategorized packages are most of a phone and nothing to act on: --verbose lists them.
@@ -1068,19 +1166,24 @@ class DebloatEngine:
         left = self._excluded([p["name"] for p in rows])
         return [p for p in rows if p["name"] not in left]
 
-    def _change_report(self, action, total=0, cancelled=False):
-        """Start the report of a disable or uninstall run, with every key it will ever hold."""
+    def _change_report(self, action, total=0, cancelled=False, failed=()):
+        """Start the report of a disable or uninstall run, with every key it will ever hold. `failed` is what failed before
+        the plan: the named packages that are not installed. The report holds them from its start, so the summary of the
+        run counts them, and a run that ends early reports them too."""
         self.report = {"action": action, "total": total, "dry_run": self.dry_run, "cancelled": cancelled, "planned": [],
-                       "executed": [], "failed": [], "skipped_protected": [], "not_attempted": [], "stopped": None,
+                       "executed": [], "failed": list(failed), "skipped_protected": [], "not_attempted": [], "stopped": None,
                        "snapshot": None, "restarted": None}
         self.report_device = self.device.to_dict() if self._connected else None  # None: connect() names the phone
         return self.report
 
-    def _pm(self, change, pkg):
-        """One package-manager change. (ok, message)."""
+    def _pm(self, change, pkg, unanswered):
+        """One package-manager change. (ok, message). A package whose command got no answer in time joins `unanswered`:
+        it is filed as failed, and the phone may have changed it all the same."""
         try:
             rc, out, err = change(pkg, self.timeout)
         except AdbError as exc:
+            # Only the time-out: a command that did not start (no adb, an error of the system) reached no phone.
+            if isinstance(exc.__cause__, subprocess.TimeoutExpired): unanswered.append(pkg)
             return False, str(exc)
         return pm_succeeded(rc, out, err, pkg), failure_text(rc, out, err)
 
@@ -1099,6 +1202,9 @@ class DebloatEngine:
         phone is gone, or the user pressed Ctrl+C. Nothing after that point is tried.
         """
         report["not_attempted"] = list(packages)
+        # The phone is changed from here on, so the batch does not end in its middle because the reader of the output has
+        # left: see Logger._print(). The dry run of a restore changes nothing, and ends there as a scan does.
+        if not self.dry_run: self.logger.outlives_reader = True
 
         def reported(pkg):
             """One step, filed and then said to the user as soon as it is done. Ctrl+C ends the batch, with its report."""
@@ -1114,19 +1220,25 @@ class DebloatEngine:
                 if not self.dry_run: self.logger.ok(f"{verb}: {pkg}")  # a dry run says "would" itself
             else:
                 report["failed"].append({"package": pkg, "error": msg})
-                self.logger.error(f"{verb} FAILED: {pkg}: {msg}")
+                # Android answers a refused command with an exception and its whole stack trace. The first two lines say
+                # what failed and why; the report holds all of it, and so does this line under --verbose.
+                said = msg if self.logger.verbose else "\n".join([line for line in msg.splitlines() if line.strip()][:2])
+                self.logger.error(f"{verb} FAILED: {pkg}: {said}")
             return ok, msg, stop
-        _outcomes, _rest, report["stopped"] = run_each(packages, reported, self._reachable)
+        try:
+            _outcomes, _rest, report["stopped"] = run_each(packages, reported, self._reachable)
+        except KeyboardInterrupt:  # not at a package: while the phone was asked whether it is still there, or at a line of the run
+            report["stopped"], self.interrupted = "Interrupted with Ctrl+C.", True
         if report["stopped"]: self.logger.error(f"Stopped: {report['stopped']} {len(report['not_attempted'])} package(s) were not attempted.")
 
-    def execute_plan(self, packages, action="disable", require_confirm=True, auto_snapshot=True, packages_meta=None):
+    def execute_plan(self, packages, action="disable", require_confirm=True, auto_snapshot=True, packages_meta=None, failed=()):
         if action not in ("disable", "uninstall"):
             raise DebloatError(f"Unknown action: {action}")
         # A plan that ends before it starts has no report: not the "cancelled" one of the picker it came from, nor that of an earlier run of the menu.
         self.report = None
         if not packages:  # nothing to ask the phone about
             self.logger.info("Nothing to do.")
-            return self._change_report(action)
+            return self._change_report(action, failed=failed)
         # Asked once per plan, also in a dry run, so the plan shown is the plan that would run.
         in_use = in_use_packages(self.adb.shell, self.adb.user)
         if in_use is None:  # no answer is not "nothing in use": a launcher or keyboard could be in the plan
@@ -1134,7 +1246,7 @@ class DebloatEngine:
         system = {p["name"] for p in packages_meta or [] if isinstance(p, dict) and p.get("system")}
         if action == "uninstall" and not system:  # a phone always has system apps: an empty list is a failed answer, not "none is one"
             raise DebloatError("Could not tell which packages are system apps: the phone listed none. Nothing was changed.")
-        report = self._change_report(action, len(packages))
+        report = self._change_report(action, len(packages), failed=failed)
         actionable, seen = [], set()
         for pkg in packages:
             if pkg in seen: continue
@@ -1153,9 +1265,16 @@ class DebloatEngine:
         if not actionable:
             self.logger.info("Nothing to do.")
             return report
+        # A rule matches a package by its name, so a plan can hold an app that is no system app: one that the user
+        # installed, or the phone's setup. Those go last, under a line that says so. Without a list of system apps
+        # (a plan without scan data, a phone that named none) nothing says which they are, and no such line is printed.
+        not_system = [pkg for pkg in actionable if system and pkg not in system]
+        actionable.sort(key=lambda pkg: pkg in not_system)  # the order within the two groups stays
         show = print if (require_confirm and not self._confirmed) else self.logger.info  # the user must see what they confirm
         show(f"\nTarget Packages for {action}:")
         for p in actionable:
+            if p in not_system[:1]:  # above the first of them
+                show("Not system apps (you or the phone's setup installed them); leave one out with --exclude NAME:")
             show(f"  - {self.rules.label(p)}")
             breaks = (self.rules.safe.get(p) or {}).get("breaks")
             if breaks: show(dim(f"      {breaks}"))
@@ -1181,7 +1300,8 @@ class DebloatEngine:
         else:
             self.logger.warning("No backup snapshot (--no-backup); restore will need the package names.")
         change = self.adb.uninstall_user if action == "uninstall" else self.adb.disable_user
-        self._run_each(report, actionable, lambda pkg: self._pm(change, pkg), action,
+        unanswered = []  # the packages whose command got no answer in time: undo_hint() names them
+        self._run_each(report, actionable, lambda pkg: self._pm(change, pkg, unanswered), action,
                        lambda pkg: report["executed"].append({"package": pkg, "status": "success"}))
         # The phone said no to the very first change, so nothing was changed: the snapshot of this run can undo
         # nothing, and "--restore" would take it for the newest one. Not when the phone is gone or a package
@@ -1191,7 +1311,19 @@ class DebloatEngine:
             report["snapshot"] = None
             self.logger.info("Snapshot removed: the phone refused the first change, so there is nothing to undo.")
         self.logger.info(f"Done: {len(report['executed'])} succeeded, {len(report['failed'])} failed, {len(report['skipped_protected'])} protected.")
-        if report["executed"] and not report["stopped"]: self._reboot_check(report)
+        # Below that line, what its numbers leave open: which packages failed, what to check on the phone, and the way back.
+        if report["failed"]:
+            # What failed in the batch comes first: the names that were not installed stand in front of it in the report, and
+            # five of them would leave the package that the phone refused behind "and N more".
+            names = [entry["package"] for entry in report["failed"]]
+            self.logger.info(_safe(f"Failed: {first_five(names[len(failed):] + names[:len(failed)])}"))
+            # Only when no change worked: one refused package among others has another cause, and so has a batch that was stopped.
+            if self.rules.setup and not (report["executed"] or report["stopped"]):
+                self.logger.info("No change worked. This brand lets adb change apps only after these steps on the phone. Check them, then run again:")
+                for step in self.rules.setup: self.logger.info(_safe(f"  - {step}"))
+        if report["executed"]:
+            self.logger.info(undo_hint(report, self.adb.user, actionable[len(actionable) - len(report["not_attempted"]) - 1], unanswered))
+            if not report["stopped"]: self._reboot_check(report, unanswered)
         return report
 
     @staticmethod
@@ -1203,8 +1335,9 @@ class DebloatEngine:
             time.sleep(REBOOT_POLL)
         return True
 
-    def _reboot_check(self, report):
-        """After a change: restart the phone while the cable is in and wait until it has started. Not tested on a phone."""
+    def _reboot_check(self, report, unanswered=()):
+        """After a change: restart the phone while the cable is in and wait until it has started. Not tested on a phone.
+        `unanswered` is what undo_hint() takes under that name."""
         if not self.reboot_check: return
         if TransportType.from_serial(self.device.serial) is not TransportType.USB:
             self.logger.warning("Restart check skipped: it needs a USB connection, because a Wi-Fi connection does not come back by itself.")
@@ -1227,8 +1360,7 @@ class DebloatEngine:
             self.logger.ok("The phone has restarted.")
         else:
             self.logger.error("The phone did not restart and finish starting in time. Wait for it, then check that it works. "
-                              'If the phone shows "Allow USB debugging?", it has started: accept the prompt. '
-                              f"To undo the change, run the tool with: {undo_flags(report)}")
+                              'If the phone shows "Allow USB debugging?", it has started: accept the prompt. ' + undo_hint(report, self.adb.user, unanswered=unanswered))
 
     def debloat_tier(self, tier, action="disable", **kwargs):
         if tier not in (1, 2, 3): raise DebloatError(f"Invalid tier: {tier}")
@@ -1243,9 +1375,7 @@ class DebloatEngine:
 
     def _refuse_critical(self, names):
         bad = [n for n in names if self.rules.is_critical(n)]
-        if bad:  # a file can name every protected package of a phone: five names say enough
-            more = f" and {len(bad) - 5} more" if len(bad) > 5 else ""
-            raise DebloatError(f"Refusing critical (Tier 4) package(s): {', '.join(bad[:5])}{more}. Nothing was changed.")
+        if bad: raise DebloatError(f"Refusing critical (Tier 4) package(s): {first_five(bad)}. Nothing was changed.")
 
     def debloat_packages(self, names, tier=None, action="disable", **kwargs):
         """--package: limit the plan to the named packages (and to `tier` when one is given)."""
@@ -1268,9 +1398,7 @@ class DebloatEngine:
                 if not info["tier"]:  # "in the plan", not "applying": the plan can still leave it alone (in use, not a system app)
                     self.logger.warning(f"No rule for {name}; it is in the plan only because it was named.")
                 pkgs.append(name)
-        report = self.execute_plan(pkgs, action=action, packages_meta=results, **kwargs)
-        report["failed"] += missing
-        return report
+        return self.execute_plan(pkgs, action=action, packages_meta=results, failed=missing, **kwargs)
 
     def _ask_action(self):
         """Disable or uninstall, asked at the prompt. None when the answer is neither."""
@@ -1290,7 +1418,7 @@ class DebloatEngine:
         rows = []
         for p in self._targets(results, tier):
             name = p["app_name"] or (p["reason"] if p["tier"] else "")
-            note = " | ".join(part for part in ("" if p["enabled"] else "disabled", name, "" if p["system"] else "not a system app") if part)
+            note = " | ".join(part for part in ("" if p["enabled"] else "disabled", name, "not a system app" if p["system"] is False else "") if part)
             # Packages without a rule stay out of the list: they are reachable by search only.
             # The description: what stops, then what the package is. In that order, so a cut in a small window falls on the second.
             rows.append(Row(p["name"], tier_group(p["tier"]), note, listed=bool(p["tier"]),
@@ -1317,7 +1445,7 @@ class DebloatEngine:
         """{package: "uninstalled" | "disabled"} for the current user. Three "pm list" calls, not one per package."""
         self.ensure_ready()
         user = self.adb.user
-        installed = set(self.adb.pm_list_packages(user=user))
+        installed = set(self.adb.pm_list_packages(user=user, needed=True))  # read as a list, an empty answer makes every package an uninstalled one
         known = set(self.adb.pm_list_packages(user=user, uninstalled=True))  # also lists "pm uninstall -k --user N" packages
         disabled = set(self.adb.pm_list_packages(user=user, disabled=True))
         states = {name: "disabled" for name in disabled & installed}
@@ -1334,16 +1462,34 @@ class DebloatEngine:
         return self.report
 
     def _restore_each(self, report, states):
-        """Restore each package of {package: enable it?} and file the outcome in the report. --exclude names are skipped."""
+        """Restore each package of {package: enable it?} and file the outcome in the report. --exclude names are skipped.
+        Under the summary line: how many of the restored packages were on already, and how many were not enabled."""
         left = self._excluded(states)
         for name in sorted(self.excluded.difference(states)):  # a mistyped name would protect nothing without a word
             self.logger.warning(f"--exclude {name}: not among the packages to restore, nothing to leave alone")
         report["skipped"] += left
         done = report["planned" if self.dry_run else "restored"]
+        # The two lists of the restore's user, read once for the batch and not once per package. They are not `needed`:
+        # a restore is the way back and never ends for a list. Without them (a read that failed, an empty answer) each
+        # package is asked for as before, and no line says which packages were on. A dry run reads neither list and
+        # asks the phone about no package.
+        installed = disabled = None
+        if not self.dry_run:
+            try:
+                installed = set(self.adb.pm_list_packages(user=report["user"]))
+                if installed: disabled = set(self.adb.pm_list_packages(user=report["user"], disabled=True))
+            except AdbError:
+                installed = None
         self._run_each(report, [pkg for pkg in states if pkg not in left],
-                       lambda pkg: self.restore_package(pkg, enable=states[pkg], user=report["user"]), "restore", done.append)
+                       lambda pkg: self.restore_package(pkg, enable=states[pkg], user=report["user"], installed=installed), "restore", done.append)
         self.logger.info(f"Restore{' (dry run, nothing changed)' if self.dry_run else ''}: {len(done)} {'planned' if self.dry_run else 'restored'}, "
                          f"{len(report['failed'])} failed, {len(report['skipped'])} skipped.")
+        if self.dry_run: return report  # its lines said what each package would get
+        on = {pkg for pkg in done if pkg in installed and pkg not in disabled} if installed else set()
+        # Read from the snapshot alone, not from the phone: Android can bring such a package back enabled (see restore()).
+        off = [pkg for pkg in done if not states[pkg] and pkg not in on]
+        if on: self.logger.info(f"{len(on)} of them {'was' if len(on) == 1 else 'were'} on already.")
+        if off: self.logger.info(f"{len(off)} {'was' if len(off) == 1 else 'were'} disabled before this snapshot: put back, not enabled.")
         return report
 
     def restore_packages(self, names):
@@ -1408,7 +1554,8 @@ class DebloatEngine:
         writer.writerow(CSV_COLUMNS)
         for p in results:
             row = (d.serial, d.model, d.release, p["name"], p.get("app_name", ""), p["tier"], TIER_LABELS.get(p["tier"], "unknown"),
-                   *(str(bool(p.get(key))).lower() for key in ("enabled", "system", "critical")),
+                   # An empty cell is "not known": "system", when the phone listed no system app.
+                   *("" if p.get(key) is None else str(bool(p[key])).lower() for key in ("enabled", "system", "critical")),
                    p.get("category", ""), p["reason"], p.get("breaks", ""), p["source"])
             writer.writerow([csv_cell(value) for value in row])
         # utf-8-sig: the byte order mark makes Excel read UTF-8, as the web app's CSV export does.
@@ -1425,6 +1572,7 @@ class DebloatEngine:
 
         ruled = sorted((p for p in results if p["tier"] in (1, 2, 3)), key=lambda p: (p["tier"], p["name"]))
         unruled = [p["name"] for p in results if not p["tier"] and p["system"]]
+        unknown = any(p["system"] is None for p in results)  # the phone listed no system app (every row then): the file says so, not "none is one"
         protected = sum(p["critical"] for p in results)
         # Every value goes through one_line(), and what the file is comes before all the phone said but the title.
         lines = [
@@ -1434,21 +1582,23 @@ class DebloatEngine:
             f"Android {one_line(d.release)} (SDK {one_line(d.sdk_int)}), security patch {one_line(d.security_patch)}. Written by AI-Phone-Debloater {__version__}.", "",
             f"## Packages with a rule ({len(ruled)})", "",
             "| Package | App | Tier | State | System app | Category | What it is | What you lose |", "|---|---|---|---|---|---|---|---|",
-            *(f"| {one_line(p['name'])} | {one_line(p['app_name'], None)} | {p['tier']} | {'enabled' if p['enabled'] else 'disabled'} | {'yes' if p['system'] else 'no'} "
+            *(f"| {one_line(p['name'])} | {one_line(p['app_name'], None)} | {p['tier']} | {'enabled' if p['enabled'] else 'disabled'} | {'unknown' if unknown else 'yes' if p['system'] else 'no'} "
               f"| {one_line(p['category'], None)} | {one_line(p['reason'], None)} | {one_line(p['breaks'], None)} |" for p in ruled), "",
-            f"## System apps without a rule ({len(unruled)})", "",
+            f"## System apps without a rule ({'unknown' if unknown else len(unruled)})", "",
             "No rule means unknown risk. At most disable (freeze) them, one at a time, and only when the user asks.", "",
             *(f"- {one_line(name)}" for name in unruled), "",
-            (f"Not listed: {protected} protected package{', which is' if protected == 1 else 's, which are'} never changed, "
-             "and the packages without a rule that are not system apps."), "",
+            (f"Not listed: {protected} protected package{', which is' if protected == 1 else 's, which are'} never changed, and the packages "
+             f"without a rule{': the phone did not say which of them are system apps' if unknown else ' that are not system apps'}."), "",
             "## Undo", "",
             "`--restore` restores the newest snapshot of this phone.",
-            "`--restore --package NAME` brings one package back.",
+            # A restore by name acts on user 0 unless --user names another: the profile of another user says so, as undo_hint() does.
+            f"`--restore --package NAME{f' --user {self.adb.user}' if self.adb.user else ''}` brings one package back.",
         ]
         return self._export(path, "\n".join(lines) + "\n")
 
-    def restore_package(self, pkg, enable=True, user=None):
-        """Undo "pm uninstall -k --user N" (install-existing) and/or "pm disable-user" (enable). Returns (ok, message)."""
+    def restore_package(self, pkg, enable=True, user=None, installed=None):
+        """Undo "pm uninstall -k --user N" (install-existing) and/or "pm disable-user" (enable). Returns (ok, message).
+        `installed` is the package list of the user, when the caller has read it: without it the phone is asked for this package."""
         validate_package(pkg)
         user = self.adb.user if user is None else user_id(user)
         if self.dry_run:
@@ -1458,7 +1608,7 @@ class DebloatEngine:
         if not is_valid:
             return False, f"Safety check failed: {reason}"
         try:
-            if not self.adb.is_installed_user(pkg, user):
+            if not (pkg in installed if installed else self.adb.is_installed_user(pkg, user)):
                 rc, out, err = self.adb.install_existing(pkg, self.timeout, user)
                 if not pm_succeeded(rc, out, err, pkg):
                     return False, f"install-existing failed: {failure_text(rc, out, err)}"
@@ -1472,8 +1622,9 @@ class DebloatEngine:
 
     def _snapshot_serials(self, snap_dev):
         """(the serial a snapshot is known by, this phone's serial of that kind). The hardware serial when the snapshot
-        has it: it is the same on a cable and over Wi-Fi. Else adb's serial: a snapshot of an older release or of the
-        web app holds no other, nor does one of a phone that names no serial number."""
+        has it: it is the same on a cable and over Wi-Fi. Else adb's serial: a snapshot of an older release holds no
+        other, nor does one of a phone that names no serial number, and SnapshotManager.load() does not read the
+        `hardwareSerial` that a snapshot of the web app can hold."""
         key = "hardware_serial" if snap_dev.get("hardware_serial") else "serial"
         return snap_dev.get(key), getattr(self.device, key)
 
@@ -1493,6 +1644,7 @@ class DebloatEngine:
         return bool(theirs) and (theirs == hardware or (says_which and theirs == mine)) and snap_dev.get("model") == self.device.model
 
     def restore(self, ident=None, selected_pkgs=None):
+        older = 0  # this phone's snapshots that a restore without a name passes over
         if ident is None:
             self.ensure_connected()
             # Newest first. Only this phone's snapshots, and none without a package: an older bridge wrote one when a
@@ -1501,6 +1653,7 @@ class DebloatEngine:
             if not backups:
                 raise DebloatError(f"No backup snapshot found for this device ({self.device.serial}). Run --list-snapshots and pass one to --restore.")
             ident = backups[0]["path"]
+            older = len(backups) - 1
             self.logger.info(f"Restoring the newest snapshot: {ident}")
         snap_path = self.snapshot_mgr.find_backup(ident)
         if not snap_path: raise DebloatError(f"Backup not found: {ident}")
@@ -1556,7 +1709,11 @@ class DebloatEngine:
                 # A package that was already disabled is put back but not enabled. Android resets that state at an
                 # uninstall, so such a package can come back enabled.
                 states[pkg] = bool(entry.get("enabled", True))
-        return self._restore_each(report, states)
+        self._restore_each(report, states)
+        # The last line, where it is seen. It says that the snapshots exist, not that packages are still off: the tool
+        # keeps no record of what it has restored.
+        if older: self.logger.info(f"This phone has {older} older snapshot(s), which this restore did not touch: --list-snapshots names them.")
+        return report
 
     def list_backups(self):
         return self.snapshot_mgr.list_backups()
@@ -1666,10 +1823,10 @@ class DebloatEngine:
         elif sub == "2":
             self._reconnect_wireless(ask("IP:Port: ").strip())
         elif sub == "3":
-            pa = ask("Pairing IP:Port: ").strip()
-            pc = ask("Pairing Code: ").strip()
+            pa = ask(PAIRING_ADDRESS_PROMPT).strip()
+            pc = ask(PAIRING_CODE_PROMPT).strip()
             if pa and pc and self.pair_wireless(pa, pc):
-                self._reconnect_wireless(ask("Connect IP:Port: ").strip())
+                self._reconnect_wireless(ask(CONNECT_ADDRESS_PROMPT).strip())
         elif sub == "4":
             self._reconnect_wireless(self.auto_discover())
         elif sub:
@@ -1747,9 +1904,34 @@ class DebloatEngine:
             except (DebloatError, ConnectionError, OSError) as exc: self.logger.error(str(exc))
             except KeyboardInterrupt: print(); break
 
+# The end of --help. The examples are flags only, as in undo_hint(): what starts the tool differs. The exit codes are
+# those of exit_code() and main().
+HELP_EPILOG = f"""\
+examples, as typed after the command that starts the tool:
+  --scan               list the phone's packages by tier; changes nothing
+  --tier 1 --dry-run   show what a Tier 1 run would disable; changes nothing
+  --tier 1             ask, write a snapshot, then disable the Tier 1 packages
+  --restore            undo it: restore this phone's newest snapshot
+
+exit codes:
+  0    the run did what it was asked to do
+  1    a package failed, a named package was skipped as protected, the run
+       was cancelled or stopped, or an error ended it
+  2    wrong usage
+  130  interrupted with Ctrl+C
+
+snapshots, and exports that are given no PATH, are written to:
+  {BACKUPS_DIR}
+
+environment variables:
+  AI_PHONE_DEBLOATER_ADB_PATH   the adb to run, unless --adb-path names one
+  ANDROID_SERIAL                the device to use, unless --serial names one"""
+
 def build_parser():
     # No abbreviations: a prefix changes meaning when a flag is added ("--packages NAME" was read as --packages-from NAME).
-    p = argparse.ArgumentParser(description="AI-Phone-Debloater Core Engine", allow_abbrev=False)
+    # The formatter prints the epilog as it is written: no line of it may be wider than a window of 80 columns.
+    p = argparse.ArgumentParser(description="AI-Phone-Debloater Core Engine", allow_abbrev=False,
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=HELP_EPILOG)
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--interactive", "-i", action="store_true", help="Interactive menu (default when no action is given)")
     p.add_argument("--scan", "-s", action="store_true",
@@ -1771,12 +1953,12 @@ def build_parser():
                         "Export files always hold every package")
     p.add_argument("--user", type=user_id, default=0, metavar="N",
                    help="Android user id to act on (default: 0). --restore uses the user recorded in the snapshot")
-    p.add_argument("--wireless", "-w", help="Connect to wireless ADB device (IP:Port)")
+    p.add_argument("--wireless", "-w", metavar="IP:PORT", help="Connect to wireless ADB device")
     p.add_argument("--qr-pair", action="store_true", help="Pair with the phone by QR code (Android 11+ Wireless debugging), connect to it and exit")
     p.add_argument("--diagnostics", action="store_true", help="Run comprehensive connection diagnostics (ADB, USB, Wireless) and exit")
     p.add_argument("--switch-transport", choices=["usb", "wireless"],
                    help="Switch the connection between USB and Wi-Fi and exit. After a switch to Wi-Fi the phone accepts adb on TCP port 5555 until it restarts")
-    p.add_argument("--manufacturer", "-m", help="Force OEM rules (e.g., samsung, xiaomi, oneplus)")
+    p.add_argument("--manufacturer", "-m", metavar="BRAND", help="Force OEM rules (e.g., samsung, xiaomi, oneplus)")
     p.add_argument("--dry-run", action="store_true", help="Simulate without making changes")
     p.add_argument("--quiet", "-q", action="store_true", help="Print only warnings and errors, and the plan when it needs a confirmation")
     p.add_argument("--verbose", "-v", action="store_true", help="Show debug info")
@@ -1801,7 +1983,7 @@ def build_parser():
                         "With --package and no snapshot: bring those packages back directly. With --pick: choose from the packages that are off")
     p.add_argument("--list-snapshots", action="store_true", help="List backup snapshots, newest first, and exit (no device needed)")
     p.add_argument("--bridge", action="store_true", help="Start local WebApp ADB bridge server on port 53123")
-    p.add_argument("--port", type=int, default=53123, help="Port for the bridge server (default: 53123)")
+    p.add_argument("--port", type=int, help="Port for the bridge server (default: 53123)")
     p.add_argument("--allow-origin", action="append", default=[], metavar="URL",
                    help="With --bridge: extra web origin allowed to call the bridge, e.g. http://localhost:4321 (repeatable)")
     return p
@@ -1872,6 +2054,13 @@ def main(argv=None):
     for flag in ("serial", "adb_path", "manufacturer", "report_json", "export_ai", "export_json", "export_csv"):
         if getattr(args, flag) == "":  # an unset shell variable: read as "flag not given", the run would take another phone or write no file
             parser.error(f"--{flag.replace('_', '-')} needs a value")
+    # One file for two of these: each write would replace the one before it, after the run had said that the file was exported.
+    files = {}
+    for flag, value in (("--report-json", args.report_json), ("--export-json", args.export_json), ("--export-csv", args.export_csv),
+                        ("--export-ai", args.export_ai)):
+        if isinstance(value, str):  # True is the flag without a path: a file of its own in the tool's folder
+            first = files.setdefault(os.path.normcase(os.path.realpath(value)), flag)
+            if first != flag: parser.error(f"{first} and {flag} name the same file")
     # (format, path or None for the default file) for each export flag given
     exports = [(fmt, value if isinstance(value, str) else None)
                for fmt, value in (("json", args.export_json), ("csv", args.export_csv)) if value]
@@ -1905,6 +2094,8 @@ def main(argv=None):
         parser.error("--pick needs a terminal; use --package NAME instead")
     if args.allow_origin and not args.bridge:
         parser.error("--allow-origin requires --bridge")
+    if args.port is not None and not args.bridge:
+        parser.error("--port requires --bridge")
     has_action = bool(given)
     if args.reboot_check and has_action and not (args.tier or names or args.pick):  # no action at all is the menu, which makes changes
         parser.error("--reboot-check requires --tier, --package, --packages-from or --pick")
@@ -1914,10 +2105,10 @@ def main(argv=None):
 
     if args.bridge:
         try:
-            from .bridge_server import start_bridge
+            from .bridge_server import DEFAULT_PORT, start_bridge
         except ImportError:
-            from bridge_server import start_bridge
-        start_bridge(port=args.port, allow_origins=args.allow_origin, adb_path=args.adb_path)
+            from bridge_server import DEFAULT_PORT, start_bridge
+        start_bridge(port=DEFAULT_PORT if args.port is None else args.port, allow_origins=args.allow_origin, adb_path=args.adb_path)
         return 0
 
     logger = Logger(args.quiet, args.verbose)
@@ -1930,15 +2121,29 @@ def main(argv=None):
     state = {"engine": None}
     error, code = None, 1
     try:
-        for path in (args.export_json, args.export_csv, args.export_ai):
-            if isinstance(path, str): writable(path)  # True is the flag without a path: a file in the tool's own folder
-        code = run(args, logger, exports, state)
+        try:
+            for path in (args.export_json, args.export_csv, args.export_ai):
+                if isinstance(path, str): writable(path)  # True is the flag without a path: a file in the tool's own folder
+            ended = run(args, logger, exports, state)
+        finally:
+            # Python keeps the lines for a stdout that is no terminal, and writes the last of them when the interpreter ends.
+            # A failure there makes the exit code 120, whatever the run did and whatever its report says. Written here, by
+            # every way out of the run, a failure is an error of the run, and a reader who has left changes no exit code.
+            try:
+                with dropped_if_unread(sys.stdout):
+                    if sys.stdout: sys.stdout.flush()  # None: the run was started with its output closed
+            except BlockingIOError:
+                raise  # the output takes no byte for the moment: Python tries these lines once more at its end, and they can still arrive
+            except OSError:
+                to_null(sys.stdout)  # the lines are lost: Python would try them once more at its end, fail again, and exit with 120
+                raise
+        code = ended  # not before its last lines are written: a run that could not write them has failed
     except (DebloatError, ConnectionError, OSError) as exc:
         error = str(exc)
-        logger.error(error)
+        with dropped_if_unread(sys.stderr): logger.error(error)
     except KeyboardInterrupt:
-        print(file=sys.stderr)
         code = 130
+        with dropped_if_unread(sys.stderr): print(file=sys.stderr, flush=True)
     except Exception as exc:  # a bug: it gets out, but the report still says what the run did until then
         error = f"{type(exc).__name__}: {exc}"
         raise
@@ -1947,8 +2152,8 @@ def main(argv=None):
             try:
                 write_run_report(args.report_json, code, state["engine"], error)
             except OSError as exc:
-                logger.error(f"Cannot write {args.report_json}: {exc}")
                 code = code or 1
+                with dropped_if_unread(sys.stderr): logger.error(f"Cannot write {args.report_json}: {exc}")
     return code
 
 if __name__ == "__main__":

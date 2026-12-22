@@ -15,6 +15,16 @@ echo "========================================================"
 echo "  AI-Phone-Debloater WebApp Local ADB Bridge (Linux/macOS)"
 echo "========================================================"
 
+# Behind a line of the sync that may fail without harm. "|| true" there would also hide a stop key: Ctrl+\ ends the
+# command and not bash, which ignores that key, and the script would go on, copy the new files and start the bridge.
+# So a command that a signal ended (a code above 128) ends the script with that code.
+unless_stopped() {
+    local code=$?
+    if [ "${code}" -gt 128 ]; then
+        exit "${code}"
+    fi
+}
+
 # --- Helper: sync repo zip ---
 sync_repo() {
     local zipfile extracted_root source_subfolder new_versionfile installed_version
@@ -70,11 +80,15 @@ sync_repo() {
 
     echo "[INFO] Syncing CLI to ${INSTALL_DIR} (Version: ${new_version})..."
 
+    # First the mark of a complete copy goes: a sync that is stopped from here on leaves no folder that run.sh
+    # takes for a complete copy when it starts without a network.
+    rm -f "${installed_version_file}"
+
     if [ "${version_changed}" -eq 1 ]; then
         if [ -n "${installed_version}" ]; then
             echo "[INFO] Version update detected (${installed_version} -> ${new_version}). Refreshing binaries and ADB tools..."
         fi
-        rm -rf "${INSTALL_DIR}/tools" 2>/dev/null || true
+        rm -rf "${INSTALL_DIR}/tools" 2>/dev/null || unless_stopped
     fi
 
     mkdir -p "${INSTALL_DIR}"
@@ -82,7 +96,7 @@ sync_repo() {
     # backups: an older version saved its snapshots there, and the engine still restores from them
     # No "/" behind the folder: find does not go into a start folder that is a link, so this line deletes nothing
     # through a link that the user made. Such a folder keeps the files that a new version no longer has.
-    find "${INSTALL_DIR}" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || true
+    find "${INSTALL_DIR}" -mindepth 1 -maxdepth 1 ! -name 'tools' ! -name 'backups' -exec rm -rf {} + 2>/dev/null || unless_stopped
 
     # Copy updated CLI files
     cp -R "${source_subfolder}/"* "${INSTALL_DIR}/"
@@ -147,8 +161,8 @@ main() {
     sync_repo
     # Python first: without one the launcher asks on the terminal before it installs it, or ends with an error that names
     # the command. No page is open by then: its window would cover the question, and its token would be for a bridge that
-    # never starts. With "set -e" a failure of the launcher ends this script here. The output is not hidden: after a yes
-    # it is the output of the package manager, which may ask too.
+    # never starts. With "set -e" a failure of the launcher ends this script here. The output is not hidden: its error
+    # stream says why the launcher failed, and after a yes the package manager writes its own errors there.
     bash "${INSTALL_DIR}/bin/debloat.sh" --version
     open_browser
 

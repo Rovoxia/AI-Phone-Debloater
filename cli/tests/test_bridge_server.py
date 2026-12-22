@@ -5,6 +5,7 @@ Zero third-party pip dependencies; standard library unittest only.
 
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import os
@@ -71,12 +72,13 @@ class FakeAdb:
     `devices` is the body of `adb devices -l` (the header is added). Given a list, each call
     takes the next entry and the last one stays. `answers` maps the first one or two
     arguments ("pair", "mdns check") to (rc, stdout, stderr), an exception to raise, or a
-    function of the arguments. Anything else exits 0 with no output.
+    function of the arguments. Anything else exits 0 with no output. `mdns check` says that
+    adb's discovery runs, which QR pairing needs, until a test gives it another answer.
     """
 
     def __init__(self, devices=""):
         self.devices = devices
-        self.answers = {}
+        self.answers = {"mdns check": MDNS_UP}
         self.calls = []
         self.serials = []  # the phone each call named, in the order of `calls`
         self._lock = threading.Lock()
@@ -383,6 +385,19 @@ class TestRunAdbAndValidation(unittest.TestCase):
         self.assertIs(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
         self.assertNotIn("shell", run.call_args.kwargs)
 
+    def test_command_that_a_signal_ended_waits_for_the_stop_flag(self):
+        """Ctrl+C ends the adb command at once; the stop flag can follow up to half a second later (one poll of serve_forever)."""
+        stop = mock.Mock(wait=mock.Mock(return_value=True))
+        for code, waits in ((-2, 1), (-15, 1), (0xC000013A, 1), (130, 1), (143, 1), (0, 0), (1, 0), (255, 0), (4294967295, 0)):
+            stop.wait.reset_mock()
+            done = SimpleNamespace(returncode=code, stdout="", stderr="")
+            with mock.patch.object(bridge_server, "_STOP", stop), mock.patch.object(bridge_server.subprocess, "run", return_value=done):
+                self.assertEqual(bridge_server.run_adb(["shell", "getprop", "ro.product.model"], "adb-test", serial="S1"), (code, "", ""))
+            self.assertEqual(stop.wait.call_count, waits, code)  # a command that ended by itself does not wait
+            if waits:
+                # The second that the module text and the documents name. serve_forever looks every 0.5 s: a wait of that length has no margin.
+                self.assertEqual(stop.wait.call_args.args, (1.0,))
+
     def test_pairing_code_never_in_an_error(self):
         """A timed-out or unstartable `adb pair` reports the command without the code."""
         args = ["pair", "192.168.1.20:37123", "654321"]
@@ -539,6 +554,59 @@ class TestStartBridge(unittest.TestCase):
         self.assertEqual(seen, {"before": False, "after": True, "shut down": True, "shutdown calls": 1,
                                 "closed": True})
         self.assertGreaterEqual(register.call_count, 1)
+
+    def test_stop_closes_the_server_and_then_waits_for_the_run_in_progress(self):
+        """The run ends after its current package and then sends its answer. Before, the process ended under it."""
+        events = []
+
+        class FakeServer:
+            def __init__(self, address, handler):
+                pass
+
+            def serve_forever(self):
+                bridge_server._APPLY_LOCK.acquire()  # a run is in progress when the stop comes
+
+            def server_close(self):
+                events.append("closed")
+
+        def run_ends():
+            events.append("run ended")
+            bridge_server._APPLY_LOCK.release()
+
+        def log(line):
+            events.append(line)
+            if line.startswith("Waiting") and run_ends_in is not None:
+                threading.Timer(run_ends_in, run_ends).start()
+
+        token = bridge_server.BRIDGE_TOKEN
+        self.addCleanup(setattr, bridge_server, "BRIDGE_TOKEN", token)
+        self.addCleanup(bridge_server._STOP.clear)
+        self.addCleanup(bridge_server._ADB_READY.set)
+        # An assertion that fails while the run below holds the lock must not leave it held for the tests after this one.
+        self.addCleanup(lambda: bridge_server._APPLY_LOCK.locked() and bridge_server._APPLY_LOCK.release())
+        waiting = "Waiting for the run in progress to end: it starts no further package (at most {} seconds)..."
+        # The limit covers the one command of a package, so that the answer of the run can still go out.
+        self.assertGreater(bridge_server.APPLY_STOP_WAIT, inspect.signature(bridge_server.run_adb).parameters["timeout"].default)
+        with mock.patch.object(bridge_server, "ReusableThreadingHTTPServer", FakeServer), \
+                mock.patch.object(bridge_server, "warm_adb_server", bridge_server._ADB_READY.set), \
+                mock.patch.object(bridge_server, "get_adb"), \
+                mock.patch.object(bridge_server.signal, "signal"), \
+                mock.patch.object(bridge_server, "_log", log), \
+                mock.patch.dict(os.environ, {bridge_server.TOKEN_ENV: "t" * 16}):
+            run_ends_in = 0.1
+            bridge_server.start_bridge(port=5)
+            self.assertEqual(events[-4:], ["closed", waiting.format(35), "run ended", "bridge server stopped"])
+            # A run that does not end in time does not hold the stop for good.
+            run_ends_in = None
+            with mock.patch.object(bridge_server, "APPLY_STOP_WAIT", 0.05):
+                bridge_server.start_bridge(port=5)
+            self.assertEqual(events[-3:], ["closed", waiting.format(0.05), "bridge server stopped"])
+            run_ends()
+            # Without a run there is nothing to wait for, and no line about it.
+            FakeServer.serve_forever = lambda self: None
+            bridge_server.start_bridge(port=5)
+            self.assertEqual(events[-2:], ["closed", "bridge server stopped"])
+        self.assertFalse(bridge_server._APPLY_LOCK.locked())
 
     def command_line(self, engine, *argv):
         """Start the bridge from its own command line, or from the engine's --bridge, with a server that binds nothing and
@@ -1008,18 +1076,41 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             sock.sendall(b"{}")
             self.assertIn(b" 401 ", sock.recv(65536))  # no token: the checks come after the body
 
+    def test_connection_that_sends_nothing_is_dropped(self):
+        """A program that connects and stays silent, or announces a body that never comes, held a thread of the bridge for as long as it liked."""
+        self.assertEqual(bridge_server.BridgeHandler.timeout, 30)
+        announced = f"POST /execute HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nContent-Length: 2\r\n\r\n".encode("ascii")
+        with mock.patch.object(bridge_server.BridgeHandler, "timeout", 0.1):
+            for sent in (b"", b"GET /devices HTTP/1.1\r\n", announced):
+                with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+                    sock.sendall(sent)
+                    self.assertEqual(sock.recv(65536), b"", sent)  # closed, and no answer before
+
+    def test_limit_for_a_connection_is_no_limit_for_a_request(self):
+        """The limit is for one read or write. A held device list and a long run neither read nor write while they work."""
+        self._phone(change=lambda cmd: time.sleep(0.2) or (0, "Success", ""))
+        with mock.patch.object(bridge_server.BridgeHandler, "timeout", 0.3), tempfile.TemporaryDirectory() as tmp:
+            first = self._get("/devices")[1]
+            took, data = self._poll(f"since={first['revision']}&boot={first['boot_id']}&wait=0.5")
+            self.assertGreaterEqual(took, 0.45)
+            self.assertEqual(data["revision"], first["revision"])
+            started = time.monotonic()
+            data = self._apply("enable", ["com.sys.one", "com.sys.two"], tmp)
+            self.assertGreaterEqual(time.monotonic() - started, 0.35)
+            self.assertEqual([result["status"] for result in data["results"]], ["success", "success"])
+
     def test_url_encoded_serial_decoded(self):
         """A Wi-Fi serial sent as ip%3Aport reaches adb as ip:port, and each field holds the phone's answer for its own property."""
         answers = {"ro.product.manufacturer": "Google", "ro.product.model": "Pixel", "ro.build.version.release": "7.1.1",
-                   "ro.build.version.sdk": "25"}
+                   "ro.build.version.sdk": "25", "ro.serialno": "R58M12ABCDE"}
         props = lambda args, *_rest, **_named: (0, answers[args[-1]] + "\n", "")
         with mock.patch.object(bridge_server, "run_adb", side_effect=props) as run_adb, \
                 urllib.request.urlopen(urllib.request.Request(
                     f"http://127.0.0.1:{self.port}/device?serial=192.168.1.5%3A5555", headers=self.auth)) as resp:
-            data = json.loads(resp.read())
-            # The page loads the rules of the manufacturer, and its Android 7.1 rule reads the SDK level.
-            self.assertEqual([data[field] for field in ("serial", "manufacturer", "model", "androidVersion", "sdkVersion")],
-                             ["192.168.1.5:5555", "Google", "Pixel", "7.1.1", "25"])
+            # The page loads the rules of the manufacturer, and its Android 7.1 rule reads the SDK level. By the hardware
+            # serial it knows the phone again when adb calls it by another address.
+            self.assertEqual(json.loads(resp.read()), {"serial": "192.168.1.5:5555", "manufacturer": "Google", "model": "Pixel",
+                                                       "androidVersion": "7.1.1", "sdkVersion": "25", "hardwareSerial": "R58M12ABCDE"})
         self.assertEqual(run_adb.call_args.kwargs["serial"], "192.168.1.5:5555")
 
     def test_non_dict_body_rejected(self):
@@ -1422,6 +1513,75 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             f"adb could not list the devices: {timeout}",
             "disable stopped: The phone is no longer reachable (adb could not list the devices)."])
 
+    def test_stop_of_the_bridge_ends_a_run_after_the_package_in_hand(self):
+        """Ctrl+C in the window of the bridge during a run: no further package is started, and the answer says what was done."""
+        self.addCleanup(bridge_server._STOP.clear)
+        packages = ["com.sys.one", "com.sys.two", "com.user.app"]
+        changes = lambda: [call[-1] for call in self.adb.calls if call[-1].startswith("pm disable-user")]
+
+        def stop_during(answer):
+            def change(cmd):
+                if not cmd.startswith("pm disable-user"):
+                    return 0, "", ""
+                bridge_server._STOP.set()  # the stop comes while the first package is in hand
+                return answer
+            self._phone(change=change)
+            self.adb.calls.clear()
+            bridge_server._STOP.clear()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stop_during((0, "Success", ""))  # a signal for the bridge alone: adb goes on, and the phone answers
+            data = self._apply("disable", packages, tmp)
+            self.assertEqual(([r["status"] for r in data["results"]], data["stopped"]),
+                             (["success", "not_attempted", "not_attempted"], "The bridge was stopped."))
+            self.assertEqual(changes(), ["pm disable-user --user 0 com.sys.one"])
+            # Ctrl+C in a terminal ends the adb command in hand too. What the phone did with it is not known, and adb
+            # is not asked whether the phone is still there.
+            stop_during((-2, "", ""))
+            with mock.patch.object(bridge_server, "_log") as log:
+                data = self._apply("disable", packages, tmp)
+            unknown = "The bridge was stopped during this package (exit -2). It may or may not have been changed."
+            self.assertEqual(([(r["status"], r["output"]) for r in data["results"]], data["stopped"]),
+                             ([("failed", unknown), *[("not_attempted", "Not attempted: the run stopped.")] * 2], "The bridge was stopped."))
+            self.assertEqual((changes(), self.adb.count("devices")), (["pm disable-user --user 0 com.sys.one"], 0))
+            self.assertEqual([call.args[0] for call in log.call_args_list][-2:],
+                             [f"disable failed: com.sys.one: {unknown}", "disable stopped: The bridge was stopped."])
+            self.assertEqual(len(list(Path(tmp).iterdir())), 2)  # both snapshots stay: each run may have changed its first package
+            # A stop during the last package ends nothing early.
+            stop_during((0, "Success", ""))
+            self.assertEqual(self._apply("disable", packages[:1], tmp), {
+                "success": True, "mode": "apply", "action": "disable",
+                "results": [{"package": "com.sys.one", "status": "success", "output": "Success"}]})
+
+    def test_stop_during_the_question_whether_the_phone_is_still_there(self):
+        """Ctrl+C ends that adb command too. The phone is not lost then: the bridge was stopped."""
+        self.addCleanup(bridge_server._STOP.clear)
+        self._phone(change=lambda cmd: (1, "", "Failure [not installed for 0]"))
+        self.adb.devices = lambda args: bridge_server._STOP.set() or (-2, "", "")  # asked after the first failure
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._apply("disable", ["com.sys.one", "com.sys.two"], tmp)
+        self.assertEqual([(r["status"], r["output"]) for r in data["results"]],
+                         [("failed", "Failure [not installed for 0]"), ("not_attempted", "Not attempted: the run stopped.")])
+        self.assertEqual(data["stopped"], "The bridge was stopped.")
+
+    def test_run_that_gets_its_turn_after_the_stop_changes_nothing(self):
+        """The stop came during the questions to the phone or the snapshot, or while the request waited for the run before it."""
+        self.addCleanup(bridge_server._STOP.clear)
+        self._phone()
+        bridge_server._STOP.set()
+        untried = lambda *packages: [{"package": pkg, "status": "not_attempted", "output": "Not attempted: the run stopped."} for pkg in packages]
+        with tempfile.TemporaryDirectory() as tmp:
+            for action in ("disable", "uninstall", "enable"):
+                self.assertEqual(self._apply(action, ["com.sys.one", "com.sys.two"], tmp), {
+                    "success": True, "mode": "apply", "action": action, "results": untried("com.sys.one", "com.sys.two"),
+                    "stopped": "The bridge was stopped."})
+            self.assertEqual(list(Path(tmp).iterdir()), [])  # the snapshot of such a run could undo nothing
+        self.assertEqual(self._post("/restore", {"serial": "S1", "packages": ["com.sys.one", "bad name"]}), (200, {
+            "success": True, "results": [*untried("com.sys.one"), {"package": "bad name", "status": "failed", "output": "invalid package name"}],
+            "stopped": "The bridge was stopped."}))
+        changes = ("pm disable-user", "pm uninstall", "pm enable", "cmd package install-existing")
+        self.assertFalse([call for call in self.adb.calls if call[-1].startswith(changes)])
+
     def test_failure_printed_with_exit_code_0_is_a_failed_result(self):
         self._phone(change=lambda cmd: (0, "Failure [DELETE_FAILED_INTERNAL_ERROR]", ""))
         with tempfile.TemporaryDirectory() as tmp:
@@ -1522,10 +1682,11 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 self._apply("disable", ["com.sys.one"], tmp)
                 # The model that the CLI gives such a phone, and no hardware serial: adb's serial then says whose snapshot it is.
                 self.assertEqual(json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"], {"serial": "S1", "model": "unknown"})
+            self.assertNotIn("hardwareSerial", self._get("/device?serial=S1")[1])  # nor is the page told one: no field, as from an older bridge
 
     def test_snapshot_names_the_phone_by_the_serial_that_the_cli_knows_it_by(self):
         """The CLI takes the first of three properties that names a serial. A snapshot of the bridge that held another one,
-        or none, would not be this phone's for the CLI's --restore."""
+        or none, would not be this phone's for the CLI's --restore. GET /device tells the page the same one."""
         self._phone()
         phone = self.adb.answers["shell"]
         for props, serial in (({"ro.serialno": "HW1", "ro.boot.serialno": "BOOT1", "persist.adb.wifi.guid": "adb-GUID1"}, "HW1"),
@@ -1536,6 +1697,7 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
                 self._apply("disable", ["com.sys.one"], tmp)
                 device = json.loads(next(Path(tmp).iterdir()).read_text(encoding="utf-8"))["device"]
             self.assertEqual(device, {"serial": "S1", "model": "unknown", "hardware_serial": serial})
+            self.assertEqual(self._get("/device?serial=S1")[1]["hardwareSerial"], serial)
             cli = DeviceIdentityManager(SimpleNamespace(getprop=lambda prop, serial=None, props=props: props.get(prop, "")))
             self.assertEqual(cli.resolve_physical_id("192.168.1.50:5555"), serial)  # over Wi-Fi, where adb's name is no serial
 
@@ -2508,6 +2670,38 @@ class TestBridgeHttpEndpoints(unittest.TestCase):
             with mock.patch.object(bridge_server, "new_pairing_manager", side_effect=error):
                 status, data = self._post("/pair/qr", {})
             self.assertEqual((status, data["code"], data["success"]), (502, code, False))
+
+    def test_pair_qr_is_refused_when_adb_has_no_mdns_discovery(self):
+        """The phone that scans the code announces itself over adb's mDNS discovery. Without it the page showed a code
+        that could only run out after two minutes, and then blamed the Wi-Fi network."""
+        refusal = ("QR pairing could not start: adb reports no running mDNS service, so the QR code cannot work. "
+                   "Pair with the six-digit code instead.")
+        timeout = bridge_server.AdbTimeoutError("command timed out after 10s: adb-test mdns check")
+        locked = []  # whether the question was asked inside _PAIR_LOCK, where /pair/status and /pair/cancel would wait for adb
+
+        def asked(answer):
+            def check(_args):
+                locked.append(bridge_server._PAIR_LOCK.locked())
+                return answer
+            return check
+
+        with mock.patch.object(bridge_server, "new_pairing_manager") as factory, mock.patch.object(bridge_server, "_log") as log:
+            for answer in (MDNS_OFF, (0, "ERROR: mdns daemon unavailable\n", ""), (1, "", "adb: unknown command mdns\n")):
+                self.adb.answers["mdns check"] = asked(answer)
+                self.assertEqual(self._post("/pair/qr", {}), (502, {"success": False, "error": refusal, "code": "pair_failed"}), answer)
+            log.assert_called_with(refusal)
+            # An adb that does not answer the question is adb's own error, with its code and status.
+            self.adb.answers["mdns check"] = asked(timeout)
+            self.assertEqual(self._post("/pair/qr", {}), (504, {
+                "success": False, "error": f"QR pairing could not start: {timeout}", "code": "adb_timeout"}))
+        factory.assert_not_called()
+        self.assertEqual((locked, self._get("/pair/status")[1]["state"]), ([False] * 4, "idle"))
+        # A session that is running stays the answer, and adb is not asked.
+        self.adb.answers["mdns check"] = MDNS_UP
+        self._start_pairing()
+        self.adb.answers["mdns check"] = asked(MDNS_OFF)
+        status, data = self._post("/pair/qr", {})
+        self.assertEqual((status, data["code"], len(locked)), (409, "busy", 4))
 
     def test_pair_qr_real_flow_without_connect_port(self):
         """The real QrPairingManager: paired, no connect service on the network, so the port is asked for."""

@@ -114,10 +114,12 @@ class TestWebAppCopy(unittest.TestCase):
             self.assertIn(text, page)
 
     def test_web_app_applies_the_guards(self):
-        """No test runs the WebUSB client or the page. These lines of their source apply the guards, in the order
-        safety.py has them: a change to one of them must be a decision, so it has to be made here too."""
+        """No test runs the WebUSB client, the bridge session or the page. These lines of their source apply the
+        guards, in the order safety.py has them: a change to one of them must be a decision, so it has to be made
+        here too."""
         web = TEST_DIR.parents[1] / "web" / "src"
         source = " ".join((web / "lib" / "webadb.ts").read_text(encoding="utf-8").split()
+                          + (web / "lib" / "bridge-session.ts").read_text(encoding="utf-8").split()
                           + (web / "pages" / "app.astro").read_text(encoding="utf-8").split())
         for line in (
             # WebUSB client: the questions before a change and the end of a run without an answer, the reasons and
@@ -134,6 +136,14 @@ class TestWebAppCopy(unittest.TestCase):
             "if ((action === 'disable' || action === 'uninstall') && CRITICAL_PACKAGES.has(pkg)) {",
             "if (result.status === 'failed') stopped = stopReason(result.output, true);",
             "stopped = stopReason('', false);",
+            # WebUSB client: only pm's own lines of a package list count, a list without a package is no answer, a
+            # name that is no package name gets no command (its last check before the phone's shell), the role of
+            # each package is looked up, and no snapshot of another Android user is imported.
+            r"const packages = [...output.matchAll(/^\s*package:([a-zA-Z0-9._]+)\s*$/gm)].map((line) => line[1]);",
+            "const packages = await this.pmList('pm list packages -u --user 0'); if (packages.length === 0) throw new Error(NO_PACKAGES);",
+            "if (!isPackageName(pkg)) { results.push({ package: String(pkg), status: 'failed', output: 'invalid package name' }); continue; }",
+            "const role = inUse.get(pkg);",
+            "if (String(file.user ?? 0) !== '0') { throw new Error(",
             # Its commands. A release without install-existing gets `pm enable` alone.
             "action === 'disable' ? `pm disable-user --user 0 ${pkg}` : `pm uninstall -k --user 0 ${pkg}`",
             "if (!noInstallExisting(this.currentDevice)) steps.push(await this.run(`cmd package install-existing --user 0 ${pkg}`));",
@@ -142,10 +152,58 @@ class TestWebAppCopy(unittest.TestCase):
             # package that is no system app, no /restore call on such a release, and no result for a package that
             # gets no command.
             "return transport === 'bridge' && !session.has('execute.guards')",
+            # The bridge session: that answer is of the bridge process that runs now. Another boot id than the list
+            # before had, or none after one, is another process (a bridge older than v1.4.0 reports none), and so
+            # may be the process of the first list after /health was read: a hidden tab waits in between. What the
+            # process can do is read before its first list is published and published with it, and a read that
+            # failed publishes nothing. It is one string here, so that nothing is published between the two.
+            "this.set({ phase: 'ready', health, link: 'ok', error: null, listed: false }); void this.monitor(run, interactive);",
+            ("const stale = !this.state.listed || list.bootId !== boot; const health = stale ? await this.readHealth(run) : null; "
+             "if (this.run !== run) return; failures = 0; const news = !longPoll || stale || list.revision !== since; "
+             "since = list.revision; boot = list.bootId; "
+             "this.set({ ...(health ? { health } : {}), devices: list.devices, listed: true, link: 'ok', error: null });"),
+            ("const health = await this.client.checkHealth({ signal: this.session.signal }); if (this.run !== run) return null; "
+             "if (!health.ok) throw toBridgeError(health.error ?? 'The local bridge did not report what it can do.'); "
+             "this.capabilities = new Set(health.capabilities); return health; }"),
             "if (noInstallExisting(device)) return NO_INSTALL_EXISTING;",
             "return uninstallOff() || (systemApps?.has(pkg) ? '' : NOT_SYSTEM_APP);",
             "if (action !== 'enable' || noInstallExisting(device)) {",
             "const packages = noInstallExisting(device) ? named.filter((pkg) => !before.has(pkg)) : named;",
+            # The page: only a package name becomes a row, is run or is restored from a snapshot, no run starts
+            # while the phone is in trouble, no Tier 4 package is frozen or uninstalled, and neither a Freeze nor an
+            # Uninstall changes anything when its snapshot cannot be saved. A Restore saves none: it is the way back.
+            "if (!/^[a-zA-Z0-9._]+$/.test(pkg) || seen.has(pkg)) continue;",
+            # The two questions of a run are asked again after the answer to the confirmation, as its first lines:
+            # the phone's trouble, and whether the bridge that answers now applies the guards. It is one string
+            # here, so that both stay before the first line that works on the packages.
+            ("if (phoneTrouble()) { log('ERROR', 'Nothing was changed: the phone is not reachable.'); return; } "
+             "// Asked afresh as well: the bridge that answers now may be another one than at the question. "
+             "const refused = action === 'enable' ? '' : whyNoChange(); if (refused) { log('BLOCKED', `Nothing was changed. ${refused}`); return; } "
+             "const unique = [...new Set(packages)].filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));"),
+            "const unique = [...new Set(packages)].filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));",
+            "const blocked = unique.filter((pkg) => CRITICAL_PACKAGES.has(pkg) && action !== 'enable'); const actionable = unique.filter((pkg) => !blocked.includes(pkg));",
+            "const snapshot = action === 'enable' ? null : makeSnapshot(action, actionable); if (snapshot) {",
+            "if (!saveLocalSnapshot(snapshot)) { const message = 'Nothing was changed.",
+            "log('ERROR', message); window.alert(message); return; }",
+            "const named = snap.packages.filter((pkg) => /^[a-zA-Z0-9._]+$/.test(pkg));",
+            # WebUSB client: the new snapshot is the first of the stored ones, so the cap drops the oldest and never
+            # the new one. It counts as saved only after the browser took it, and a refused write says no. The
+            # string ends with the end of the function: nothing after the `catch` changes the answer.
+            ("const updated = [snapshot, ...current.filter((s) => s.id !== snapshot.id)].slice(0, 50); "
+             "localStorage.setItem(STORAGE_KEY, JSON.stringify(updated)); return true; } catch { // Storage quota exceeded or storage blocked return false; } }"),
+            # The page: the run starts where the snapshot block ends, and the block ends with the refusal of a save
+            # that failed. It is one string here, so that the save and its refusal stay before the run. The run
+            # takes the list that the filters left, and so does the Restore of a snapshot.
+            ("window.alert(message); return; } "
+             "log('INFO', `Snapshot ${snapshot.id} saved locally before ${action} of ${actionable.length} package(s).`); } busy = true; updateCounts(); "
+             "const origin = runOrigin(); try { for (const pkg of actionable) log('EXEC', commandFor(action, pkg), true); "
+             "const batch = await executeOnDevice(action, actionable);"),
+            "const batch = await executeOnDevice('enable', packages, before);",
+            # The page: a snapshot that the rule of guards.ts does not know as the open phone's is restored only
+            # after a question, which shows the serials that the rule compared.
+            "return ownSnapshot(snap, open, bridgeEntry?.transport === 'emulator');",
+            "const { own, theirs, mine } = ownedBy(snap, device); const question = `This snapshot was taken on ${snap.model} (serial ${theirs}), not on",
+            "the connected ${device.model} (serial ${mine}). Restore it on this device anyway?`; if (!own && theirs && !window.confirm(question)) return;",
             # The page: an answer to the confirmation is for the packages that the dialog showed. A request for a
             # run is dropped while a confirmation waits for its answer, or for the `close` event that acts on it.
             "if (busy || pending || phoneTrouble() || !device || chosen.length === 0) return;",
@@ -153,12 +211,23 @@ class TestWebAppCopy(unittest.TestCase):
             # an answer to it. That is the second click of a fast double-click on a row button. The focus goes
             # back to Cancel, so that Enter does not confirm either.
             "if (event.detail > 0 && event.timeStamp - confirmOpened < 500) { event.preventDefault(); confirmDialog.querySelector<HTMLElement>('[autofocus]')?.focus(); }",
+            # The page: the confirmation of a Freeze marks each package that is not a system app with the tag of its
+            # table row. A rule is matched by the package name alone, so the list can hold an app the user installed.
+            "if (action === 'disable' && systemApps && !systemApps.has(pkg)) item.append(' ', notSystem.cloneNode(true));",
         ):
             self.assertIn(line, source)
-        # The rules that these lines call are the ones of guards.ts, which the cases of safety_cases.json run.
-        imported = source.partition(" } from './guards';")[0].rpartition("import { ")[2].split(", ")
-        for name in ("IN_USE_SCRIPT", "parseInUse", "pmSucceeded", "stopReason"):
-            self.assertIn(name, imported)
+        # The bridge session publishes a device list in that one place only. A second one, as in a line above the
+        # read of what the bridge can do, would show a list with what the process before it could do.
+        for once in ("listed: true", "devices: list.devices"):
+            self.assertEqual(source.count(once), 1, once)
+        # The rules that these lines call are the ones of guards.ts, which web/tests/guards.test.ts runs: on the
+        # cases of safety_cases.json, and the two that the table lacks (what a package name is, whether a snapshot is
+        # of the open phone) on cases of its own. The client imports them as './guards', the page as '../lib/guards'.
+        for module, names in (("./guards", ("IN_USE_SCRIPT", "isPackageName", "parseInUse", "pmSucceeded", "stopReason")),
+                              ("../lib/guards", ("ownSnapshot",))):
+            imported = source.partition(f" }} from '{module}';")[0].rpartition("import { ")[2].split(", ")
+            for name in names:
+                self.assertIn(name, imported)
 
 
 class TestProtectedReason(unittest.TestCase):

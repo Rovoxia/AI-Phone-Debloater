@@ -9,6 +9,10 @@ set "ROOT_DIR=%BIN_DIR%..\.."
 :: Paths stay quoted inside ( ) blocks: an unquoted ")" from a folder like "name (1)" ends the block.
 :: pushd, not cd: the checks below run in the tool's folder, because cmd, "where" and "python -c" all look in
 :: the current folder first. popd returns to the user's folder before the engine starts.
+:: Without VERSION the launcher was started without its folder, for example from inside a ZIP file. The window of a
+:: double click must not close before the message is read: "pause", but only at the console (find_console at the end
+:: of this file). No pushd has run on that path, so the current folder is still the user's:
+:: NoDefaultCurrentDirectoryInExePath keeps cmd.exe from starting a "powershell" that lies there.
 if exist "%CLI_DIR%\VERSION" (
     set /p APP_VERSION=<"%CLI_DIR%\VERSION"
     pushd "%CLI_DIR%"
@@ -17,14 +21,21 @@ if exist "%CLI_DIR%\VERSION" (
     pushd "%ROOT_DIR%"
 ) else (
     echo [ERROR] VERSION file not found at "%CLI_DIR%\VERSION" or "%ROOT_DIR%\VERSION"
+    echo [INFO] If you started this launcher from inside a ZIP file, unpack the whole ZIP file first. Then start cli\bin\debloat.bat in the unpacked folder.
+    set "NoDefaultCurrentDirectoryInExePath=1"
+    call :find_console
+    if defined CONSOLE pause
     goto :end_1
 )
 
+:: The lines that the launcher prints around the engine go to the error stream: the standard output is then that of
+:: the engine alone, so a script can read it. The blank in front of ">&2" stays: cmd.exe reads a digit that stands
+:: right in front of ">" as the number of a stream.
 title AI-Phone-Debloater v%APP_VERSION%
-echo ========================================================
-echo   AI-Phone-Debloater v%APP_VERSION% (No Root - Safe Debloat)
-echo ========================================================
-echo.
+echo ======================================================== >&2
+echo   AI-Phone-Debloater v%APP_VERSION% (No Root - Safe Debloat) >&2
+echo ======================================================== >&2
+echo.>&2
 
 :: Detect Python 3.11+
 set "PY="
@@ -38,10 +49,11 @@ if not defined PY (
     )
 )
 
-:: Two moments need a person at the keyboard: the question before a Python install, and the "pause" at the end,
-:: which keeps the window of a double click open. In front of each the launcher finds out whether standard input
-:: is the console: find_console at the end of this file. A pipe, a file and NUL are not: a question there waits
-:: without end for an answer, or gets none. No other start makes the check: it costs a start of PowerShell.
+:: Three moments need a person at the keyboard: the "pause" after the error above, the question before a Python
+:: install, and the "pause" at the end, which keeps the window of a double click open. In front of each the launcher
+:: finds out whether standard input is the console: find_console at the end of this file. A pipe, a file and NUL are
+:: not: a question there waits without end for an answer, or gets none. No other start makes the check: it costs a
+:: start of PowerShell.
 set "CONSOLE="
 if not defined PY call :find_console
 
@@ -104,7 +116,7 @@ if not defined PY (
     pause
     goto :end_1
 )
-echo [OK] Python runtime: %PY%
+echo [OK] Python runtime: %PY% >&2
 
 :: Lets the engine and the bridge download Android platform-tools into the tools folder beside bin\ when a
 :: command needs adb and no adb is found. A value the user has set is kept: 0 forbids the download.
@@ -116,17 +128,17 @@ if not defined AI_PHONE_DEBLOATER_FETCH_ADB set "AI_PHONE_DEBLOATER_FETCH_ADB=1"
 :: The engine starts in the folder the user called from, so a relative path in an argument (--packages-from,
 :: --report-json, --export-ai) means the file there. NoDefaultCurrentDirectoryInExePath: cmd must not take a
 :: "python" that lies in that folder when PY is a bare name.
-echo Launching debloat engine...
-echo.
+echo Launching debloat engine... >&2
+echo.>&2
 set "ENGINE_ARGS=%*"
 popd
 set "NoDefaultCurrentDirectoryInExePath=1"
 "%PY%" "%CLI_DIR%\src\debloat_engine.py" %*
 set "RC=%ERRORLEVEL%"
-echo.
-echo ========================================================
-echo Debloat engine finished.
-echo ========================================================
+echo.>&2
+echo ======================================================== >&2
+echo Debloat engine finished. >&2
+echo ======================================================== >&2
 :: After a start without arguments the window of a double click stays open until its last lines are read: "pause".
 :: Only at the console: elsewhere "pause" can wait without end for a key.
 if defined ENGINE_ARGS exit /b %RC%

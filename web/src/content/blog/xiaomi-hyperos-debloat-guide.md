@@ -4,11 +4,11 @@ seoTitle: Xiaomi, Redmi and POCO Debloat Guide
 description: Turn off MIUI System Ads, analytics, GetApps and other preinstalled HyperOS and MIUI apps over ADB, without root. All Xiaomi rules by tier, with the undo steps.
 answer: >-
   Turn on USB debugging, including the two extra Xiaomi switches, connect the phone to a computer and run
-  AI Phone Debloater. Its Tier 1 rules disable the MIUI System Ads service, analytics and logging
-  services, GetApps and Xiaomi's bundled browser, video, music and payment apps. Nothing is rooted, and a
-  snapshot taken first lets you restore the apps.
+  AI Phone Debloater. Tier 1 disables the MIUI System Ads service, analytics and logging services,
+  GetApps and Xiaomi's bundled browser, video and music apps. Xiaomi Cloud and Mi Pay stay on. Nothing
+  is rooted, and a snapshot lets you restore the apps.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-21
 category: Brand guides
 tags: [Xiaomi, Redmi, POCO, HyperOS, MIUI]
 oemIds: [xiaomi]
@@ -20,33 +20,29 @@ Phones that report Xiaomi, Redmi or POCO as their manufacturer. AI Phone Debloat
 
 ## What do the Xiaomi rules turn off?
 
-Most Xiaomi rules are Tier 1 (Safe). The table at the top of this page has the counts, and the [full list](#rules) at the end has every package. They fall into four groups:
+Most Xiaomi rules are Tier 1 (Safe). The table at the top of this page has the counts, and the [full list](#rules) at the end has every package. The Tier 1 rules fall into three groups:
 
 - **Ads.** MIUI System Ads (`com.miui.msa.global`), which the rule file describes as the service that shows popups and banners inside system apps such as Themes, Security and File Manager. Also Wallpaper Carousel on the lock screen, Mi Credit and the Yellow Pages directory.
 - **Analytics and logging.** MIUI Analytics, the MIUI background daemon, Mi Bug Report, and Services and Feedback.
-- **Bundled apps.** GetApps, Mi Browser, Mi Video, Mi Music, Mi Pay, Mi Weather, Mi Scanner, ShareMe, Mi Compass, Quick Apps and the Clean Master engine.
-- **Xiaomi Cloud.** Cloud backup, the cloud service and its system package, and Mi Cloud Sync.
+- **Bundled apps.** GetApps, Mi Browser, Mi Video, Mi Music, Mi Weather, Mi Scanner, ShareMe, Mi Compass, Quick Apps and the Clean Master engine.
 
-Mi Notes is in Tier 2 (Advanced), because some people keep their notes in it. So is Joyose, Xiaomi's performance service: with it off, its game tuning and app throttling stop, so games can run differently. Tier 3 selects nothing here: neither the Xiaomi file nor the universal file has a Tier 3 rule.
+Tier 2 (Advanced) holds what some people rely on. Xiaomi Cloud is there: cloud backup, the cloud service and its system package, and Mi Cloud Sync. So are Mi Pay and the Mi Pay wallet for India. Mi Notes is in Tier 2 because some people keep their notes in it. So is Joyose, Xiaomi's performance service: with it off, its game tuning and app throttling stop, so games can run differently. Tier 3 selects nothing here: neither the Xiaomi file nor the universal file has a Tier 3 rule.
 
-The tool also loads the [universal rules](/oems/universal) for partner and carrier apps that ship on many brands.
+The tool also loads the [universal rules](/oems/universal) for partner and carrier apps that ship on many brands, and for some of Google's own apps.
 
-## Do you use Xiaomi Cloud? Read this first
+## Do you use Xiaomi Cloud or Mi Pay?
 
-The Xiaomi Cloud packages are in Tier 1, so `--tier 1` turns them off with everything else. Photos, contacts, messages, notes and bookmarks then stop syncing to Xiaomi's servers. Files already on the phone are not touched.
+Then leave Tier 2 alone. The Xiaomi Cloud packages and Mi Pay are in Tier 2, so `--tier 1` does not touch them: photos, contacts, messages, notes and bookmarks keep syncing to Xiaomi's servers, and Mi Pay keeps working.
 
-If you want to keep Xiaomi Cloud, apply Tier 1 and then switch these four back on:
+If you do not use Xiaomi Cloud and want it off, name its packages. This previews the change:
 
 ```bash
-adb shell pm enable --user 0 com.miui.cloudbackup
-adb shell pm enable --user 0 com.miui.cloudservice
-adb shell pm enable --user 0 com.miui.cloudservice.syspack
-adb shell pm enable --user 0 com.miui.micloudsync
+python cli/src/debloat_engine.py --package com.miui.cloudbackup --package com.miui.cloudservice --package com.miui.cloudservice.syspack --package com.miui.micloudsync --dry-run
 ```
 
-The menu's "Pick packages to restore" option does the same for the packages you tick in a list. In the [web app](/app) you choose the packages yourself, so you can leave these four out from the start.
+Run it again without `--dry-run` to apply it. Photos, contacts, messages, notes and bookmarks then stop syncing to Xiaomi's servers. Files already on the phone are not touched. `--tier 2` turns these packages off too, along with every other Tier 2 rule, so read its dry run first. In the [web app](/app) you choose the packages yourself.
 
-## What else will you notice?
+## What will you notice after Tier 1?
 
 - **Fewer ads in system apps.** That is what the MIUI System Ads rule is for. The rules do not cover every ad setting, so an app can still show its own promotions.
 - **No Wallpaper Carousel** on the lock screen.

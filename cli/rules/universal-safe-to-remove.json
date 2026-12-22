@@ -1,7 +1,7 @@
 {
   "manufacturer": "Universal (All OEMs)",
   "version": "1.0.0",
-  "description": "Cross-brand bloatware present on multiple OEM devices, including Meta/Facebook preloads, Microsoft preloads, Netflix, Amazon, diagnostic loggers, telemetry trackers, and carrier bloatware.",
+  "description": "Cross-brand bloatware present on multiple OEM devices, including Meta/Facebook preloads, Microsoft preloads, Netflix, Amazon, some of Google's own apps, diagnostic loggers, telemetry trackers, and carrier bloatware.",
   "rule": "universal-safe-to-remove",
   "rules": [
     {
@@ -361,7 +361,7 @@
       "package": "com.qualcomm.atfwd",
       "name": "Qualcomm AT Forwarding Service",
       "tier": 1,
-      "category": "telemetry",
+      "category": "optional_feature",
       "description": "Modem AT command router and diagnostic bridge.",
       "safe_to_remove": true,
       "recommended_action": "disable"
@@ -392,6 +392,152 @@
       "description": "Auto-connects device to carrier-sponsored public Wi-Fi hotspots and logs network telemetry.",
       "safe_to_remove": true,
       "recommended_action": "disable"
+    },
+    {
+      "package": "com.google.android.accessibility.soundamplifier",
+      "name": "Sound Amplifier",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Headphone audio enhancement accessibility tool that amplifies quiet sounds and filters ambient noise.",
+      "breaks": "Sound Amplifier no longer boosts quiet sounds or filters background noise through headphones.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.projection.gearhead",
+      "name": "Android Auto",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "In-car infotainment display projection for navigation, calls, and audio. Safe to disable if you do not use your phone with a car dashboard.",
+      "breaks": "Android Auto stops: no navigation, calls or audio on your car's display.",
+      "safe_to_remove": true,
+      "recommended_action": "disable"
+    },
+    {
+      "package": "com.google.android.videos",
+      "name": "Google TV (Play Movies & TV)",
+      "tier": 1,
+      "category": "bloatware",
+      "description": "Movie rental store, streaming aggregator, and virtual remote app.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.magazines",
+      "name": "Google News",
+      "tier": 1,
+      "category": "bloatware",
+      "description": "News headline feed and publication subscription reader.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.subscriptions.red",
+      "name": "Google One",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Google One app for managing your Google cloud storage. Available on the Play Store.",
+      "breaks": "You lose the Google One app for managing your Google cloud storage.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.youtube.music",
+      "name": "YouTube Music",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Official YouTube Music streaming app. Reinstallable from Google Play Store if desired.",
+      "breaks": "You lose the YouTube Music app.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.wellbeing",
+      "name": "Digital Wellbeing",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Logs app foreground usage, notification counts, and unlock frequency for Digital Wellbeing. Disabling stops that logging and the Wellbeing dashboard.",
+      "breaks": "App usage tracking, usage limits and the Digital Wellbeing dashboard stop, and Settings can show an empty entry.",
+      "safe_to_remove": true,
+      "recommended_action": "disable"
+    },
+    {
+      "package": "com.google.android.apps.walletnfcrel",
+      "name": "Google Wallet (Quick Access Wallet)",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "NFC payment pass and loyalty card hub accessible from lockscreen and quick settings. Safe to disable if not using mobile contactless pay.",
+      "breaks": "Google Wallet stops: no contactless payments, passes or loyalty cards from it.",
+      "safe_to_remove": true,
+      "recommended_action": "disable"
+    },
+    {
+      "package": "com.google.audio.hearing.visualization.accessibility.scribe",
+      "name": "Live Transcribe",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Real-time speech-to-text accessibility transcription service.",
+      "breaks": "Live Transcribe speech-to-text and Sound Notifications stop working.",
+      "safe_to_remove": true,
+      "recommended_action": "disable"
+    },
+    {
+      "package": "com.google.android.marvin.talkback",
+      "name": "Android Accessibility Suite (TalkBack)",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Screen reader for visually impaired users. Safe to disable if you do not use screen reader spoken feedback.",
+      "breaks": "The TalkBack screen reader and the rest of the Android Accessibility Suite stop working.",
+      "safe_to_remove": true,
+      "recommended_action": "disable"
+    },
+    {
+      "package": "com.google.android.apps.nbu.files",
+      "name": "Files by Google",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Google's file manager and junk cleaner. Reinstallable from Play Store.",
+      "breaks": "You lose Files by Google, which is the only file manager on some phones.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.fitness",
+      "name": "Google Fit",
+      "tier": 1,
+      "category": "bloatware",
+      "description": "Activity tracking and step counter application.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.docs",
+      "name": "Google Drive",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Google Drive cloud document viewer and backup client.",
+      "breaks": "You lose the Google Drive app for viewing and backing up files.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.tachyon",
+      "name": "Google Meet",
+      "tier": 2,
+      "category": "optional_feature",
+      "description": "Video conferencing and calling app. Safe to remove if using WhatsApp, Telegram, or Zoom.",
+      "breaks": "You lose Google Meet video calls.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
+    },
+    {
+      "package": "com.google.android.apps.podcasts",
+      "name": "Google Podcasts",
+      "tier": 1,
+      "category": "bloatware",
+      "description": "Deprecated podcast player application.",
+      "safe_to_remove": true,
+      "recommended_action": "uninstall"
     },
     {
       "package": "com.android.traceur",
@@ -533,7 +679,7 @@
     {
       "package": "com.vcast.mediamanager",
       "name": "Verizon Cloud",
-      "tier": 1,
+      "tier": 2,
       "category": "carrier",
       "description": "Verizon Cloud app: carrier media sync and cloud storage.",
       "breaks": "You lose the Verizon Cloud app, so its media sync and storage stop.",

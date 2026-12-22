@@ -11,7 +11,7 @@ import { Adb, AdbDaemonTransport } from '@yume-chan/adb';
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from '@yume-chan/adb-daemon-webusb';
 import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
 import rulesData from '../data/rules-dataset.json';
-import { IN_USE_SCRIPT, NO_PACKAGES, PM_FAILED, parseInUse, pmSucceeded, stopReason, type ShellResult } from './guards';
+import { IN_USE_SCRIPT, NO_PACKAGES, PM_FAILED, isPackageName, parseInUse, pmSucceeded, stopReason, type ShellResult } from './guards';
 
 // The page and ./bridge-session.ts import the names of both clients from this file.
 export * from './bridge-client';
@@ -22,6 +22,8 @@ export interface DeviceInfo {
   model: string;
   androidVersion: string;
   sdkVersion?: string;
+  /** The phone's own serial number, as the bridge read it when the phone was opened. Never over WebUSB. */
+  hardwareSerial?: string;
   connectionType: 'webusb' | 'bridge';
 }
 
@@ -248,6 +250,7 @@ export class WebAdbClient {
    * uninstalled (restore could not bring another one back) and none on a release before
    * Android 8.0 (it has no install-existing), and the run stops when going on
    * cannot work or when `signal` aborts. The packages after that point are 'not_attempted'.
+   * A name that isPackageName() refuses gets no command: its result is 'failed'.
    * Throws before any package is touched when the phone does not say which apps are in use or,
    * for an uninstall, which apps are system apps.
    * `onProgress` is called before each package that is sent to the phone, with its place in
@@ -279,6 +282,12 @@ export class WebAdbClient {
     const results: ExecutionResult[] = [];
     let stopped = '';
     for (const pkg of packages) {
+      // The last check before the phone's shell, as the engine and the bridge have one of their
+      // own. The bridge answers the same for such a name, and the run goes on.
+      if (!isPackageName(pkg)) {
+        results.push({ package: String(pkg), status: 'failed', output: 'invalid package name' });
+        continue;
+      }
       const role = inUse.get(pkg);
       const reason = role
         ? `In use as the phone's ${role}.`
@@ -367,6 +376,10 @@ export interface DebloatSnapshot {
   model: string;
   manufacturer: string;
   serial: string;
+  /** The phone's own serial number, when it was known: by it ownSnapshot() of ./guards.ts knows the phone. */
+  hardwareSerial?: string;
+  // The page saves no snapshot before a Restore now. 'enable' is found in snapshots that older
+  // versions stored and in imported files.
   action: 'disable' | 'uninstall' | 'enable';
   // Always 'apply' now. 'dry-run' is only found in snapshots stored by older versions.
   mode: 'dry-run' | 'apply';
@@ -400,6 +413,7 @@ export function toWebSnapshot(file: any): Partial<DebloatSnapshot> | null {
     model: file.device?.model,
     manufacturer: file.device?.manufacturer,
     serial: file.device?.serial,
+    hardwareSerial: file.device?.hardware_serial,
     action: file.action,
     // A package that was not installed for the user before the change is not put back.
     packages: entries.filter((entry) => entry.installed_user0 !== false).map((entry) => entry.name),

@@ -268,7 +268,12 @@ const stats = [
                   <td>{BRAND_BY_ID[rule.oemId].shortName}</td>
                   <td><TierBadge tier={rule.tier} compact sprite /></td>
                   <td data-label={tierFor(rule.tier).id === 4 ? undefined : 'Suggested action'}>{actionLabel(rule)}</td>
-                  <td>{rule.description}</td>
+                  <td>
+                    {rule.description}
+                    {rule.breaks && (
+                      <span class="mt-1 block"><span class="font-medium text-ink">While it is off:</span> {rule.breaks}</span>
+                    )}
+                  </td>
                 </tr>
               ))
             }

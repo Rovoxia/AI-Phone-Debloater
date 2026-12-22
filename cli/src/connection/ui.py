@@ -24,8 +24,14 @@ from .exceptions import (
     OperationCancelledError,
     PairingError,
 )
-from .manager import ConnectionManager
+from .manager import PAIRING_CODE_KEYS, ConnectionManager
 from .models import DeviceInfo
+
+# The questions of a pairing with the 6-digit code, for the wizard here and for the menu of the engine. The phone shows
+# two addresses, and each question names the screen that shows the one it asks for.
+PAIRING_ADDRESS_PROMPT = "Enter Pairing IP:Port (shown under 'Pair device with pairing code'): "
+PAIRING_CODE_PROMPT = "Enter 6-digit Pairing Code: "
+CONNECT_ADDRESS_PROMPT = "Enter Connection IP:Port (shown on main Wireless debugging screen): "
 
 
 # ANSI Color formatting matching debloat_engine.py
@@ -261,10 +267,9 @@ class ConnectionUI:
         self.mgr.initialize()
         # The phone that scans the code announces itself over mDNS. Without it the wait below could only run out.
         if not self.mgr.mdns.check_mdns():
-            # This text is shown in the main menu and in the menu of connection_wizard(), and the keys differ: both ways are named.
             raise DiscoveryError(
                 "adb reports no running mDNS service. The QR code cannot work without it. "
-                "Pair with the 6-digit code instead (main menu: w, then 3; connection menu: 3, then 2), "
+                f"Pair with the 6-digit code instead ({PAIRING_CODE_KEYS}), "
                 "or pass --wireless IP:PORT for a phone that is already paired."
             )
 
@@ -349,8 +354,8 @@ class ConnectionUI:
             return dev
 
         elif sub == "2":
-            pair_ep = ask("Enter Pairing IP:Port (shown under 'Pair with pairing code'): ").strip()
-            code = ask("Enter 6-digit Pairing Code: ").strip()
+            pair_ep = ask(PAIRING_ADDRESS_PROMPT).strip()
+            code = ask(PAIRING_CODE_PROMPT).strip()
             if not pair_ep or not code:
                 return None
             ok, msg = self.mgr.pair_wireless_code(pair_ep, code)
@@ -358,7 +363,7 @@ class ConnectionUI:
                 print(red(f"Pairing failed: {msg}"))
                 return None
             print(green("Pairing succeeded!"))
-            conn_ep = ask("Enter Connection IP:Port (shown on main Wireless debugging screen): ").strip()
+            conn_ep = ask(CONNECT_ADDRESS_PROMPT).strip()
             if conn_ep:
                 dev = self.mgr.connect_wifi(conn_ep)
                 self.print_connected_device_banner(dev)

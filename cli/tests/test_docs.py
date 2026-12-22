@@ -4,39 +4,28 @@ AI-Phone-Debloater — The documents quote rule counts and one tool version; thi
 
 import json
 import re
+import sys
 import unittest
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "cli") not in sys.path:  # generate_rules_dataset.py is in cli/
+    sys.path.insert(0, str(ROOT / "cli"))
+
+# The patterns of the places that quote a count. The generator writes the counts there with its switch --docs.
+from generate_rules_dataset import BADGE, FILE_ROWS, FILE_TOTALS, SUMS, TIER_COUNTS
+
 DOCS = ("README.md", "QUICKSTART.md", "SECURITY.md", "SAFETY_GUIDELINES.md", "CONTRIBUTING.md", "AGENTS.md",
         "prompt/master-prompt.md", "web/public/llms.txt", "web/public/llms-full.txt", "web/public/pricing.md")
 ABOUT_RULES = re.compile(r"rule|package|tier|critical|protected|\.json", re.IGNORECASE)
 CODE_SPAN = re.compile(r"`[^`]*`")
 # A bare number of two to four digits: not part of a version, a date, a port, a path, an id or a percentage.
 NUMBER = re.compile(r"(?<![\w.:/#-])\d{2,4}(?![\w%.:/-])")
-BADGE = re.compile(r"Rules-(\d+)%20Packages")
-# The forms in which a document states the count of each tier: the document, the pattern, and whether the tier is its
-# first group. Each form states all four tiers.
-TIER_COUNTS = (
-    ("README.md", r"^\| \*\*Tier ([1-4])\*\* \|[^|]*\| (\d+) (?:rules|packages):", True),
-    ("web/public/llms.txt", r"(\d+) Tier ([1-4]) \(", False),
-    ("web/public/llms-full.txt", r"(\d+) Tier ([1-4]) \(", False),
-    ("web/public/llms-full.txt", r"^\| ([1-4]) \| \w+ \| (\d+) \|", True),
-    ("web/public/pricing.md", r"Tier ([1-4]) \w+ \((\d+)", True),
-)
-# The lines that state a sum: the document, the pattern, and what its groups count.
-SUMS = (
-    ("README.md", r"sentinel blacklist of (\d+) Tier 4 critical packages", ("Tier 4",)),
-    ("README.md", r"^\*\*Total:\*\* (\d+) unique packages across \d+ rule databases \((\d+) removable bloat \+ (\d+) Tier 4 critical",
-     ("all rules", "Tiers 1 to 3", "Tier 4")),
-    ("web/public/llms.txt", r"The rule set has (\d+) rules:", ("all rules",)),
-    ("web/public/llms-full.txt", r"^- (\d+) curated rules:.* (\d+) rules can be acted on", ("all rules", "Tiers 1 to 3")),
-    ("web/public/pricing.md", r"^- (\d+) curated rules in four tiers", ("all rules",)),
-)
 RUFF = re.compile(r"ruff==(\d+(?:\.\d+)*)")
 # A pip command that installs ruff without "ruff==": up to the next "&", "|" or ";".
 RUFF_UNPINNED = re.compile(r"pip install(?![^&|;]*ruff==)[^&|;]*\bruff\b")
+WRITE_COUNTS = "Run `python cli/generate_rules_dataset.py --docs`. If the line has a new form, first update its pattern in that script: "
 
 
 def read(path):
@@ -76,7 +65,7 @@ class TestQuotedCounts(unittest.TestCase):
                 stated = [pair if tier_first else pair[::-1] for pair in re.findall(pattern, read(doc), re.MULTILINE)]
                 # Sets of pairs, not a dict: a dict keeps the last statement of a tier, so a stale one before it would pass.
                 self.assertEqual({(int(tier), int(count)) for tier, count in stated}, set(self.per_tier.items()),
-                                 "Update the count. If the line has a new form, update its pattern in TIER_COUNTS.")
+                                 WRITE_COUNTS + "TIER_COUNTS.")
 
     def test_a_line_that_states_a_sum_states_the_current_one(self):
         for doc, pattern, counted in SUMS:
@@ -84,21 +73,19 @@ class TestQuotedCounts(unittest.TestCase):
                 # findall gives a text for one group and a tuple for more.
                 stated = [(match,) if isinstance(match, str) else match for match in re.findall(pattern, read(doc), re.MULTILINE)]
                 self.assertEqual([dict(zip(counted, map(int, numbers))) for numbers in stated], [{name: self.sums[name] for name in counted}],
-                                 "Update the number. If the line has a new form, update its pattern in SUMS.")
+                                 WRITE_COUNTS + "SUMS.")
 
     def test_a_row_that_names_a_rule_file_states_the_count_of_that_file(self):
-        readme, reference = read("README.md"), read("web/public/llms-full.txt")
-        # README: the OEM Coverage Matrix. llms-full.txt: the table of section 5, with the split by tier.
+        (readme, row), (reference, row_with_split) = FILE_ROWS
         # Sets of every match: a second row or sentence of the same form with a stale number fails too.
-        self.assertEqual(set(re.findall(r"\(cli/rules/([\w-]+\.json)\) \| (\d+) \|", readme)),
+        self.assertEqual(set(re.findall(row, read(readme))),
                          {(name, str(count)) for name, count in self.per_file.items()})
         self.assertEqual({(name, count, split.strip()) for name, count, split
-                          in re.findall(r"^\| `([\w-]+\.json)` \|[^|]*\| (\d+) \|([^|]*)\|", reference, re.MULTILINE)},
+                          in re.findall(row_with_split, read(reference), re.MULTILINE)},
                          {(name, str(count), "blocked" if self.split[name, 4] else " / ".join(str(self.split[name, tier]) for tier in (1, 2, 3)))
                           for name, count in self.per_file.items()})
-        files = {str(len(self.per_file))}
-        self.assertEqual(set(re.findall(r"across (\d+) rule databases", readme)), files)
-        self.assertEqual(set(re.findall(r"`cli/rules/` has (\d+) files", reference)), files)
+        for doc, pattern in FILE_TOTALS:
+            self.assertEqual(set(re.findall(pattern, read(doc))), {str(len(self.per_file))})
 
     def test_readme_badge_shows_the_rule_total(self):
         badges = BADGE.findall(read("README.md"))

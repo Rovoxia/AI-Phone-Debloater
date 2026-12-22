@@ -17,6 +17,9 @@ elif [ -f "$ROOT_DIR/VERSION" ]; then
     APP_VERSION=$(tr -d '\r\n' < "$ROOT_DIR/VERSION")
 else
     echo "[ERROR] VERSION file not found at $CLI_DIR/VERSION or $ROOT_DIR/VERSION" >&2
+    # A sync of the one-line install command removes VERSION first and copies it last: one that was stopped leaves the
+    # installed copy without the file. The error then says what to do.
+    echo "[INFO] If this copy came from the one-line install command, an install or update did not finish. Run that command again to complete it." >&2
     exit 1
 fi
 
@@ -37,6 +40,10 @@ find_python() {
         if version="$("$cmd" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); sys.exit(sys.version_info < (3, 11))' 2>/dev/null)"; then
             PY="$cmd"
             return 0
+        # 131: Ctrl+\ ended the check. bash ignores that key, so the loop would go on to the next name and start the tool
+        # with it. Who stops the launcher does not want the tool to start. A Python that ends otherwise is looked at below.
+        elif [ "$?" -eq 131 ]; then
+            exit 131
         # No version printed means it cannot run, like /usr/bin/python3 on a Mac without the developer tools: that is no Python.
         elif [ -n "$version" ] && [ -z "$OLD_PYTHON" ]; then
             OLD_PYTHON="$(command -v "$cmd")"
@@ -115,7 +122,14 @@ if ! find_python; then
         case "$ANSWER" in
             ""|[Yy]|[Yy][Ee][Ss])
                 # eval: the text that was shown is the text that runs. It may ask too, so its stdin is the terminal as well.
-                eval "$INSTALL" </dev/tty || echo "[WARNING] The install command failed." >&2
+                # Its standard output is the terminal too: there a question of the command shows where its answer is read,
+                # and the standard output of the launcher stays that of the engine.
+                eval "$INSTALL" </dev/tty >/dev/tty || {
+                    # 131: Ctrl+\ ended the command, and the launcher ends as in the check of a Python above. A command
+                    # that was stopped has not failed: a Python that it had put in place by then would start the tool.
+                    [ "$?" -ne 131 ] || exit 131
+                    echo "[WARNING] The install command failed." >&2
+                }
                 INSTALL=""
                 find_python || true
                 ;;
@@ -137,12 +151,14 @@ if [ -z "$PY" ]; then
     echo "[ERROR] Python 3.11 or newer is required. $FOUND $HOW" >&2
     exit 1
 fi
-echo "Using Python: $PY"
+# This line and the "Launching" line below go to the error stream: the standard output of the launcher is that of the
+# engine, so a script can read it.
+echo "Using Python: $PY" >&2
 
 # Started from this launcher, the engine may download adb when a command needs it and none is found. A value the user set stays: 0 forbids it.
 export AI_PHONE_DEBLOATER_FETCH_ADB="${AI_PHONE_DEBLOATER_FETCH_ADB-1}"
 
-echo "Launching AI-Phone-Debloater v$APP_VERSION..."
+echo "Launching AI-Phone-Debloater v$APP_VERSION..." >&2
 if [ "$#" -eq 0 ] && [ ! -t 0 ]; then
     if have_terminal; then
         exec "$PY" "$CLI_DIR/src/debloat_engine.py" --interactive </dev/tty

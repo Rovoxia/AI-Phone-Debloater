@@ -224,6 +224,18 @@ class TestLauncherStart(LauncherCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [self.engine_call("3.12.4", "--version")])
 
+    def test_without_the_version_file_the_launcher_says_what_to_do_and_starts_nothing(self):
+        """A sync of the one-line install command removes VERSION first and copies it last: one that was stopped leaves
+        the installed launcher without the file. The error names the two places and says to run that command again."""
+        (self.tmp / "repo" / "VERSION").unlink()
+        self.python("python3", "3.12.4")
+        result = self.run_launcher("--version")
+        cli = self.tmp / "repo" / "cli"
+        self.assertEqual((result.returncode, result.stdout, self.calls()), (1, "", []))
+        self.assertEqual(result.stderr, f"[ERROR] VERSION file not found at {cli}/VERSION or {cli.parent}/VERSION\n"
+                                        "[INFO] If this copy came from the one-line install command, an install or update did not finish. "
+                                        "Run that command again to complete it.\n")
+
     def test_engine_may_fetch_adb_unless_the_user_has_set_the_variable(self):
         self.python("python3", "3.12.4")
         arguments = ("--scan", "--report-json", "my report.json")
@@ -246,7 +258,7 @@ class TestLauncherPython(LauncherCase):
         for minor in newest_first:
             result = self.run_launcher("--version")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"Using Python: python3.{minor}\n", result.stdout)
+            self.assertIn(f"Using Python: python3.{minor}\n", result.stderr)
             (self.bin / f"python3.{minor}").unlink()
         self.assertEqual(self.calls(), [self.engine_call(f"3.{minor}.4", "--version") for minor in newest_first])
 
@@ -256,7 +268,8 @@ class TestLauncherPython(LauncherCase):
         self.python("python3.15", "3.15.1")
         result = self.run_launcher("--version")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Using Python: python3.15\n", result.stdout)
+        # The lines of the launcher itself go to the error stream. Its standard output is that of the engine: here a stub that prints nothing.
+        self.assertEqual((result.stdout, result.stderr), ("", "Using Python: python3.15\nLaunching AI-Phone-Debloater v1.2.3...\n"))
         self.assertEqual(self.calls(), [self.engine_call("3.15.1", "--version")])
 
     def test_python3_and_python_come_before_the_versioned_names(self):
@@ -318,6 +331,18 @@ class TestLauncherPython(LauncherCase):
         self.assertIn("No Python was found", result.stderr)
         self.assertIn(": brew install python\n", result.stderr)
         self.assertEqual(self.calls(), [])
+
+    def test_only_a_check_of_python_that_ctrl_backslash_ended_ends_the_launcher(self):
+        """Ctrl+\\ ends the check of a Python and not bash, which ignores that key: the loop would go on to the next name
+        and start the tool with it. 131 is the exit code of a command that this key ended. A Python that ends with
+        another code cannot run: the next name is tried, as before."""
+        self.python("python3.12", "3.12.4")
+        for code, ends_with, calls in ((131, 131, []), (139, 0, [self.engine_call("3.12.4", "--tier", "1", "--yes")])):
+            with self.subTest(code=code):
+                self.log.unlink(missing_ok=True)
+                self.stub("python3", f"exit {code}\n")
+                result = self.run_launcher("--tier", "1", "--yes")
+                self.assertEqual((result.returncode, self.calls()), (ends_with, calls), result.stderr)
 
     def test_macos_without_homebrew_is_sent_to_python_org(self):
         self.system("Darwin", uid=501)
@@ -446,6 +471,20 @@ class TestLauncherPython(LauncherCase):
         self.assertEqual(self.calls(), [["sudo", *update], update, ["sudo", *install], install, self.engine_call("3.12.4", "--version")])
         self.assertEqual(code, 0, shown)
 
+    def test_what_the_install_command_prints_goes_to_the_terminal_not_to_the_standard_output(self):
+        """The standard output of the launcher is that of the engine: a script that reads it must not get the lines
+        of the package manager in front, and the user must see them."""
+        stock = self.tmp / "stock"
+        stock.mkdir()
+        new = self.python("python3", "3.12.4", folder=stock)
+        move = f"{shlex.quote(shutil.which('mv'))} {shlex.quote(str(new))} {shlex.quote(str(self.bin))}"
+        self.recorder("apt-get", f'if [ "$1" = "install" ]; then echo "Setting up python3"; {move}; fi\n')
+        output = self.tmp / "standard output"
+        command = f"exec {shlex.quote(BASH)} {shlex.quote(str(self.launcher))} --version > {shlex.quote(str(output))}"
+        code, shown = self.on_terminal([BASH, "-c", command], answer=b"y\n")
+        self.assertEqual((code, output.read_text(encoding="utf-8")), (0, ""), shown)
+        self.assertIn("Setting up python3\n", shown)
+
     def test_install_command_that_fails_is_not_offered_again(self):
         self.recorder("apt-get", "exit 1\n")  # as after a wrong sudo password, or without a network
         code, shown = self.run_on_terminal("--version")
@@ -453,6 +492,24 @@ class TestLauncherPython(LauncherCase):
         self.assertIn("[WARNING] The install command failed.\n[ERROR] Python 3.11 or newer is required. No Python was found. "
                       "Install it with the package manager of your distribution and start again.\n", shown)
         self.assertEqual(self.calls(), [["sudo", "apt-get", "update", "-qq"], ["apt-get", "update", "-qq"]])
+
+    def test_only_an_install_command_that_ctrl_backslash_ended_ends_the_launcher(self):
+        """The package manager has put the new Python in place and still works when Ctrl+\\ ends it. bash ignores that
+        key and would take the command for one that failed: look for a Python again, find the new one and start the
+        tool. 131 is the exit code of a command that this key ended. After another failure the new Python is used, as before."""
+        stock = self.tmp / "stock"
+        stock.mkdir()
+        new_python = [self.engine_call("3.12.4", "--tier", "1", "--yes")]
+        # 100 is the exit code of apt-get for an error. 137 is a code above 128 that is not that of the key: SIGKILL ended the command.
+        for code, ends_with, started in ((131, 131, []), (100, 0, new_python), (137, 0, new_python)):
+            with self.subTest(code=code):
+                self.log.unlink(missing_ok=True)
+                (self.bin / "python3").unlink(missing_ok=True)
+                new = self.python("python3", "3.12.4", folder=stock)
+                move = f"{shlex.quote(shutil.which('mv'))} {shlex.quote(str(new))} {shlex.quote(str(self.bin))}"
+                self.recorder("apt-get", f'if [ "$1" = "install" ]; then {move}; exit {code}; fi\n')
+                ended_with, shown = self.run_on_terminal("--tier", "1", "--yes", answer=b"y\n")
+                self.assertEqual((ended_with, [call for call in self.calls() if call[0] == "python"]), (ends_with, started), shown)
 
 
 if __name__ == "__main__":

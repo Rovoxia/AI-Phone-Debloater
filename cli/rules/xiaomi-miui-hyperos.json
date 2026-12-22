@@ -49,18 +49,20 @@
     {
       "package": "com.xiaomi.payment",
       "name": "Mi Pay",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Proprietary payment service bundled on Xiaomi devices.",
+      "breaks": "You lose Mi Pay, so payments and cards set up in it stop working.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
     {
       "package": "com.mipay.wallet.in",
       "name": "Mi Pay India Wallet",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Regional UPI wallet and credit card integration from Xiaomi with promotional notifications.",
+      "breaks": "You lose the Mi Pay wallet for India, so UPI payments set up in it stop working.",
       "safe_to_remove": true,
       "recommended_action": "uninstall"
     },
@@ -123,7 +125,7 @@
     {
       "package": "com.miui.cloudservice",
       "name": "Xiaomi Cloud Service",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Xiaomi proprietary cloud storage backup. Safe to remove if using Google Drive/Photos.",
       "breaks": "Xiaomi Cloud stops syncing photos, contacts, messages, notes and bookmarks.",
@@ -133,7 +135,7 @@
     {
       "package": "com.miui.cloudservice.syspack",
       "name": "Xiaomi Cloud System Package",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "System service package supporting Xiaomi Cloud synchronization.",
       "breaks": "Xiaomi Cloud sync stops, because it needs this system package.",
@@ -143,7 +145,7 @@
     {
       "package": "com.miui.cloudbackup",
       "name": "Xiaomi Cloud Backup",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Scheduled cloud backup agent for photos, contacts, and messages to Mi Cloud.",
       "breaks": "Scheduled backups of photos, contacts and messages to Xiaomi Cloud stop.",
@@ -153,7 +155,7 @@
     {
       "package": "com.miui.micloudsync",
       "name": "Mi Cloud Sync",
-      "tier": 1,
+      "tier": 2,
       "category": "bloatware",
       "description": "Sync adapter for gallery, notes, and browser bookmarks to Xiaomi servers.",
       "breaks": "Photos, contacts, messages and other data no longer sync to Xiaomi Cloud.",
