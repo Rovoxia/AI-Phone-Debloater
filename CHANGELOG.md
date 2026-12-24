@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-## [1.5.0] - 2026-12-06
+## [1.5.0] - 2026-12-23
 
 - CLI: the engine finds adb and downloads it when it is allowed to, and the launchers ask before they install Python
 - CLI: a change run names at its end the packages that failed and the flags that undo it, a restore says what it did not do, and a plan lists the apps that are not system apps last
@@ -363,7 +363,7 @@ What a script, or an AI agent that drives the tool, can notice after an update f
 - Bridge: a connection is closed when the bridge has waited 30 seconds for the next part of a request, or for the client to take the answer. Before, a program on the same computer that connected and sent nothing, or announced a body and never sent it, held a thread and an open file of the bridge for as long as it liked, without the token
 - Web app: over WebUSB the page's client checks each package name itself before it builds a command for the phone's shell, as the engine and the bridge do. A name that is no package name gets no command: its result is `failed` with `invalid package name`, and the run goes on with the next package. It is a second check behind the page's own filters, and no way past them is known
 - Site: every response carries `Strict-Transport-Security: max-age=31536000` (`web/public/_headers` for Cloudflare Pages, and `web/nginx.conf`)
-- Site: two build tools of the site are updated, after the dependency audit of CI (`npm audit`) listed advisories for them: vite 8.3.5 to 8.4.4, and css-what 7.0.0 to 8.1.0 through an override in `web/package.json`. Neither is a runtime dependency: the CLI and the bridge use the Python standard library alone, and the built site is static files that hold neither package
+- Site: build tools of the site are updated, after the dependency audit of CI (`npm audit`) listed advisories for them: vite 8.3.5 to 8.4.4, css-what 7.0.0 to 8.1.0 and domutils 3.2.2 to 4.1.2. The last two come through overrides in `web/package.json`: one for css-what, and one that takes css-select from 6.0.0 to 7.0.0, which asks for domutils 4. None of them is a runtime dependency: the CLI and the bridge use the Python standard library alone, and the built site is static files that hold none of these packages
 
 ## [1.4.0] - 2026-12-04
 
