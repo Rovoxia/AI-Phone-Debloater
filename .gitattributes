@@ -1,0 +1,6 @@
+# One set of line endings for every checkout and for GitHub's zip of a branch (git archive),
+# whatever core.autocrlf says: the one-line installers unpack that zip.
+* text=auto eol=lf
+# cmd.exe does not read a batch file with LF line endings reliably.
+*.bat text eol=crlf
+*.cmd text eol=crlf

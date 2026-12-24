@@ -11,6 +11,10 @@
 # window, so it cannot send that window to another address later. Permissions-Policy switches off
 # three features that no page uses, in the browsers that apply the header (Chromium browsers;
 # Firefox and Safari ignore it). Do not list usb there: /app needs WebUSB.
+#
+# Strict-Transport-Security: a browser that has loaded the site over HTTPS asks for this host over
+# HTTPS only, for a year. The site cannot go back to plain HTTP in that time anyway: /app needs a
+# secure context (WebUSB). The header speaks for this host alone: no includeSubDomains, no preload.
 /*
   Content-Security-Policy: frame-ancestors 'none'
   X-Frame-Options: DENY
@@ -18,6 +22,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Cross-Origin-Opener-Policy: same-origin-allow-popups
   Permissions-Policy: camera=(), geolocation=(), microphone=()
+  Strict-Transport-Security: max-age=31536000
 
 # Files under /_astro/ (CSS, JS, fonts) carry a content hash in their name, so a changed file
 # always gets a new URL and the old one can be cached for a year.

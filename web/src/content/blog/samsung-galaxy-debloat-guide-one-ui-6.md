@@ -8,7 +8,7 @@ answer: >-
   telemetry services, along with carrier and partner apps. The phone is not rooted, and a snapshot saved
   first lets you undo the changes.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-21
 category: Brand guides
 tags: [Samsung, Galaxy, One UI, Bixby]
 oemIds: [samsung]
@@ -33,11 +33,11 @@ The table at the top of this page counts the Samsung rules in each tier, and the
 
 - **Bixby:** the voice agent, the "Hi Bixby" wake-up listener, Bixby Vision, and the parts that tie Bixby to Settings and to the side key.
 - **AR extras:** AR Zone, AR Emoji Studio and Editor, AR Emoji Stickers and Live Stickers.
-- **Samsung apps and feeds:** Samsung Free (Samsung News), Samsung Tips, Samsung Members, Samsung Kids and Samsung Checkout.
+- **Samsung apps and feeds:** Samsung Free (Samsung News), Samsung Tips, Samsung Members and Samsung Kids.
 - **Game services:** Gaming Hub (Game Launcher) and Game Optimizing Service.
 - **Background services:** Customization Service, Samsung Visit In, the Knox analytics uploader and the Knox BBC agent.
 
-**Tier 2 (Advanced)** covers features that some people use every day: Samsung Wallet (Samsung Pay), Samsung Pass, DeX, Link to Windows, Call and Text on Other Devices, Hiya Smart Call Caller ID, Galaxy Themes, SmartThings Find, Game Booster, Smart Switch, Samsung Core Services, the Quick Share media server, and the Knox attestation and cloud MDM services used on managed phones.
+**Tier 2 (Advanced)** covers features that some people use every day: Samsung Wallet (Samsung Pay), Samsung Pass, Samsung Checkout, DeX, Link to Windows, Call and Text on Other Devices, Hiya Smart Call Caller ID, Galaxy Themes, SmartThings Find, Game Booster, Smart Switch, Samsung Core Services, the Quick Share media server, and the Knox attestation and cloud MDM services used on managed phones.
 
 **Tier 3 (Extreme)** covers packages whose loss reaches you even if you never open them:
 
@@ -47,7 +47,7 @@ The table at the top of this page counts the Samsung rules in each tier, and the
 
 Leave Tier 3 alone unless you accept those losses. `--tier 1` and `--tier 2` never select it.
 
-On top of the Samsung file, the tool loads the [universal rules](/oems/universal): preloaded partner apps such as Facebook, Netflix and the Microsoft Office apps, and carrier apps.
+On top of the Samsung file, the tool loads the [universal rules](/oems/universal): preloaded partner apps such as Facebook, Netflix and the Microsoft Office apps, Google's own apps such as Google TV and YouTube Music, and carrier apps.
 
 ## What will you notice after Tier 1?
 
@@ -56,7 +56,6 @@ On top of the Samsung file, the tool loads the [universal rules](/oems/universal
 - **AR camera modes are gone.** AR Zone holds AR Doodle, Deco Pic, Quick Measure and AR Emoji.
 - **Game Launcher no longer opens.** Game Optimizing Service, which the rule file describes as a service that throttles CPU and GPU frequency per app, stops running as well.
 - **Samsung Members, Samsung Tips and Samsung Kids disappear** from the app list.
-- **Buying themes and fonts may stop working.** The rule file describes Samsung Checkout as the billing part of Galaxy Store themes and fonts.
 
 If you miss one of these, restore that one package. You do not have to undo the rest.
 
@@ -66,6 +65,7 @@ Each Tier 2 rule is a feature. Turn it off only if you do not use it:
 
 - **Samsung Wallet (Samsung Pay):** contactless payment and stored cards in Samsung Wallet.
 - **Samsung Pass:** saved passwords and their autofill.
+- **Samsung Checkout:** the billing part of Galaxy Store themes and fonts. Paying for apps, themes or fonts in Galaxy Store can stop working without it.
 - **SmartThings Find:** Samsung's offline finding network. Keep it if you rely on Find My Mobile.
 - **DeX and Link to Windows:** the desktop mode, and the link to a Windows PC.
 - **Galaxy Themes:** you can no longer get themes, wallpapers or icon packs. The rule file says that on some phones built-in wallpapers cannot be applied either.
@@ -80,7 +80,7 @@ Tier 4 (Critical) is a fixed list that the tool refuses to disable or uninstall,
 
 1. **Turn on USB debugging.** Open Settings > About phone and tap Build number seven times. If Build number is not on that screen, search Settings for it. Then open Developer options and turn on USB debugging. Nothing else in Developer options has to change, and the bootloader stays locked.
 2. **Connect the phone** to the computer with a USB data cable, unlock it and accept the "Allow USB debugging" prompt.
-3. **Start the tool.** The one-line installers download the command-line tool into `~/.ai-phone-debloater` and open a menu. The launcher looks for Python 3.11 or newer and for ADB, and tries to install them if they are missing.
+3. **Start the tool.** The one-line installers download the command-line tool into `~/.ai-phone-debloater` and open a menu. The launcher looks for Python 3.11 or newer and asks before it installs it. If ADB is missing, the tool that the launcher starts downloads Google's platform-tools (Windows, macOS, x86-64 Linux) into its own folder and says so.
 
    ```powershell
    irm https://debloater.rovoxia.com/run.ps1 | iex

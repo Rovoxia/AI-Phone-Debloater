@@ -1,13 +1,11 @@
-import type { APIRoute } from 'astro';
-
-export const prerender = true;
-
-const scriptContent = `
+# "irm ... | iex" runs this text in the user's own session, not as a script file. The block keeps
+# $ErrorActionPreference and every variable below, the session token among them, out of that session.
+& {
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl   = "https://github.com/Rovoxia/AI-Phone-Debloater/archive/refs/heads/main.zip"
 $Subfolder = "cli"
-$InstallDir  = "$HOME\\.ai-phone-debloater"
+$InstallDir  = "$HOME\.ai-phone-debloater"
 $BridgePort  = "53123"
 $AppUrl      = "https://debloater.rovoxia.com/app?bridge=1"
 
@@ -15,7 +13,21 @@ Write-Host "========================================================" -Foregroun
 Write-Host "  AI-Phone-Debloater WebApp Local ADB Bridge (Windows)" -ForegroundColor Green
 Write-Host "========================================================" -ForegroundColor Cyan
 
-# --- Version sync (mirrors run.ps1.ts behaviour) ---
+# While a bridge of an earlier run holds the port, a new one cannot start, and the page opened below
+# would carry a token that the running bridge refuses. Asked before the sync, which replaces the files that
+# the running bridge uses. Only this bridge answers /health with "adb_available".
+$BridgeRunning = $false
+try {
+    $Health = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "http://127.0.0.1:$BridgePort/health"
+    $BridgeRunning = $Health.Content -match '"adb_available"'
+}
+catch { }
+if ($BridgeRunning) {
+    Write-Host "[ERROR] A bridge is already running on this computer. Open the URL that it printed in its terminal window, or stop it there with Ctrl+C and run this command again." -ForegroundColor Red
+    return
+}
+
+# --- Version sync (as in run.ps1, without its start of the installed copy when the download fails) ---
 $TempDir  = Join-Path $env:TEMP ([Guid]::NewGuid().ToString())
 $ZipFile  = Join-Path $TempDir "repo.zip"
 
@@ -37,7 +49,7 @@ try {
     $InstalledVersionFile = Join-Path $InstallDir "VERSION"
     $InstalledVersion = ""
     if (Test-Path $InstalledVersionFile) {
-        $InstalledVersion = (Get-Content $InstalledVersionFile -Raw).Trim()
+        $InstalledVersion = "$(Get-Content $InstalledVersionFile -Raw)".Trim()
     }
 
     $NewVersionFile = Join-Path $ExtractedRoot.FullName "VERSION"
@@ -51,6 +63,10 @@ try {
     $VersionChanged = ($InstalledVersion -ne $NewVersion) -or (-not (Test-Path $InstallDir))
 
     Write-Host "[INFO] Syncing CLI to $InstallDir (Version: $NewVersion)..." -ForegroundColor Yellow
+
+    # First the mark of a complete copy goes: a sync that is stopped from here on leaves no folder that run.ps1
+    # takes for a complete copy when it starts without a network.
+    Remove-Item -Force $InstalledVersionFile -ErrorAction SilentlyContinue
 
     if ($VersionChanged) {
         if ($InstalledVersion -ne "") {
@@ -71,14 +87,32 @@ try {
     }
 
     # Copy updated CLI files
-    Copy-Item -Recurse -Force "$SourceSubfolder\\*" $InstallDir
+    Copy-Item -Recurse -Force "$SourceSubfolder\*" $InstallDir
 
     # Copy VERSION file
     if (Test-Path $NewVersionFile) {
         Copy-Item -Force $NewVersionFile $InstallDir
     }
 
+    # Not left to the finally block: it never runs when the window is closed while the bridge is open.
+    Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
+
     Write-Host "[SUCCESS] Ready!" -ForegroundColor Green
+
+    # Python first: when it is missing, the launcher asks in this window before it installs one. No page is open
+    # by then: its window would cover the question, and its token would be for a bridge that never starts.
+    # The output is not captured or redirected: the question is part of it.
+    # "cmd.exe /c call", with the path in quotes of its own: for a batch file that is started directly, cmd.exe
+    # does not always report the exit code that the file set with "exit /b".
+    $Launcher = Join-Path $InstallDir "bin\debloat.bat"
+    # What the launcher writes to the error stream is no error of this script. Where PowerShell reads that stream
+    # itself, as in the ISE, the first such line would end the script under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    & cmd.exe /c call "`"$Launcher`"" --version
+    $ErrorActionPreference = 'Stop'
+    if ($LASTEXITCODE -ne 0) {
+        throw "The launcher ended with exit code $LASTEXITCODE. Its messages above say why. The bridge was not started."
+    }
 
     # Per-session token: the bridge refuses device calls without it. It reaches the web app
     # in the URL fragment, which a browser never sends to any server.
@@ -95,11 +129,14 @@ try {
     Write-Host "[INFO] Press Ctrl+C in this terminal to stop the bridge when done." -ForegroundColor DarkGray
     # Set only now, so the browser started above does not inherit it.
     $env:AIPD_BRIDGE_TOKEN = $Token
-    & (Join-Path $InstallDir "bin\\debloat.bat") --bridge --port $BridgePort
+    # As above for the version: the launcher and the bridge write to the error stream too.
+    $ErrorActionPreference = 'Continue'
+    & (Join-Path $InstallDir "bin\debloat.bat") --bridge --port $BridgePort
 }
 catch {
     Write-Host "[ERROR] $_" -ForegroundColor Red
-    exit 1
+    # Not "exit": run through iex it ends the user's session, and the window closes before the error is read.
+    throw
 }
 finally {
     $env:AIPD_BRIDGE_TOKEN = $null
@@ -107,13 +144,4 @@ finally {
         Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
     }
 }
-`;
-
-export const GET: APIRoute = async () => {
-  return new Response(scriptContent.trim(), {
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-cache, no-store, must-revalidate'
-    }
-  });
-};
+}

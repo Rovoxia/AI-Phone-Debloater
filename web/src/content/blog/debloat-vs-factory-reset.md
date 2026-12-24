@@ -8,7 +8,7 @@ answer: >-
   reset erases your data and switches every preinstalled app back on, so it does not remove bloatware at
   all.
 pubDate: 2026-11-01
-updatedDate: 2026-12-02
+updatedDate: 2026-12-06
 category: Comparisons
 tags: [Factory reset, Bloatware, Android, Restore]
 ---
@@ -39,7 +39,7 @@ AI Phone Debloater runs one of two Android package-manager commands for each app
 - `pm disable-user` switches the app off. It stays installed but cannot run, so its background services stop.
 - `pm uninstall -k` removes the app for your user and keeps the app's data.
 
-It does not root the phone, unlock the bootloader or write to the system partition. Before the first change it saves a snapshot of the package states, and it stops without changing anything if the snapshot cannot be saved.
+It does not root the phone, unlock the bootloader or write to the system partition. By default it saves a snapshot of the package states before the first change, and it stops without changing anything if the snapshot cannot be saved.
 
 Which apps it offers depends on its rules. Every rule has a [safety tier](/blog/adb-debloat-safety-tiers-explained), and a fixed list of core system packages and stock apps is never disabled or uninstalled. The [package list](/oems) shows every rule.
 
@@ -70,7 +70,7 @@ A reset is not a way to get rid of the apps that came with the phone.
 
 - The phone works and you want it to keep your apps, accounts and settings.
 - You want the manufacturer's ad services, telemetry and unused preloads switched off.
-- You want to be able to change your mind. A snapshot is saved before the first change, and a restore puts each package back.
+- You want to be able to change your mind. By default a snapshot is saved before the first change, and a restore puts each package back.
 
 ## Should you do both, and in what order?
 

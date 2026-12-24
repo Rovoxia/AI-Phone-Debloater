@@ -19,11 +19,8 @@ from ``subprocess`` internals.
 from __future__ import annotations
 
 import logging
-import os
 import re
-import shutil
 import subprocess
-from pathlib import Path
 
 from .exceptions import (
     AdbNotFoundError,
@@ -32,6 +29,11 @@ from .exceptions import (
     ConnectionError,
     DeviceNotFoundError,
 )
+
+try:
+    from adb_tools import AdbChoiceError, find_adb
+except ImportError:
+    from ..adb_tools import AdbChoiceError, find_adb
 
 logger = logging.getLogger("ai_phone_debloater.connection.adb_client")
 
@@ -109,6 +111,91 @@ class _LoggerAdapter:
                 pass
 
 
+# ---------------------------------------------------------------------------
+# What adb prints: read here for the CLI and for the bridge alike
+# ---------------------------------------------------------------------------
+
+# Every state adb prints as one word, its own "unknown" included. "no permissions" is a
+# sentence and is handled apart. A word that is not listed here is reported as "unknown" too.
+DEVICE_STATES = frozenset({
+    "device", "unauthorized", "authorizing", "connecting", "offline", "recovery",
+    "sideload", "bootloader", "rescue", "host", "detached", "unknown",
+})
+_NO_PERMISSIONS = "no permissions"
+_NO_PERMISSIONS_RE = re.compile(r"\sno permissions\b")
+_DEVICE_FIELDS = ("product", "model", "device", "transport_id")
+
+
+def parse_device_line(line: str) -> dict[str, str] | None:
+    """One line of `adb devices [-l]` as a device entry, or None if it is not a device.
+
+    The state is found by its known words, not as "the second word": a serial can hold
+    spaces ("(no serial number)", an mDNS name ending in " (2)") and so can the state
+    ("no permissions (...); see [...]"). The short form is serial<TAB>state; the long form is
+    serial, spaces, state, then optional fields that end with transport_id:N.
+    """
+    line = line.rstrip()
+    # Daemon start-up and version-mismatch notes belong on stderr; old adb mixes them in.
+    if not line.strip() or line.lstrip().startswith(("*", "adb server")):
+        return None
+
+    serial, tab, rest = line.partition("\t")
+    if not tab:
+        no_perm = _NO_PERMISSIONS_RE.search(line)
+        words = list(re.finditer(r"\S+", line))
+        # From the right: nothing after the state is a bare state word, a serial may hold one.
+        state_at = next((w.start() for w in reversed(words[1:]) if w.group() in DEVICE_STATES), None)
+        if no_perm:
+            cut = no_perm.start() + 1
+        elif state_at is not None:
+            cut = state_at
+        elif len(words) > 1:  # a state this code does not know: take the second word
+            cut = words[1].start()
+        else:
+            return None
+        serial, rest = line[:cut], line[cut:]
+    serial, rest = serial.strip(), rest.strip()
+    if not serial or not rest:
+        return None
+
+    entry = {"serial": serial, "state": "unknown", "raw_state": "", "detail": "", "model": "",
+             "product": "", "device": "", "transport_id": ""}
+    if rest.startswith(_NO_PERMISSIONS):
+        entry["state"], entry["raw_state"] = "no_permissions", _NO_PERMISSIONS
+        rest = rest[len(_NO_PERMISSIONS):]
+        end = rest.rfind("]")  # the sentence ends with "see [URL]"; fields may follow it
+        if end >= 0:
+            detail, fields = rest[:end + 1], rest[end + 1:].split()
+        else:
+            fields = [w for w in rest.split() if w.startswith("transport_id:")]
+            detail = " ".join(w for w in rest.split() if w not in fields)
+        entry["detail"] = detail.strip().lstrip(";").strip()
+    else:
+        raw_state, *fields = rest.split()
+        entry["raw_state"] = raw_state
+        if raw_state in DEVICE_STATES:
+            entry["state"] = raw_state
+    for field in fields:  # the unnamed device path (usb:1-1) is skipped
+        key, sep, value = field.partition(":")
+        if sep and key in _DEVICE_FIELDS:
+            entry[key] = value
+    return entry
+
+
+def no_permissions_hint(serial: str) -> str:
+    """What to tell the user about a device in state "no_permissions".
+
+    adb's own sentence is not repeated: it can name the user's account.
+    """
+    return (f"This computer does not let adb use the USB device {serial}. On Linux, install the "
+            "Android udev rules (or add your user to the plugdev group) and plug the cable in again.")
+
+
+def mdns_daemon_runs(check_output: str) -> bool:
+    """Whether adb's mDNS discovery runs, by what `adb mdns check` printed. It exits 0 either way."""
+    return "mdns daemon version" in check_output
+
+
 class AdbClient:
     """Safe wrapper around the ``adb`` executable.
 
@@ -129,22 +216,6 @@ class AdbClient:
     ADB_SERVER_HOST: str = "127.0.0.1"
     ADB_SERVER_PORT: int = 5037
 
-    # Standard candidate locations for the adb binary, used when nothing
-    # else resolves. Kept intentionally short — stdlib-only discovery does
-    # not scan the whole filesystem. Stored as an immutable tuple to avoid
-    # mutable-default-class-attribute foot-guns.
-    STANDARD_CANDIDATES: tuple[str, ...] = (
-        r"C:\platform-tools\adb.exe",
-        r"C:\Android\platform-tools\adb.exe",
-        os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"),
-        os.path.expandvars(r"%LOCALAPPDATA%\Android\sdk\platform-tools\adb.exe"),
-        os.path.expandvars(r"%PROGRAMFILES%\Android\platform-tools\adb.exe"),
-        "/usr/local/bin/adb",
-        "/usr/bin/adb",
-        "/opt/homebrew/bin/adb",
-        "/opt/android-sdk/platform-tools/adb",
-    )
-
     def __init__(
         self,
         adb_path: str | None = None,
@@ -162,70 +233,18 @@ class AdbClient:
     # ------------------------------------------------------------------
 
     def _discover_adb(self, adb_path: str | None) -> str:
-        """Resolve the adb executable path through an ordered candidate chain.
-
-        Order:
-
-        1. Explicit ``adb_path`` argument (must exist on disk or in PATH).
-        2. ``AI_PHONE_DEBLOATER_ADB_PATH`` environment variable.
-        3. Bundled ``cli/tools/platform-tools/adb(.exe)`` relative to the
-           project root or current working directory.
-        4. System ``PATH`` via :func:`shutil.which`.
-        5. Standard candidate locations (common SDK install dirs).
-        """
-        candidates: list[str] = []
-
-        # 1. Explicit argument.
-        if adb_path:
-            candidates.append(adb_path)
-
-        # 2. Environment variable.
-        env_path = os.environ.get("AI_PHONE_DEBLOATER_ADB_PATH", "").strip()
-        if env_path:
-            candidates.append(env_path)
-
-        # 3. Bundled platform-tools beside src/ (repo cli/ or installed flat layout).
-        project_root = Path(__file__).resolve().parent.parent.parent
-        bundled = [
-            str(project_root / "tools" / "platform-tools" / "adb.exe"),
-            str(project_root / "tools" / "platform-tools" / "adb"),
-        ]
-        candidates.extend(bundled)
-
-        # 4. System PATH.
-        candidates.append("adb")
-
-        # 5. Standard candidate locations.
-        candidates.extend(self.STANDARD_CANDIDATES)
-
-        for cand in candidates:
-            if not cand:
-                continue
-            if self._is_valid_adb(cand):
-                resolved = cand if Path(cand).is_file() else (shutil.which(cand) or cand)
-                self._logger.info("Using adb: %s", resolved)
-                return resolved
-
-        raise AdbNotFoundError(
-            "adb executable not found. Set AI_PHONE_DEBLOATER_ADB_PATH or "
-            "install Android platform-tools and add adb to your PATH."
-        )
-
-    @staticmethod
-    def _is_valid_adb(path: str) -> bool:
-        """True when ``path`` resolves to an existing, executable adb binary."""
+        """Resolve the adb executable with the search that the engine and the bridge use (adb_tools.find_adb)."""
         try:
-            if not path:
-                return False
-            p = Path(path)
-            if p.is_file():
-                return os.name == "nt" or os.access(str(p), os.X_OK)
-            resolved = shutil.which(path)
-            if resolved and Path(resolved).is_file():
-                return os.name == "nt" or os.access(resolved, os.X_OK)
-            return False
-        except (OSError, ValueError):
-            return False
+            resolved = find_adb(adb_path)
+        except AdbChoiceError as exc:
+            raise AdbNotFoundError(str(exc)) from None
+        if not resolved:
+            raise AdbNotFoundError(
+                "adb executable not found. Set AI_PHONE_DEBLOATER_ADB_PATH or "
+                "install Android platform-tools and add adb to your PATH."
+            )
+        self._logger.info("Using adb: %s", resolved)
+        return resolved
 
     # ------------------------------------------------------------------
     # Safe subprocess execution
@@ -235,8 +254,6 @@ class AdbClient:
         self,
         cmd: list[str],
         timeout: float | None = None,
-        capture: bool = True,
-        env: dict | None = None,
     ) -> tuple[int, str, str]:
         """Execute an arbitrary command list safely.
 
@@ -255,22 +272,17 @@ class AdbClient:
         if timeout is None:
             timeout = self.timeout
 
-        merged_env = os.environ.copy()
-        if env:
-            merged_env.update(env)
-
         self._logger.debug("> %s", _redact_command(cmd))
 
         try:
             proc = subprocess.run(
                 cmd,
                 timeout=timeout,
-                capture_output=capture,
+                capture_output=True,
                 stdin=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                env=merged_env,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -286,12 +298,10 @@ class AdbClient:
                 f"failed to execute {cmd[0] if cmd else '<empty>'}: {exc}"
             ) from None
 
-        stdout = proc.stdout or ""
-        stderr = proc.stderr or ""
         self._logger.debug(
-            "< rc=%d out=%r err=%r", proc.returncode, stdout[:200], stderr[:200]
+            "< rc=%d out=%r err=%r", proc.returncode, proc.stdout[:200], proc.stderr[:200]
         )
-        return proc.returncode, stdout, stderr
+        return proc.returncode, proc.stdout, proc.stderr
 
     def run_adb(
         self,
@@ -379,9 +389,12 @@ class AdbClient:
     def list_devices(self) -> list[dict[str, str]]:
         """Run ``adb devices -l`` (without ``-s``) and parse the listing.
 
-        Returns a list of dicts with keys: ``serial``, ``state``, ``model``,
-        ``device``, ``product``, ``transport_id``. Missing properties default
-        to the empty string.
+        Returns a list of dicts with keys: ``serial``, ``state``, ``raw_state``,
+        ``detail``, ``model``, ``device``, ``product``, ``transport_id`` (see
+        :func:`parse_device_line`). Missing properties default to the empty string.
+
+        A character that is not printable comes back as "?": a serial is the phone's own word, and it is
+        printed in menus and messages, where an escape sequence would drive the terminal.
         """
         rc, stdout, stderr = self.run_adb(["devices", "-l"], timeout=15.0)
         if rc != 0:
@@ -389,32 +402,10 @@ class AdbClient:
                 f"adb devices -l failed (rc={rc}): {stderr.strip() or stdout.strip()}"
             )
 
-        devices: list[dict[str, str]] = []
-        for line in stdout.splitlines():
-            line = line.strip()
-            if not line or line.startswith("List of devices attached"):
-                continue
-            # Format: <serial>\t<state> <prop1>:<val1> <prop2>:<val2> ...
-            parts = line.split()
-            if len(parts) < 2:
-                continue
-            serial, state = parts[0], parts[1]
-            props: dict[str, str] = {}
-            for token in parts[2:]:
-                if ":" in token:
-                    key, _, value = token.partition(":")
-                    props[key] = value
-            devices.append(
-                {
-                    "serial": serial,
-                    "state": state,
-                    "model": props.get("model", ""),
-                    "device": props.get("device", ""),
-                    "product": props.get("product", ""),
-                    "transport_id": props.get("transport_id", ""),
-                }
-            )
-        return devices
+        lines = "".join(ch if ch.isprintable() or ch in "\t\r\n" else "?" for ch in stdout).splitlines()
+        # Everything up to the header is noise. Output without a header is read line by line.
+        start = next((i + 1 for i, line in enumerate(lines) if line.startswith("List of devices")), 0)
+        return [entry for line in lines[start:] if (entry := parse_device_line(line))]
 
     def get_device_state(self, serial: str) -> str:
         """Return the state string for a single serial via ``adb -s <serial>

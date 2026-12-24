@@ -151,7 +151,7 @@ export default defineConfig({
         "default-src 'self'",
         "img-src 'self' data:",
         "font-src 'self'",
-        // The local bridge, see LocalBridgeClient in src/lib/webadb.ts. Exact origin only.
+        // The local bridge, see LocalBridgeClient in src/lib/bridge-client.ts. Exact origin only.
         "connect-src 'self' http://127.0.0.1:53123",
         "object-src 'none'",
         "base-uri 'self'",

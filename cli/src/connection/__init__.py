@@ -6,7 +6,7 @@ Exposes ConnectionManager, connection handlers, models, exceptions,
 diagnostics, and terminal UI.
 """
 
-from .adb_client import AdbClient
+from .adb_client import AdbClient, no_permissions_hint
 from .device_identity import DeviceIdentityManager
 from .device_registry import DeviceRegistry
 from .diagnostics import ConnectionDiagnostics
@@ -43,11 +43,21 @@ from .qr_generator import (
     render_qr_for_terminal,
 )
 from .qr_pairing import QrPairingManager
-from .ui import ConnectionUI
-from .usb import UsbConnectionHandler
+from .ui import (
+    CONNECT_ADDRESS_PROMPT,
+    PAIRING_ADDRESS_PROMPT,
+    PAIRING_CODE_PROMPT,
+    ConnectionUI,
+    stdin_is_terminal,
+)
+from .usb import UsbConnectionHandler, wsl_hint
 from .wireless import WirelessConnectionHandler
 
 __all__ = [
+    # Prompts of the pairing with a code
+    "CONNECT_ADDRESS_PROMPT",
+    "PAIRING_ADDRESS_PROMPT",
+    "PAIRING_CODE_PROMPT",
     # Subsystems
     "AdbClient",
     "AdbNotFoundError",
@@ -87,7 +97,10 @@ __all__ = [
     # QR Code Utilities
     "generate_android_qr_payload",
     "generate_qr_matrix",
+    "no_permissions_hint",
     "render_qr_for_terminal",
+    "stdin_is_terminal",
     "validate_endpoint",
     "validate_host",
+    "wsl_hint",
 ]

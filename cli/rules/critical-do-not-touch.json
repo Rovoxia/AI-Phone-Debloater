@@ -557,7 +557,7 @@
       "package": "com.android.bips",
       "name": "BIP services",
       "category": "framework_core",
-      "description": "BIP services required by the system or core user experience.",
+      "description": "Default Print Service of Android 8 and later: it finds printers on the Wi-Fi network and prints to them. Without it, printing needs the print service app of a printer maker.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -566,7 +566,7 @@
       "package": "com.android.browser",
       "name": "System browser",
       "category": "framework_core",
-      "description": "System browser required by the system or core user experience.",
+      "description": "Stock web browser of older AOSP-based Android builds; some phone makers ship their own browser under this package name. On a phone with no other browser, links no longer open.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -575,16 +575,16 @@
       "package": "com.android.calendar",
       "name": "Calendar",
       "category": "framework_core",
-      "description": "Calendar app required by the system or core user experience.",
+      "description": "Stock calendar app of AOSP-based Android builds; some phone makers ship their own calendar under this package name. With no other calendar app, calendar events cannot be viewed and their reminders do not appear.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
     },
     {
       "package": "com.android.contacts",
-      "name": "Contacts storage",
+      "name": "Contacts",
       "category": "framework_core",
-      "description": "Contacts storage required by the system or core user experience.",
+      "description": "Stock contacts app of AOSP-based Android builds; Xiaomi and other phone makers ship their own contacts app under this package name. On Xiaomi phones with MIUI's own phone app, the phone (dialer) screen is part of it.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -602,7 +602,7 @@
       "package": "com.android.dialer",
       "name": "Dialer",
       "category": "telephony_radio_emergency",
-      "description": "Dialer required by the system or core user experience.",
+      "description": "Stock phone (dialer) app of AOSP-based Android builds. On a phone with no other phone app, calls can no longer be started or answered from the screen.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -620,7 +620,7 @@
       "package": "com.android.launcher",
       "name": "Home launcher",
       "category": "framework_core",
-      "description": "Home launcher required by the system or core user experience.",
+      "description": "Stock home screen (launcher) of older AOSP-based Android builds; some phone makers ship their own launcher under this package name. With no other launcher installed, the phone has no home screen.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -647,7 +647,7 @@
       "package": "com.android.printspooler",
       "name": "Print spooler",
       "category": "framework_core",
-      "description": "Print spooler required by the system or core user experience.",
+      "description": "Print Spooler of Android: it shows the print preview and manages the print jobs of every app. Without it, no app can print.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -656,7 +656,7 @@
       "package": "com.android.providers.calendar",
       "name": "Calendar provider",
       "category": "settings_providers",
-      "description": "Calendar provider required by the system or core user experience.",
+      "description": "Calendar storage: the database of calendar events that every calendar app and the account sync read and write. Without it, calendar apps show no events and calendar sync stops.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -665,7 +665,7 @@
       "package": "com.android.providers.downloads",
       "name": "Download provider",
       "category": "settings_providers",
-      "description": "Download provider required by the system or core user experience.",
+      "description": "Download Manager of Android, which downloads files for browsers and other apps. Without it, the downloads that apps hand to the system fail.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -674,7 +674,7 @@
       "package": "com.android.providers.telephony",
       "name": "Telephony provider",
       "category": "settings_providers",
-      "description": "Telephony provider required by the system or core user experience.",
+      "description": "Phone and messaging storage: the database of SMS and MMS messages and of the access point (APN) settings of mobile networks. Without it, messages cannot be stored or shown and mobile data has no access point to connect with.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -683,7 +683,7 @@
       "package": "com.android.providers.userdictionary",
       "name": "User dictionary",
       "category": "settings_providers",
-      "description": "User dictionary required by the system or core user experience.",
+      "description": "User dictionary storage: the words that the user added to the personal dictionary. Without it, keyboards and spell checkers cannot read or save those words.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -710,7 +710,7 @@
       "package": "com.android.vending",
       "name": "Google Play Store",
       "category": "google_play_services",
-      "description": "Google Play Store required by the system or core user experience.",
+      "description": "Google Play Store. Without it, apps are no longer installed or updated from Google Play, and in-app purchases stop working.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -719,7 +719,7 @@
       "package": "com.android.wallpaper",
       "name": "Wallpaper service",
       "category": "framework_core",
-      "description": "Wallpaper service required by the system or core user experience.",
+      "description": "Wallpaper picker of AOSP-based Android builds: the screen for choosing a wallpaper. Without it, that screen does not open from Settings or from the home screen.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -728,7 +728,7 @@
       "package": "com.android.wifi",
       "name": "Wi-Fi stack",
       "category": "wifi_bluetooth_network",
-      "description": "Wi-Fi stack required by the system or core user experience.",
+      "description": "Wi-Fi system module of Android 11 and later, which holds the Wi-Fi service. Without it the phone has no Wi-Fi.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -737,7 +737,7 @@
       "package": "com.google.android.inputmethod.latin",
       "name": "Gboard keyboard",
       "category": "google_play_services",
-      "description": "Gboard keyboard required by the system or core user experience.",
+      "description": "Gboard, Google's keyboard and the stock keyboard on many phones. With no other keyboard that works before the first unlock, a phone that is locked with a password cannot be unlocked after a restart.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -746,7 +746,7 @@
       "package": "com.google.android.webview",
       "name": "Android System WebView",
       "category": "google_play_services",
-      "description": "Android System WebView required by the system or core user experience.",
+      "description": "Android System WebView as Google ships it: it shows web pages inside other apps. If the phone is left with no WebView, apps that show web content or a web sign-in page crash or stay blank.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -791,7 +791,7 @@
       "package": "com.samsung.android.oneconnect",
       "name": "Samsung One Connect",
       "category": "optional_feature",
-      "description": "Samsung One Connect required by the system or core user experience.",
+      "description": "SmartThings (once Samsung Connect), Samsung's app for smart home devices. Without it, the phone can no longer set up or control SmartThings devices.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -800,7 +800,7 @@
       "package": "com.samsung.android.scloud",
       "name": "Samsung cloud service",
       "category": "optional_feature",
-      "description": "Samsung cloud service required by the system or core user experience.",
+      "description": "Samsung Cloud. Without it, backups to Samsung Cloud and the Samsung Cloud sync of contacts, calendar and notes stop.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"
@@ -1278,6 +1278,105 @@
       "name": "Xiaomi Find Device",
       "category": "security_keystore",
       "description": "Find My Device feature in the Settings of Xiaomi phones: it locates a lost phone and wipes it remotely. Removing it breaks the factory reset from Settings, the Security status page and Mi Account sign-in, and may cause a boot loop on some MIUI versions.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.location.fused",
+      "name": "Fused Location",
+      "category": "framework_core",
+      "description": "Fused location provider of Android: it combines GPS, Wi-Fi and mobile network signals into one position for the system and for apps. With it off, a location request that uses it gets no position.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.mms.service",
+      "name": "MMS Service",
+      "category": "telephony_radio_emergency",
+      "description": "Sends and receives MMS messages (pictures, group messages) for the messaging apps. Without it, an app that hands its MMS messages to the system can neither send nor receive them.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.cellbroadcastservice",
+      "name": "Cell Broadcast Service",
+      "category": "telephony_radio_emergency",
+      "description": "Decodes the cell broadcast messages of the mobile network and hands them to the alert app (Android 11 and later). Without it, emergency and government alerts do not arrive.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.google.android.cellbroadcastservice",
+      "name": "Google Cell Broadcast Service",
+      "category": "telephony_radio_emergency",
+      "description": "Google's build of the cell broadcast service, which Google Play system updates keep current. Without it, emergency and government alerts do not arrive.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.providers.blockednumber",
+      "name": "Blocked Numbers Storage",
+      "category": "settings_providers",
+      "description": "Stores the phone numbers that the user blocked; the phone app and SMS apps read them. Without it, the blocking of calls and messages stops working.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.se",
+      "name": "Secure Element",
+      "category": "security_keystore",
+      "description": "Gives apps access to the secure chips of the phone and of the SIM (Open Mobile API, Android 9 and later). Without it, payment, transit and carrier apps that keep their keys on such a chip stop working.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.sec.imsservice",
+      "name": "Samsung IMS Service",
+      "category": "telephony_radio_emergency",
+      "description": "Calls over 4G (VoLTE) and over Wi-Fi on Samsung phones. Without it both stop, and on a network that has switched off 2G and 3G the phone can no longer make or receive calls.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.samsung.android.biometrics.app.setting",
+      "name": "Samsung Biometrics",
+      "category": "biometrics_lockscreen",
+      "description": "The fingerprint and face screens of Samsung phones: their setup in Settings and the fingerprint prompt. Without it, fingerprints and faces cannot be added or changed, and fingerprint unlock is reported to stop working.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "org.codeaurora.ims",
+      "name": "Qualcomm IMS Service",
+      "category": "telephony_radio_emergency",
+      "description": "Calls over 4G (VoLTE), video calls and Wi-Fi calling on many phones with a Qualcomm chipset. Without it they stop there, and on a network that has switched off 2G and 3G the phone can no longer make or receive calls.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.mediatek.ims",
+      "name": "MediaTek IMS Service",
+      "category": "telephony_radio_emergency",
+      "description": "Calls over 4G (VoLTE), video calls and Wi-Fi calling on many phones with a MediaTek chipset. Without it they stop there, and on a network that has switched off 2G and 3G the phone can no longer make or receive calls.",
+      "severity": "CRITICAL_BRICK_RISK",
+      "safe_to_remove": false,
+      "recommended_action": "never"
+    },
+    {
+      "package": "com.android.deskclock",
+      "name": "Clock (AOSP)",
+      "category": "framework_core",
+      "description": "Stock clock app of AOSP-based Android builds, with alarms, timers and the stopwatch. While it is off, the alarms set in it do not ring.",
       "severity": "CRITICAL_BRICK_RISK",
       "safe_to_remove": false,
       "recommended_action": "never"

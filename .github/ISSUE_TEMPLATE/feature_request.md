@@ -2,7 +2,7 @@
 name: Feature Request
 about: Suggest an enhancement or new capability for AI-Phone-Debloater
 title: "[Feature] <short description>"
-labels: ["enhancement", "triage"]
+labels: ["enhancement"]
 assignees: ""
 ---
 

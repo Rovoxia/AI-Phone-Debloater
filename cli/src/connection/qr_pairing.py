@@ -225,10 +225,13 @@ class QrPairingManager:
 
             # A. adb may have connected by itself after pairing. It lists the
             #    phone as ip:port, or as "<instance name>.<service type>".
+            #    A serial with "?" is not taken from the list: there a "?" can stand
+            #    for a character that is not printable, and adb does not know the
+            #    phone by that spelling. Such a phone is connected to by its address (B).
             mdns_serials = {f"{s.name}.{s.service_type}": s.endpoint for s in tls_services}
             for d in self.adb.list_devices():
                 ser = d.get("serial", "")
-                if d.get("state") == "device" and (
+                if d.get("state") == "device" and "?" not in ser and (
                     ser.rpartition(":")[0] == address or ser in mdns_serials
                 ):
                     logger.info(f"Device already connected via ADB daemon: {ser}")
